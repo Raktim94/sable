@@ -1,0 +1,137 @@
+// std/str: everyday string helpers, written in Sable. Strings are immutable byte sequences (UTF-8 passes through
+// unchanged; case conversion and trimming only look at ASCII). Every function returns a new string.
+// Method syntax works: "a,b".split(",").
+
+fn matches_at(s: String, i: Int, sub: String) -> Bool {
+    let m = len(sub)
+    if i < 0 || i + m > len(s) {
+        return false
+    }
+    var k = 0
+    while k < m {
+        if char_at(s, i + k) != char_at(sub, k) {
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+fn is_space(c: Int) -> Bool = c == 32 || c == 9 || c == 10 || c == 13
+
+fn ends_with(s: String, suffix: String) -> Bool = matches_at(s, len(s) - len(suffix), suffix)
+
+fn str_contains(s: String, sub: String) -> Bool = index_of(s, sub) >= 0
+
+fn trim_start(s: String) -> String {
+    var i = 0
+    while i < len(s) && is_space(char_at(s, i)) {
+        i += 1
+    }
+    substr(s, i, len(s) - i)
+}
+
+fn trim_end(s: String) -> String {
+    var n = len(s)
+    while n > 0 && is_space(char_at(s, n - 1)) {
+        n -= 1
+    }
+    substr(s, 0, n)
+}
+
+fn trim(s: String) -> String = trim_end(trim_start(s))
+
+// split cuts s at every occurrence of sep ("" keeps s whole). "a,,b" -> ["a", "", "b"].
+fn split(s: String, sep: String) -> [String] {
+    let out: [String] = []
+    let n = len(s)
+    let m = len(sep)
+    if m == 0 {
+        push(out, s)
+        return out
+    }
+    var start = 0
+    var i = 0
+    while i + m <= n {
+        if matches_at(s, i, sep) {
+            push(out, substr(s, start, i - start))
+            i += m
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    push(out, substr(s, start, n - start))
+    out
+}
+
+fn lines(s: String) -> [String] {
+    let out: [String] = []
+    for part in split(s, "\n") {
+        if ends_with(part, "\r") {
+            push(out, substr(part, 0, len(part) - 1))
+        } else {
+            push(out, part)
+        }
+    }
+    out
+}
+
+fn join(parts: [String], sep: String) -> String {
+    var out = ""
+    var first = true
+    for p in parts {
+        if !first {
+            out = out + sep
+        }
+        out = out + p
+        first = false
+    }
+    out
+}
+
+fn replace(s: String, from: String, to: String) -> String {
+    if len(from) == 0 {
+        return s
+    }
+    join(split(s, from), to)
+}
+
+fn repeat(s: String, n: Int) -> String {
+    var out = ""
+    var i = 0
+    while i < n {
+        out = out + s
+        i += 1
+    }
+    out
+}
+
+fn pad_left(s: String, width: Int, fill: String) -> String {
+    if len(s) >= width || len(fill) == 0 {
+        return s
+    }
+    repeat(fill, width - len(s)) + s
+}
+
+fn pad_right(s: String, width: Int, fill: String) -> String {
+    if len(s) >= width || len(fill) == 0 {
+        return s
+    }
+    s + repeat(fill, width - len(s))
+}
+
+fn to_upper(s: String) -> String {
+    var out = ""
+    var i = 0
+    while i < len(s) {
+        let c = char_at(s, i)
+        if c >= 97 && c <= 122 {
+            out = out + chr(c - 32)
+        } else {
+            out = out + chr(c)
+        }
+        i += 1
+    }
+    out
+}
