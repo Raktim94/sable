@@ -253,6 +253,8 @@ func (f *fgen) genStmt(st Stmt) {
 		f.loops = f.loops[:len(f.loops)-1]
 		f.emit("jmp %s", top)
 		f.label(end)
+	case *ForStmt:
+		f.genFor(s)
 	case *MatchStmt:
 		f.genMatch(s)
 	case *BranchStmt:
@@ -594,5 +596,55 @@ func (f *fgen) genArrayLit(x *ArrayLit) {
 		f.rtcall("sable_arr_push")
 	}
 	f.load(arr, "rax")
+	f.release(arr)
+}
+
+func (f *fgen) genFor(s *ForStmt) {
+	top, cont, end := f.newLabel(), f.newLabel(), f.newLabel()
+	if s.Hi != nil {
+		v := f.slotFor(s.Sym)
+		hi := f.newSlot(false)
+		f.genExpr(s.Lo)
+		f.store(v)
+		f.genExpr(s.Hi)
+		f.store(hi)
+		f.label(top)
+		f.load(v, "rax")
+		f.emit("cmp rax, %s", f.mem(hi))
+		f.emit("jge %s", end)
+		f.loops = append(f.loops, loopLabels{cont, end})
+		f.genBlock(s.Body)
+		f.loops = f.loops[:len(f.loops)-1]
+		f.label(cont)
+		f.load(v, "rax")
+		f.emit("add rax, 1")
+		f.store(v)
+		f.emit("jmp %s", top)
+		f.label(end)
+		return
+	}
+	arr := f.newSlot(true)
+	idx := f.newSlot(false)
+	f.genExpr(s.Iter)
+	f.store(arr)
+	f.emit("mov %s, 0", f.mem(idx))
+	f.label(top)
+	f.load(arr, "rdi")
+	f.rtcall("sable_arr_len")
+	f.emit("cmp %s, rax", f.mem(idx))
+	f.emit("jge %s", end)
+	f.load(arr, "rdi")
+	f.load(idx, "rsi")
+	f.rtcall("sable_arr_get")
+	f.store(f.slotFor(s.Sym))
+	f.loops = append(f.loops, loopLabels{cont, end})
+	f.genBlock(s.Body)
+	f.loops = f.loops[:len(f.loops)-1]
+	f.label(cont)
+	f.load(idx, "rax")
+	f.emit("add rax, 1")
+	f.store(idx)
+	f.emit("jmp %s", top)
+	f.label(end)
 	f.release(arr)
 }

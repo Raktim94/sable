@@ -9,9 +9,8 @@ Principles: one way to do each common thing; inference instead of annotations in
 parentheses around conditions; short keywords; sugar only where it removes repeated tokens; errors carry the fix.
 Measured (characters, a proxy; real tokenizers differ), same linked-list sum, `benchmarks/tokens/`:
 Go 186, Sable 216 (was 294 before `while let`, `+=`), TypeScript 218, Rust 248.
-So Sable is **not** the shortest; Go is. Planned token savers, in order of expected gain:
-`for x in xs` / `for i in 0..n`, tail-expression returns (drop `return`), `?` error propagation, string interpolation,
-expression-bodied `fn sq(x: Int) = x * x`, struct field shorthand. Each must be re-measured; a feature that does not
+So Sable is **not** the shortest; Go is. Token savers added since: `while let`, `+=`, `for x in xs` / `for i in 0..n`, tail-expression returns, `fn sq(x: Int) -> Int = x * x`.
+Still planned: `?` error propagation, string interpolation, struct field shorthand. Each must be re-measured; a feature that does not
 shrink real programs is dropped. A proper evaluation (tokens + pass rate with real models) is in the agent benchmark plan.
 Risk: a new language has no training data, which can cost more tokens in retries than syntax saves [H].
 

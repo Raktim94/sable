@@ -1,0 +1,4 @@
+fn f(x: Int) -> Int {
+    println(x)
+} // expect-error: E0230
+fn main() { println(f(1)) }

@@ -1,0 +1,36 @@
+struct P {
+    var name: String
+}
+
+fn main() {
+    var t = 0
+    for i in 0..10 {
+        if i == 3 {
+            continue
+        }
+        if i == 8 {
+            break
+        }
+        t += i
+    }
+    println(t)
+    let xs = [5, 6, 7]
+    var s = 0
+    for x in xs {
+        s += x
+    }
+    println(s)
+    let ps: [P] = []
+    for i in 0..500 {
+        push(ps, P { name: "p" + str(i) })
+    }
+    var n = 0
+    for p in ps {
+        n += len(p.name)
+    }
+    println(n)
+    for i in 5..5 {
+        println("never")
+    }
+    println("done")
+}

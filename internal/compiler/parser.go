@@ -232,7 +232,19 @@ func (ps *parser) parseFunc() *FuncDecl {
 		}
 		fn.Ret = &tr
 	}
-	body := ps.parseBlock()
+	var body *Block
+	if ps.cur().Kind == ASSIGN { // expression-bodied: fn f(x: Int) -> Int = x * x
+		eq := ps.next()
+		x := ps.parseExpr()
+		if x == nil {
+			ps.syncTop()
+			return nil
+		}
+		s, e := x.span()
+		body = &Block{Start: eq.Start, End: e, Stmts: []Stmt{&ExprStmt{X: x, Start: s, End: e}}}
+	} else {
+		body = ps.parseBlock()
+	}
 	if body == nil {
 		ps.syncTop()
 		return nil
@@ -343,6 +355,39 @@ func (ps *parser) parseStmt() Stmt {
 			return nil
 		}
 		return &WhileStmt{Cond: cond, Body: body, BindName: bindName, BindStart: bindStart, Start: t.Start, End: body.End}
+	case KW_FOR:
+		ps.next()
+		v, ok := ps.expect(IDENT, "a loop variable name")
+		if !ok {
+			return nil
+		}
+		if _, ok := ps.expect(KW_IN, "`in`"); !ok {
+			return nil
+		}
+		fs := &ForStmt{Var: v.Text, VarStart: v.Start, Start: t.Start}
+		ps.noStructLit = true
+		first := ps.parseExpr()
+		if first != nil && ps.cur().Kind == DOTDOT {
+			ps.next()
+			fs.Lo = first
+			fs.Hi = ps.parseExpr()
+			if fs.Hi == nil {
+				ps.noStructLit = false
+				return nil
+			}
+		} else {
+			fs.Iter = first
+		}
+		ps.noStructLit = false
+		if first == nil {
+			return nil
+		}
+		fs.Body = ps.parseBlock()
+		if fs.Body == nil {
+			return nil
+		}
+		fs.End = fs.Body.End
+		return fs
 	case KW_BREAK, KW_CONTINUE:
 		ps.next()
 		return &BranchStmt{Break: t.Kind == KW_BREAK, Start: t.Start, End: t.End}

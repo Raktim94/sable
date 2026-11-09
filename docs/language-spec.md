@@ -18,5 +18,6 @@ Limits: <=6 params, <=64 fields, no generics/traits/arrays/maps/closures/modules
 Struct `==` is rejected (identity vs structural undecided). Diagnostics: docs/diagnostics.md.
 
 Arrays: type `[T]`, literal `[1, 2]`, `let xs: [Int] = []`, `xs[i]` (bounds-checked, panic exit 101), `xs[i] = v`, `push(xs, v)`, `len(xs)`.
+Loops: `for i in 0..n { }` (end exclusive), `for x in array { }`. A function body ending in an expression returns it; `fn f(x: Int) -> Int = x * x`.
 Arrays are reference values (aliasing) and always mutable. Sugar: `while let n = opt { }`, `x += e` (target must be a variable, field or simple index).
 `push` and other built-in names are reserved.

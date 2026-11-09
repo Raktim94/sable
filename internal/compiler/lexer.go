@@ -53,6 +53,9 @@ const (
 	KW_BREAK
 	KW_CONTINUE
 	KW_ENUM
+	KW_FOR
+	KW_IN
+	DOTDOT
 	PLUSEQ
 	MINUSEQ
 	STAREQ
@@ -66,7 +69,7 @@ var keywords = map[string]TokKind{
 	"fn": KW_FN, "let": KW_LET, "var": KW_VAR, "if": KW_IF, "else": KW_ELSE,
 	"while": KW_WHILE, "return": KW_RETURN, "struct": KW_STRUCT,
 	"true": KW_TRUE, "false": KW_FALSE, "none": KW_NONE,
-	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "match": KW_MATCH,
+	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "for": KW_FOR, "in": KW_IN, "match": KW_MATCH,
 }
 
 type Token struct {
@@ -209,7 +212,7 @@ func (l *lexer) lexPunct() {
 	if l.i+1 < len(l.src) {
 		two = l.src[l.i : l.i+2]
 	}
-	twoMap := map[string]TokKind{"->": ARROW, "+=": PLUSEQ, "-=": MINUSEQ, "*=": STAREQ, "=>": FATARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR}
+	twoMap := map[string]TokKind{"->": ARROW, "..": DOTDOT, "+=": PLUSEQ, "-=": MINUSEQ, "*=": STAREQ, "=>": FATARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR}
 	if k, ok := twoMap[two]; ok {
 		l.adv()
 		l.adv()

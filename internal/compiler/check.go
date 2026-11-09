@@ -208,6 +208,14 @@ func (c *Checker) checkFunc(fn *FuncDecl) {
 	}
 	c.checkBlockNoScope(fn.Body)
 	c.pop()
+	// Tail expression: the last expression statement of a value-returning
+	// function is its return value.
+	if n := len(fn.Body.Stmts); n > 0 && fn.RetTy.Kind != TUnit && fn.RetTy.Kind != TErr {
+		if es, ok := fn.Body.Stmts[n-1].(*ExprStmt); ok && es.X.ty().Kind != TUnit && es.X.ty().Kind != TErr {
+			c.expectAssignable(es.X, fn.RetTy, "in return value")
+			fn.Body.Stmts[n-1] = &ReturnStmt{Value: es.X, Start: es.Start, End: es.End}
+		}
+	}
 	if fn.RetTy.Kind != TUnit && fn.RetTy.Kind != TErr && !blockReturns(fn.Body) {
 		d := c.ds.add("E0230", "type", fn.Body.End, fn.Body.End, fmt.Sprintf("function `%s` may reach its end without returning a value of type %s", fn.Name, fn.RetTy))
 		d.Expected = fn.RetTy.String()
@@ -404,6 +412,31 @@ func (c *Checker) checkStmt(st Stmt) {
 			c.checkBlock(s.Body)
 		}
 		c.loops--
+	case *ForStmt:
+		c.push()
+		elem := tyErr
+		if s.Hi != nil {
+			c.checkExpr(s.Lo)
+			c.checkExpr(s.Hi)
+			c.expectType(s.Lo, tyInt, "in range start")
+			c.expectType(s.Hi, tyInt, "in range end")
+			elem = tyInt
+		} else {
+			c.checkExpr(s.Iter)
+			it := s.Iter.ty()
+			if it.Kind == TArray && !it.Opt {
+				elem = it.elem()
+			} else if it.Kind != TErr {
+				a, b := s.Iter.span()
+				d := c.ds.add("E0271", "type", a, b, fmt.Sprintf("cannot iterate over %s", it))
+				d.Help = "use an array `[T]` or a range `lo..hi`"
+			}
+		}
+		s.Sym = c.declare(s.Var, elem, false, s.VarStart, s.VarStart)
+		c.loops++
+		c.checkBlock(s.Body)
+		c.loops--
+		c.pop()
 	case *MatchStmt:
 		c.checkMatch(s)
 	case *BranchStmt:

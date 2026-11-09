@@ -1,0 +1,13 @@
+fn sq(x: Int) -> Int = x * x
+
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn greet(name: String) -> String = "hi " + name
+
+fn main() {
+    println(sq(7))
+    println(add(2, 3))
+    println(greet("sable"))
+}

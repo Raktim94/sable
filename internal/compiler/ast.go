@@ -224,6 +224,19 @@ type WhileStmt struct {
 	Start, End Pos
 }
 
+// ForStmt: `for v in lo..hi { }` (Hi != nil) or `for v in array { }`.
+type ForStmt struct {
+	Var        string
+	VarStart   Pos
+	Lo, Hi     Expr
+	Iter       Expr // array form
+	Body       *Block
+	Sym        *Symbol
+	Start, End Pos
+}
+
+func (s *ForStmt) pos() (Pos, Pos) { return s.Start, s.End }
+
 type BranchStmt struct { // break / continue
 	Break      bool
 	Start, End Pos
