@@ -77,18 +77,7 @@ fn lines(s: String) -> [String] {
     out
 }
 
-fn join(parts: [String], sep: String) -> String {
-    var out = ""
-    var first = true
-    for p in parts {
-        if !first {
-            out = out + sep
-        }
-        out = out + p
-        first = false
-    }
-    out
-}
+fn join(parts: [String], sep: String) -> String = join_strings(parts, sep)
 
 fn replace(s: String, from: String, to: String) -> String {
     if len(from) == 0 {
@@ -97,15 +86,7 @@ fn replace(s: String, from: String, to: String) -> String {
     join(split(s, from), to)
 }
 
-fn repeat(s: String, n: Int) -> String {
-    var out = ""
-    var i = 0
-    while i < n {
-        out = out + s
-        i += 1
-    }
-    out
-}
+fn repeat(s: String, n: Int) -> String = repeat_string(s, n)
 
 fn pad_left(s: String, width: Int, fill: String) -> String {
     if len(s) >= width || len(fill) == 0 {
@@ -119,19 +100,4 @@ fn pad_right(s: String, width: Int, fill: String) -> String {
         return s
     }
     s + repeat(fill, width - len(s))
-}
-
-fn to_upper(s: String) -> String {
-    var out = ""
-    var i = 0
-    while i < len(s) {
-        let c = char_at(s, i)
-        if c >= 97 && c <= 122 {
-            out = out + chr(c - 32)
-        } else {
-            out = out + chr(c)
-        }
-        i += 1
-    }
-    out
 }

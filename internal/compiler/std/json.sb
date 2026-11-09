@@ -17,30 +17,39 @@ enum Json {
 const JSON_MAX_DEPTH = 64
 const JSON_MAX_LEN = 1048576
 
-// json_escape returns s as a quoted JSON string literal.
+// json_escape returns s as a quoted JSON string literal (linear time: unescaped runs are copied whole).
 fn json_escape(s: String) -> String {
-    var out = "\""
+    let parts: [String] = ["\""]
+    var run = 0
     var i = 0
     while i < len(s) {
         let c = char_at(s, i)
-        if c == 34 {
-            out = out + "\\\""
-        } else if c == 92 {
-            out = out + "\\\\"
-        } else if c == 10 {
-            out = out + "\\n"
-        } else if c == 13 {
-            out = out + "\\r"
-        } else if c == 9 {
-            out = out + "\\t"
-        } else if c < 32 {
-            out = out + "\\u00" + hex_digit(c / 16) + hex_digit(c % 16)
-        } else {
-            out = out + chr(c)
+        if c == 34 || c == 92 || c < 32 {
+            if i > run {
+                parts.push(substr(s, run, i - run))
+            }
+            run = i + 1
+            if c == 34 {
+                parts.push("\\\"")
+            } else if c == 92 {
+                parts.push("\\\\")
+            } else if c == 10 {
+                parts.push("\\n")
+            } else if c == 13 {
+                parts.push("\\r")
+            } else if c == 9 {
+                parts.push("\\t")
+            } else {
+                parts.push("\\u00" + hex_digit(c / 16) + hex_digit(c % 16))
+            }
         }
         i += 1
     }
-    out + "\""
+    if len(s) > run {
+        parts.push(substr(s, run, len(s) - run))
+    }
+    parts.push("\"")
+    join_strings(parts, "")
 }
 
 fn json_hexval(c: Int) -> Int {
@@ -84,28 +93,18 @@ fn json_stringify(v: Json) -> String {
             return json_escape(s)
         }
         JArr(items) => {
-            var out = "["
-            var first = true
+            let parts: [String] = []
             for it in items {
-                if !first {
-                    out = out + ","
-                }
-                first = false
-                out = out + json_stringify(it)
+                parts.push(json_stringify(it))
             }
-            return out + "]"
+            return "[" + join_strings(parts, ",") + "]"
         }
         JObj(fields) => {
-            var out = "{"
-            var first = true
+            let parts: [String] = []
             for k in keys(fields) {
-                if !first {
-                    out = out + ","
-                }
-                first = false
-                out = out + json_escape(k) + ":" + json_stringify(fields[k])
+                parts.push(json_escape(k) + ":" + json_stringify(fields[k]))
             }
-            return out + "}"
+            return "{" + join_strings(parts, ",") + "}"
         }
     }
 }
@@ -263,66 +262,109 @@ fn jp_number(p: JP) -> Json! {
     JFloat(v)
 }
 
+// utf8_encode returns the UTF-8 bytes of a code point (0 .. 0x10FFFF).
+fn utf8_encode(cp: Int) -> String {
+    if cp < 128 {
+        return chr(cp)
+    }
+    if cp < 2048 {
+        return chr(192 | (cp >> 6)) + chr(128 | (cp & 63))
+    }
+    if cp < 65536 {
+        return chr(224 | (cp >> 12)) + chr(128 | ((cp >> 6) & 63)) + chr(128 | (cp & 63))
+    }
+    chr(240 | (cp >> 18)) + chr(128 | ((cp >> 12) & 63)) + chr(128 | ((cp >> 6) & 63)) + chr(128 | (cp & 63))
+}
+
+// jp_hex4 reads four hex digits at p.pos + 1 .. p.pos + 4 (p.pos is on the 'u'); -1 if invalid.
+fn jp_hex4(p: JP) -> Int {
+    if p.pos + 4 >= len(p.src) {
+        return -1
+    }
+    var v = 0
+    var k = 1
+    while k <= 4 {
+        let h = json_hexval(char_at(p.src, p.pos + k))
+        if h < 0 {
+            return -1
+        }
+        v = v * 16 + h
+        k += 1
+    }
+    v
+}
+
+// jp_string parses a string literal in linear time: unescaped runs are copied whole and joined once at the end.
 fn jp_string(p: JP) -> String! {
     p.pos += 1 // opening quote
-    var out = ""
+    let parts: [String] = []
+    var run = p.pos
     while true {
         if p.pos >= len(p.src) {
             return fail_code(400, "invalid JSON at byte ${p.pos}: unterminated string")
         }
         let c = char_at(p.src, p.pos)
         if c == 34 {
+            if p.pos > run {
+                parts.push(substr(p.src, run, p.pos - run))
+            }
             p.pos += 1
-            return out
+            return join_strings(parts, "")
         }
         if c < 32 {
             return fail_code(400, "invalid JSON at byte ${p.pos}: control character in string")
         }
-        if c == 92 {
+        if c != 92 {
             p.pos += 1
-            if p.pos >= len(p.src) {
-                return fail_code(400, "invalid JSON at byte ${p.pos}: bad escape")
-            }
-            let e = char_at(p.src, p.pos)
-            if e == 110 {
-                out = out + "\n"
-            } else if e == 116 {
-                out = out + "\t"
-            } else if e == 114 {
-                out = out + "\r"
-            } else if e == 34 || e == 92 || e == 47 {
-                out = out + chr(e)
-            } else if e == 98 {
-                out = out + chr(8)
-            } else if e == 102 {
-                out = out + chr(12)
-            } else if e == 117 {
-                if p.pos + 4 >= len(p.src) {
-                    return fail_code(400, "invalid JSON at byte ${p.pos}: bad \\u escape")
-                }
-                var v = 0
-                var k = 1
-                while k <= 4 {
-                    let h = json_hexval(char_at(p.src, p.pos + k))
-                    if h < 0 {
-                        return fail_code(400, "invalid JSON at byte ${p.pos}: bad \\u escape")
-                    }
-                    v = v * 16 + h
-                    k += 1
-                }
-                if v > 127 {
-                    return fail_code(400, "invalid JSON at byte ${p.pos}: non-ASCII \\u escapes are not supported yet")
-                }
-                out = out + chr(v)
-                p.pos += 4
-            } else {
-                return fail_code(400, "invalid JSON at byte ${p.pos}: bad escape")
-            }
-            p.pos += 1
-        } else {
-            out = out + chr(c)
-            p.pos += 1
+            continue
         }
+        if p.pos > run {
+            parts.push(substr(p.src, run, p.pos - run))
+        }
+        p.pos += 1
+        if p.pos >= len(p.src) {
+            return fail_code(400, "invalid JSON at byte ${p.pos}: bad escape")
+        }
+        let e = char_at(p.src, p.pos)
+        if e == 110 {
+            parts.push("\n")
+        } else if e == 116 {
+            parts.push("\t")
+        } else if e == 114 {
+            parts.push("\r")
+        } else if e == 34 || e == 92 || e == 47 {
+            parts.push(chr(e))
+        } else if e == 98 {
+            parts.push(chr(8))
+        } else if e == 102 {
+            parts.push(chr(12))
+        } else if e == 117 {
+            var v = jp_hex4(p)
+            if v < 0 {
+                return fail_code(400, "invalid JSON at byte ${p.pos}: bad \\u escape")
+            }
+            p.pos += 4
+            if v >= 55296 && v < 56320 { // high surrogate: must be followed by \uDC00..\uDFFF
+                if p.pos + 2 < len(p.src) && char_at(p.src, p.pos + 1) == 92 && char_at(p.src, p.pos + 2) == 117 {
+                    p.pos += 2
+                    let lo = jp_hex4(p)
+                    if lo < 56320 || lo > 57343 {
+                        return fail_code(400, "invalid JSON at byte ${p.pos}: bad surrogate pair")
+                    }
+                    p.pos += 4
+                    v = 65536 + ((v - 55296) << 10) + (lo - 56320)
+                } else {
+                    return fail_code(400, "invalid JSON at byte ${p.pos}: lone surrogate")
+                }
+            } else if v >= 56320 && v < 57344 {
+                return fail_code(400, "invalid JSON at byte ${p.pos}: lone surrogate")
+            }
+            parts.push(utf8_encode(v))
+        } else {
+            return fail_code(400, "invalid JSON at byte ${p.pos}: bad escape")
+        }
+        p.pos += 1
+        run = p.pos
     }
     ""
 }

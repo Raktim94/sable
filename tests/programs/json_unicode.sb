@@ -1,0 +1,14 @@
+import "std/json"
+fn main() -> Unit! {
+    let v = json_parse("[\"caf\\u00e9\", \"\\ud83d\\ude00\", \"snow\\u2603\", \"a\\n\\\"b\\\"\"]")?
+    match v {
+        JArr(items) => {
+            for it in items {
+                println(json_str_or(it, "?"))
+            }
+        }
+        _ => { println("not array") }
+    }
+    if let x = json_parse("\"\\ud83d\"") { println("unexpected") } else e { println(err_msg(e)) }
+    if let x = json_parse("\"\\ude00\"") { println("unexpected") } else e { println(err_msg(e)) }
+}

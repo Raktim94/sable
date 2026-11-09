@@ -1,0 +1,11 @@
+import "std/json"
+import "std/str"
+
+fn main() -> Unit! {
+    let big = "ab\"c\n".repeat(300)
+    let doc = JObj({"text": JStr(big), "n": JNum(1)})
+    let out = json_stringify(doc)
+    println(out.len())
+    let back = json_parse(out)?
+    println(json_str_or(json_get(back, "text"), "") == big)
+}

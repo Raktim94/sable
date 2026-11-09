@@ -6,16 +6,16 @@
 import "std/time"
 
 fn log_clean(s: String) -> String {
-    var out = ""
+    let out: [Int] = []
     for i in 0..len(s) {
         let c = char_at(s, i)
         if c == 10 || c == 13 {
-            out = out + " "
+            out.push(32)
         } else {
-            out = out + chr(c)
+            out.push(c)
         }
     }
-    out
+    string_from_bytes(out)
 }
 
 fn log_line(level: String, msg: String) {

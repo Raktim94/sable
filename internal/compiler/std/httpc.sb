@@ -63,7 +63,7 @@ fn parse_url(url: String) -> Url! {
 
 // http_decode_chunked decodes a chunked transfer-encoded body.
 fn http_decode_chunked(raw: String) -> String! {
-    var out = ""
+    let out: [String] = []
     var i = 0
     while true {
         let e = index_of(substr(raw, i, len(raw) - i), "\r\n")
@@ -86,15 +86,15 @@ fn http_decode_chunked(raw: String) -> String! {
         }
         i += e + 2
         if size == 0 {
-            return out
+            return join_strings(out, "")
         }
         if i + size > len(raw) {
             return fail("truncated chunked body")
         }
-        out = out + substr(raw, i, size)
+        out.push(substr(raw, i, size))
         i += size + 2
     }
-    out
+    join_strings(out, "")
 }
 
 fn parse_response(raw: String) -> Response! {

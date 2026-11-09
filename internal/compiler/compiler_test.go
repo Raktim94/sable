@@ -694,3 +694,106 @@ fn main() -> Unit! {
 		t.Fatalf("exit=%d out=%q want %q", code, out, want)
 	}
 }
+
+// TestLargeResponseKeepAlive: a multi-megabyte response (partial writes, EPOLLOUT) followed by another request on the
+// same connection, plus a large request body.
+func TestLargeResponseKeepAlive(t *testing.T) {
+	src := `import "std/http"
+import "std/serve"
+import "std/str"
+
+fn handle(req: String) -> String {
+    if http_path(req) == "/big" {
+        return http_text(200, repeat("0123456789", 300000))
+    }
+    if http_path(req) == "/echo" {
+        return http_text(200, "got ${len(http_body(req))}")
+    }
+    http_text(200, "small")
+}
+
+fn main() {
+    var port = 8080
+    if is_int(env("PORT")) {
+        port = parse_int(env("PORT"))
+    }
+    serve(port, 1, handle)
+}
+`
+	p := filepath.Join(t.TempDir(), "big.sb")
+	os.WriteFile(p, []byte(src), 0o644)
+	port, stop := startServer(t, p, "SABLE_GC_STRESS=0")
+	defer stop()
+	httpGet(t, port, "GET /small HTTP/1.1\r\n\r\n")
+	conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(30 * time.Second))
+	rd := bufio.NewReader(conn)
+	for i := 0; i < 2; i++ {
+		io.WriteString(conn, "GET /big HTTP/1.1\r\n\r\n")
+		resp, err := http.ReadResponse(rd, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		if len(b) != 3000000 || !strings.HasPrefix(string(b), "0123456789012") {
+			t.Fatalf("big response %d: %d bytes", i, len(b))
+		}
+		io.WriteString(conn, "GET /small HTTP/1.1\r\n\r\n")
+		resp, _ = http.ReadResponse(rd, nil)
+		if b, _ := io.ReadAll(resp.Body); string(b) != "small" {
+			t.Fatalf("follow-up on the same connection: %q", b)
+		}
+	}
+	body := strings.Repeat("y", 900000)
+	io.WriteString(conn, fmt.Sprintf("POST /echo HTTP/1.1\r\nContent-Length: %d\r\n\r\n%s", len(body), body))
+	resp, err := http.ReadResponse(rd, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(resp.Body); string(b) != "got 900000" {
+		t.Fatalf("large request body: %q", b)
+	}
+}
+
+// TestLinearTimeStdlib: the string-building library functions must be linear. A 700 KB JSON string used to take
+// 80 s to parse (char-by-char concatenation); here it must finish in a couple of seconds.
+func TestLinearTimeStdlib(t *testing.T) {
+	src := `import "std/json"
+import "std/str"
+import "std/crypto"
+import "std/http"
+
+fn main() -> Unit! {
+    let big = "ab\"c\n".repeat(100000)
+    let out = json_stringify(JObj({"text": JStr(big)}))
+    let back = json_parse(out)?
+    println(json_str_or(json_get(back, "text"), "") == big)
+    let b64 = base64_encode(big)
+    println(base64_decode(b64)? == big)
+    println(to_hex(big).len())
+    println(url_decode("%41+" + "x".repeat(500000)).len())
+    println(join(split(big, "\n"), "|").len())
+    println(replace(big, "b", "XY").len())
+}
+`
+	p := filepath.Join(t.TempDir(), "lin.sb")
+	os.WriteFile(p, []byte(src), 0o644)
+	exe := build(t, p)
+	done := make(chan string, 1)
+	go func() {
+		out, _ := run(t, exe)
+		done <- out
+	}()
+	select {
+	case out := <-done:
+		if out != "true\ntrue\n1000000\n500002\n500000\n600000\n" {
+			t.Fatalf("got %q", out)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("string functions are not linear: timed out")
+	}
+}

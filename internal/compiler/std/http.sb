@@ -39,21 +39,21 @@ fn hex_val(c: Int) -> Int {
 
 // url_decode decodes %XX and '+'; malformed escapes are kept literally.
 fn url_decode(s: String) -> String {
-    var out = ""
+    let out: [Int] = []
     var i = 0
     while i < len(s) {
         let c = char_at(s, i)
         if c == 43 {
-            out = out + " "
+            out.push(32)
         } else if c == 37 && i + 2 < len(s) && hex_val(char_at(s, i + 1)) >= 0 && hex_val(char_at(s, i + 2)) >= 0 {
-            out = out + chr(hex_val(char_at(s, i + 1)) * 16 + hex_val(char_at(s, i + 2)))
+            out.push(hex_val(char_at(s, i + 1)) * 16 + hex_val(char_at(s, i + 2)))
             i += 2
         } else {
-            out = out + chr(c)
+            out.push(c)
         }
         i += 1
     }
-    out
+    string_from_bytes(out)
 }
 
 // http_query returns the decoded value of a query parameter, or "" when absent.

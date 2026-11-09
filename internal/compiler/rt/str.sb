@@ -120,6 +120,83 @@ fn rt_to_lower(s: Int) -> Int {
     p
 }
 
+// rt_string_from_bytes builds a string from an array of Int byte values (each taken modulo 256): one allocation.
+fn rt_string_from_bytes(a: Int) -> Int {
+    let n = peek(a + 16)
+    let buf = peek(a + 24)
+    let p = new_str_raw(n)
+    var i = 0
+    while i < n {
+        poke8(p + 8 + i, peek(buf + 8 + 8 * i) & 255)
+        i += 1
+    }
+    p
+}
+
+fn rt_to_upper(s: Int) -> Int {
+    let n = slen(s)
+    let p = new_str_raw(n)
+    var i = 0
+    while i < n {
+        var c = peek8(s + 8 + i)
+        if c >= 97 && c <= 122 {
+            c -= 32
+        }
+        poke8(p + 8 + i, c)
+        i += 1
+    }
+    p
+}
+
+// rt_join_array concatenates the strings of array a with sep between them: one allocation, linear time.
+fn rt_join_array(a: Int, sep: Int) -> Int {
+    let n = peek(a + 16)
+    let buf = peek(a + 24)
+    let ns = slen(sep)
+    var total = 0
+    var i = 0
+    while i < n {
+        total += slen(peek(buf + 8 + 8 * i))
+        i += 1
+    }
+    if n > 1 {
+        total += ns * (n - 1)
+    }
+    let p = new_str_raw(total)
+    var off = 0
+    i = 0
+    while i < n {
+        if i > 0 {
+            memcpy(p + 8 + off, sep + 8, ns)
+            off += ns
+        }
+        let e = peek(buf + 8 + 8 * i)
+        let en = slen(e)
+        memcpy(p + 8 + off, e + 8, en)
+        off += en
+        i += 1
+    }
+    p
+}
+
+// rt_repeat_string returns s repeated n times (n <= 0 gives ""); the result is limited to 1 GiB.
+fn rt_repeat_string(s: Int, n: Int) -> Int {
+    let sn = slen(s)
+    if n <= 0 || sn == 0 {
+        return new_str_raw(0)
+    }
+    if n > 1073741824 / sn {
+        rt_die(101, "repeat: result too large")
+    }
+    let p = new_str_raw(sn * n)
+    var i = 0
+    while i < n {
+        memcpy(p + 8 + i * sn, s + 8, sn)
+        i += 1
+    }
+    p
+}
+
 fn rt_substr(s: Int, start: Int, n: Int) -> Int {
     let sn = slen(s)
     if start < 0 || n < 0 || start > sn || n > sn - start {
