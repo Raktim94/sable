@@ -648,3 +648,19 @@ func TestWordfreqExample(t *testing.T) {
 		t.Fatalf("got %q", out)
 	}
 }
+
+// TestCalcExample: recursive enums, results with `?`, match on char literals; also under GC stress.
+func TestCalcExample(t *testing.T) {
+	exe := build(t, "../../examples/calc.sb")
+	in := "1 + 2 * (3 - 1) / 2\n-(4+4) % 3\n10 / (5 - 5)\n2 +\n(1 + 2\n\n7 7\n"
+	want := "1 + 2 * (3 - 1) / 2 = 3\n-(4+4) % 3 = -2\n10 / (5 - 5): error: division by zero\n2 +: error: unexpected end of input at column 4\n(1 + 2: error: expected ')' at column 7\n7 7: error: unexpected '7' at column 3\n"
+	for _, stress := range []string{"0", "1"} {
+		cmd := exec.Command(exe)
+		cmd.Env = append(os.Environ(), "SABLE_GC_STRESS="+stress)
+		cmd.Stdin = strings.NewReader(in)
+		out, err := cmd.Output()
+		if err != nil || string(out) != want {
+			t.Fatalf("stress=%s: err=%v got %q", stress, err, out)
+		}
+	}
+}

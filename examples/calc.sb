@@ -1,0 +1,131 @@
+// A calculator REPL: reads one expression per line from stdin.
+//   echo "1 + 2 * (3 - 1) / 2" | sable run examples/calc.sb
+// Grammar:  expr = term (('+' | '-') term)*   term = factor (('*' | '/' | '%') factor)*   factor = number | '(' expr ')' | '-' factor
+enum Expr {
+    Num(Int)
+    Neg(Expr)
+    Bin(Int, Expr, Expr)    // operator character code, left, right
+}
+
+struct Parser {
+    src: String
+    var pos: Int
+}
+
+fn skip_space(p: Parser) {
+    while p.pos < len(p.src) && char_at(p.src, p.pos) == ' ' {
+        p.pos += 1
+    }
+}
+
+fn peek_char(p: Parser) -> Int {
+    skip_space(p)
+    if p.pos >= len(p.src) {
+        return 0
+    }
+    char_at(p.src, p.pos)
+}
+
+fn parse_factor(p: Parser) -> Expr! {
+    let c = peek_char(p)
+    if c == '(' {
+        p.pos += 1
+        let e = parse_expr(p)?
+        if peek_char(p) != ')' {
+            return fail("expected ')' at column ${p.pos + 1}")
+        }
+        p.pos += 1
+        return e
+    }
+    if c == '-' {
+        p.pos += 1
+        return Neg(parse_factor(p)?)
+    }
+    if c >= '0' && c <= '9' {
+        var n = 0
+        while p.pos < len(p.src) && char_at(p.src, p.pos) >= '0' && char_at(p.src, p.pos) <= '9' {
+            n = n * 10 + (char_at(p.src, p.pos) - '0')
+            p.pos += 1
+        }
+        return Num(n)
+    }
+    fail("unexpected ${if c == 0 { "end of input" } else { chr(c) }} at column ${p.pos + 1}")
+}
+
+fn parse_term(p: Parser) -> Expr! {
+    var left = parse_factor(p)?
+    while true {
+        let c = peek_char(p)
+        if c != '*' && c != '/' && c != '%' {
+            break
+        }
+        p.pos += 1
+        left = Bin(c, left, parse_factor(p)?)
+    }
+    left
+}
+
+fn parse_expr(p: Parser) -> Expr! {
+    var left = parse_term(p)?
+    while true {
+        let c = peek_char(p)
+        if c != '+' && c != '-' {
+            break
+        }
+        p.pos += 1
+        left = Bin(c, left, parse_term(p)?)
+    }
+    left
+}
+
+fn eval(e: Expr) -> Int! {
+    match e {
+        Num(n) => n
+        Neg(x) => -eval(x)?
+        Bin(op, l, r) => {
+            let a = eval(l)?
+            let b = eval(r)?
+            match op {
+                '+' => a + b
+                '-' => a - b
+                '*' => a * b
+                _ => {
+                    if b == 0 {
+                        return fail("division by zero")
+                    }
+                    if op == '/' { a / b } else { a % b }
+                }
+            }
+        }
+    }
+}
+
+fn calc(line: String) -> Int! {
+    let p = Parser { src: line, pos: 0 }
+    let e = parse_expr(p)?
+    if peek_char(p) != 0 {
+        return fail("unexpected '${chr(peek_char(p))}' at column ${p.pos + 1}")
+    }
+    eval(e)
+}
+
+fn main() {
+    while let line = read_line() {
+        if len(trim_line(line)) == 0 {
+            continue
+        }
+        if let v = calc(line) {
+            println("${line} = ${v}")
+        } else e {
+            println("${line}: error: ${err_msg(e)}")
+        }
+    }
+}
+
+fn trim_line(s: String) -> String {
+    var a = 0
+    while a < len(s) && char_at(s, a) == ' ' {
+        a += 1
+    }
+    substr(s, a, len(s) - a)
+}
