@@ -1,6 +1,6 @@
 # ADR 0002: Direct x86-64 assembly backend, linked with the system toolchain
 
-Status: accepted (2026-11-09) for Phase 1-2. Linux x86-64 only so far.
+Status: superseded by ADR 0005 (the gcc link step and C runtime are gone; Sable now assembles and writes the ELF itself). Linux x86-64 only so far.
 
 **Decision.** Generate x86-64 assembly (Intel syntax) directly from the checked AST; assemble and link with `gcc`
 (which drives GNU `as`/`ld`). Application code is never translated to C or JavaScript. The runtime (`sable_rt.c`) is C,

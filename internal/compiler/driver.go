@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -113,19 +112,13 @@ func BuildOpts(file, src, out string, opt string, o Options) (*Diagnostics, erro
 	if ds.HasErrors() {
 		return ds, nil
 	}
-	dir, err := os.MkdirTemp("", "sable-build-")
+	// ADR 0005: Sable assembles and links itself; no gcc, as, ld or libc.
+	elf, err := BuildELF(asm)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("internal assembler error (this is a compiler bug, please report): %w", err)
 	}
-	defer os.RemoveAll(dir)
-	sPath := filepath.Join(dir, "prog.s")
-	if err := os.WriteFile(sPath, []byte(asm), 0o600); err != nil {
+	if err := os.WriteFile(out, elf, 0o755); err != nil {
 		return nil, err
-	}
-	// Step 1 of ADR 0005: no libc and no C runtime; gcc is still the assembler/linker driver.
-	cmd := exec.Command("gcc", "-nostdlib", "-static", "-Wl,-z,noexecstack", "-o", out, sPath)
-	if b, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("native toolchain failed (this is a compiler bug, please report):\n%s", b)
 	}
 	return ds, nil
 }

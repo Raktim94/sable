@@ -1,6 +1,6 @@
 # ADR 0005: Self-contained toolchain (no gcc, no libc, no C runtime)
 
-Status: accepted 2026-11-09 (owner requirement: "don't use external dependencies; memory-optimised").
+Status: **implemented 2026-11-09** (steps 1-4; verified by `TestNoExternalToolchain`, which builds and runs with an empty PATH). Accepted 2026-11-09 (owner requirement: "don't use external dependencies; memory-optimised").
 
 Goal: `sable` is one static binary that turns .sb into a static Linux x86-64 ELF using only the Linux kernel ABI.
 

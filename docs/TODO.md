@@ -71,6 +71,16 @@
 - [ ] D10 connection pool for DB clients
 - [ ] D11 database drivers (SQLite first, then PostgreSQL)
 
+## Z. Self-contained toolchain (owner requirement)
+- [x] Z1 runtime written in Sable (raw syscalls, size-class heap, GC, strings, sockets)
+- [x] Z2 own x86-64 assembler + ELF64 writer; gcc/as/ld/libc removed
+- [x] Z3 memory layout v2 (16-byte headers; ~50% less memory)
+- [x] Z4 test proving build+run works with empty PATH
+- [ ] Z5 ELF symbol table + section headers so gdb/objdump work
+- [ ] Z6 dead-function elimination (smaller binaries)
+- [ ] Z7 generational GC / allocation fast path to win back the 2x allocation slowdown
+- [ ] Z8 ARM64 assembler + ELF writer
+
 ## E. Performance
 - [x] skip GC frame for pointer-free functions, peephole
 - [ ] E1 typed IR between checker and backend
@@ -96,7 +106,7 @@
 ## G. Security and quality
 - [x] hardened binaries, bounds checks, size limits
 - [ ] G1 fuzz lexer/parser/checker (Go native fuzzing)
-- [ ] G2 sanitizer builds of the C runtime (ASan/UBSan)
+- [ ] G2 stress/fuzz the Sable runtime (allocator, GC, string ops) - there is no C runtime any more
 - [ ] G3 `Untrusted<T>` boundary + generated validators
 - [ ] G4 secure random, constant-time compare
 - [ ] G5 dependency lockfile + integrity (package manager)

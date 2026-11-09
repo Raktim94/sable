@@ -41,13 +41,14 @@ fn main() {
 
 ## Quick start
 
-Requires Go 1.26+ and `gcc` on Linux x86-64.
+Building the compiler needs Go 1.26+. **Compiling Sable programs needs nothing else**: no gcc, no linker, no libc. The compiler contains its own
+assembler and ELF writer, and the runtime (allocator, garbage collector, strings, sockets) is written in Sable itself. Linux x86-64 only.
 
 ```sh
 git clone <this repo> && cd sable
 go build -o sable ./cmd/sable
 
-./sable run examples/hello.sb            # compile to a temp binary and run it
+./sable run examples/hello.sb            # compile to a temp binary and run it (hello is a 38 KB static executable)
 ./sable build -o hello examples/hello.sb # produce a native executable
 ./sable check --json examples/hello.sb   # machine-readable diagnostics
 ./sable asm examples/hello.sb            # inspect the generated x86-64 assembly
@@ -63,14 +64,14 @@ go test ./...                            # full test suite
 | Sugar | `for` over ranges/arrays, `while let`, tail-expression returns, `+=` `-=` `*=`, growable bounds-checked arrays `[T]` with `push`/`len`/indexing |
 | Errors | `T!` results, `fail`, `?` with automatic traces, `if let v = f() { } else e { }`; ignoring an error is a compile error |
 | Debugging | `sable run -g` prints a full stack trace with file:line on any panic |
-| Security | hardened binaries (stack protector, FORTIFY, PIE, RELRO, NX), bounds-checked everything, size-limited I/O |
+| Security | fully static position-independent binaries (ASLR), non-executable stack, no dynamic loader or libraries, bounds-checked everything, size-limited I/O |
 | Matching | exhaustive statement-form `match` on enums, checked at compile time |
 | Safety | No nulls outside `T?`; `if let` to unwrap; immutable `let` by default, `var` to mutate; fields immutable unless `var` |
 | Arithmetic | Overflow and division by zero **panic** (exit 101) rather than wrapping silently |
 | Memory | Automatic: precise, non-moving mark-sweep GC that handles cycles and very deep structures |
 | Control flow | `if`/`else if`/`else`, `while`, `break`, `continue`, `return`; the checker proves value-returning functions return on every path |
 | Diagnostics | Stable error codes, exact line/column ranges, expected vs. found types, help text, JSON output ([codes](docs/diagnostics.md)) |
-| Backend | Direct x86-64 assembly generation, linked with the system `gcc` toolchain; deterministic output |
+| Toolchain | Self-contained: own x86-64 assembler + ELF64 writer, runtime written in Sable, raw Linux syscalls, no libc, no gcc; deterministic output |
 
 Example of an agent-friendly diagnostic (`sable check --json`):
 
@@ -133,8 +134,8 @@ examples/  docs/  benchmarks/
 
 ## Honest caveats
 
+- Memory is about half that of the earlier C-runtime version (e.g. 1M-node list: 64 MB -> 31 MB), but allocation-heavy code is ~2x slower until the optimiser exists (benchmarks/RESULTS.md).
 - Performance claims are not made. The only measurement so far is one microbenchmark where Sable is slower than C and Go.
-- The runtime is written in C as a bootstrap choice; the compiler needs `gcc`, GNU `as` and `ld` to assemble and link.
 - Nothing here has been security-reviewed or fuzzed.
 
 ## Contributing

@@ -365,3 +365,22 @@ func TestSSR(t *testing.T) {
 		t.Errorf("server blocked by idle client: %q", r)
 	}
 }
+
+// TestNoExternalToolchain builds and runs a program with an empty PATH: the compiler must not
+// need gcc, as, ld or any other tool (ADR 0005).
+func TestNoExternalToolchain(t *testing.T) {
+	t.Setenv("PATH", "")
+	exe := build(t, "../../examples/hello.sb")
+	out, code := run(t, exe)
+	if code != 0 || out != "hello from sable\n832040\n" {
+		t.Fatalf("exit=%d out=%q", code, out)
+	}
+	f, err := elf.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if f.Type != elf.ET_DYN {
+		t.Errorf("want position-independent ET_DYN, got %v", f.Type)
+	}
+}
