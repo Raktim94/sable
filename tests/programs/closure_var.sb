@@ -1,0 +1,95 @@
+import "std/list"
+
+fn make_counter() -> fn() -> Int {
+    var n = 0
+    fn() -> Int {
+        n += 1
+        n
+    }
+}
+
+fn each(xs: [Int], f: fn(Int)) {
+    for x in xs {
+        f(x)
+    }
+}
+
+struct Acc {
+    var total: Int
+}
+
+fn main() {
+    // accumulate through a closure that mutates an outer var
+    var sum = 0
+    each([1, 2, 3, 4], fn(x) {
+        sum += x
+    })
+    println(sum)
+
+    // the outer function keeps seeing changes (shared cell), both directions
+    var shared = 10
+    let bump = fn() {
+        shared += 5
+    }
+    bump()
+    shared *= 2
+    bump()
+    println(shared)
+
+    // independent counters
+    let a = make_counter()
+    let b = make_counter()
+    println("${a()} ${a()} ${a()} ${b()}")
+
+    // strings and GC pointers in boxed vars survive collections
+    var log = ""
+    let add = fn(s: String) {
+        log = log + s + ";"
+    }
+    for i in 0..50 {
+        add("item${i}")
+    }
+    println(log.len())
+
+    // a var declared inside a loop is a fresh variable each iteration
+    let fs: [fn() -> Int] = []
+    for i in 0..3 {
+        var c = i * 10
+        fs.push(fn() -> Int {
+            c += 1
+            c
+        })
+    }
+    println("${fs[0]()} ${fs[1]()} ${fs[2]()} ${fs[0]()}")
+
+    // nested closures share the same variable
+    var depth = 0
+    let outer = fn() {
+        let inner = fn() {
+            depth += 100
+        }
+        inner()
+        depth += 1
+    }
+    outer()
+    outer()
+    println(depth)
+
+    // a boxed var used in conditions and arithmetic, and a function-valued var
+    var limit = 3
+    var f = fn(x: Int) -> Int { x + 1 }
+    let tighten = fn() {
+        limit -= 1
+    }
+    tighten()
+    if limit < 3 && f(limit) == 3 {
+        println("cond ok")
+    }
+    f = fn(x: Int) -> Int { x * limit }
+    println(f(21))
+    let acc = Acc { total: 0 }
+    each([5, 6], fn(x) {
+        acc.total += x
+    })
+    println(acc.total)
+}

@@ -478,10 +478,9 @@ func (c *Checker) capture(l *lamCtx, outer *Symbol) *Symbol {
 		return in
 	}
 	if outer.Mutable {
-		d := c.ds.add("E0312", "type", c.lookPos[0], c.lookPos[1], fmt.Sprintf("a closure cannot capture the mutable variable `%s`", outer.Name))
-		d.Help = "copy it into an immutable `let` first (`let copy = " + outer.Name + "`) and capture that, or pass it as a parameter"
+		outer.Boxed = true // captured by reference: the variable moves into a heap cell shared with the closure
 	}
-	in := &Symbol{Name: outer.Name, Ty: outer.Ty}
+	in := &Symbol{Name: outer.Name, Ty: outer.Ty, Mutable: outer.Mutable, Boxed: outer.Mutable}
 	l.seen[outer] = in
 	l.caps = append(l.caps, lamCap{outer, in})
 	return in

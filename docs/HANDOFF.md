@@ -71,7 +71,7 @@ Examples: `examples/{hello,http_server,ssr_app,ssg_site,epoll_server}.sb`.
 
 ## 3b. What changed in the "make it usable" round (read with section 3)
 - **Closures**: `Lambda` AST node; `checkLambda` synthesizes a `FuncDecl` (appended to `c.file.Funcs`, name `lambda_N`) whose first parameter is the
-  hidden closure pointer `$env`. Captures are by value of immutable symbols (`c.lams` stack + `lookup` threading through lambda boundaries, E0312 for `var`).
+  hidden closure pointer `$env`. Captures: immutable symbols by value; a captured `var` is marked `Symbol.Boxed` and lives in a 1-field heap cell (codegen `newBox`, reads/writes deref the cell; the closure copies the cell pointer) (`c.lams` stack + `lookup` threading through lambda boundaries).
   A function value is now a **GC struct `[code, captures...]`** (`TFunc` is `IsRef`); calls pass it in `rdi` and shift real args by one (`passArgs(args, 1)`),
   max 5 declared params (E0313). Named functions used as values get a heap closure pointing at a register-shifting stub `sable_fv_<name>` (`gen.fvWrapper`).
   Parameter types are inferred from context via `preLambda` (let annotation, return/tail, assignment, struct fields, array elements) and
@@ -132,7 +132,7 @@ connections and a split request), plus `FuzzFrontend` seeds. Not covered by a te
 
 ## 8. Detailed plan for the next round (in recommended order; items 1 and part of 3 are done, see 3b)
 _Still open and most valuable next: TLS decision, database driver (needs a throwaway Postgres to test against; docker was not usable without sudo), threads, closures capturing `var`, traits/`impl`, register allocation, sized ints, tuples._
-1. ~~Closures with captures (A10)~~ DONE (by-value captures; capturing `var` needs heap cells, A10b). Original notes: Design: capture by value for immutable `let` locals and by reference for `var` via heap "cells" is the safe rule; simplest first
+1. ~~Closures with captures (A10)~~ DONE (by-value captures; capturing `var` done via boxed cells, A10b). Original notes: Design: capture by value for immutable `let` locals and by reference for `var` via heap "cells" is the safe rule; simplest first
    version = capture by value only (reject captured `var` with a clear error). Representation: a function value becomes a pointer to a heap object `[code, captured...]`
    (a struct-like object with a pointer mask) so the GC traces captures; calls pass the closure object in a hidden first argument (`rdi`); named functions get a tiny
    wrapper or a static closure object. Lambda syntax suggestion: `|x| x * 2` or `fn(x: Int) -> Int { ... }`. Touches: parser (lambda), checker (free variable analysis,

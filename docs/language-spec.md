@@ -53,7 +53,7 @@ Literal matches need `_` unless both Bool values appear. Compound assignment: `+
 Type `fn(A, B) -> R` (at most 5 parameters). A named top-level function is a value (`apply(double, 21)`, `{"d": double}`, struct fields); call through
 a variable or expression (`f(x)`, `op.run(10)`). Lambdas: `fn(x: Int) -> Int { x + n }`, `fn(x) = x * k`; parameter and result types
 may be omitted where the context fixes them (call arguments, annotated `let`, struct fields, array elements, returns).
-A lambda **captures `let` variables and parameters by value**; capturing a `var` is error E0312. Implementation: a function value is a
+A lambda **captures `let` variables and parameters by value and `var` variables by reference** (a captured `var` lives in a one-field heap cell shared by the function and every closure that captured it; each loop iteration declares a fresh variable). Implementation: a function value is a
 GC-managed closure object `[code, captures...]`, called with the object in `rdi` (named functions go through a tiny shim).
 `panic(msg)` stops the program (exit 101, trace in `-g`) and counts as never returning.
 

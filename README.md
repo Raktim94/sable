@@ -67,7 +67,7 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 
 | Area | Details |
 |---|---|
-| Language | `Int` `Float` `Bool` `String`, structs, enums with payloads + exhaustive `match` (also on Int/String/Bool literals, and as an expression), `if` / `if let` as expressions, **generics** (`Option<T>`, `fn map<T, U>`, inferred, zero runtime cost), **closures** `fn(x) = x * k` (capture `let` variables), method-call syntax `xs.map(f)`, arrays `[T]`, hash maps `{K: V}`, optionals `T?`, `if let` / `while let`, `for` over ranges and arrays, `const`, bit operators, string interpolation `"${x}"`, tail-expression returns, `import` |
+| Language | `Int` `Float` `Bool` `String`, structs, enums with payloads + exhaustive `match` (also on Int/String/Bool literals, and as an expression), `if` / `if let` as expressions, **generics** (`Option<T>`, `fn map<T, U>`, inferred, zero runtime cost), **closures** `fn(x) = x * k` (capture variables; `var` by reference), method-call syntax `xs.map(f)`, arrays `[T]`, hash maps `{K: V}`, optionals `T?`, `if let` / `while let`, `for` over ranges and arrays, `const`, bit operators, string interpolation `"${x}"`, tail-expression returns, `import` |
 | Errors | `T!` results, `fail`/`fail_code`, `?` propagation with automatic traces, `if let v = f() { } else e { }`; **ignoring a result is a compile error** |
 | Safety | non-null by default, bounds-checked arrays/strings, overflow and divide-by-zero panic (exit 101), no unsafe code outside the runtime |
 | Memory | precise, non-moving mark-sweep GC (cycles handled), 16-byte object headers, size-class heap: **about half the memory** of the earlier malloc-based runtime |
@@ -96,7 +96,7 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 |---|---|
 | Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run) |
 | x86-64 backend + runtime | working, unoptimised (stack-slot code, no register allocation) |
-| Traits / `impl` blocks, closures capturing `var`, sized ints, tuples, modules/visibility | not started (functions + method-call syntax cover most uses) |
+| Traits / `impl` blocks, sized ints, tuples, modules/visibility | not started (functions + method-call syntax cover most uses) |
 | Threads, TLS, streaming/SSE, database drivers | not started (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |

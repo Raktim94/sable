@@ -285,6 +285,23 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	g.funcs = append(g.funcs, funcText{symName(fn), o.String()})
 }
 
+// newBox moves the value in rax into a fresh heap cell and stores the cell in the variable's slot.
+func (f *fgen) newBox(sym *Symbol) {
+	tmp := f.newSlot(sym.Ty.IsRef())
+	f.store(tmp)
+	var mask int
+	if sym.Ty.IsRef() {
+		mask = 1
+	}
+	f.emit("mov rdi, 1")
+	f.emit("mov rsi, %d", mask)
+	f.rtcall("sable_alloc_struct")
+	f.load(tmp, "rcx")
+	f.emit("mov QWORD PTR [rax + %d], rcx", objHeader)
+	f.release(tmp)
+	f.store(f.slotFor(sym))
+}
+
 func (f *fgen) genBlock(b *Block) {
 	for _, s := range b.Stmts {
 		f.genStmt(s)
@@ -294,7 +311,7 @@ func (f *fgen) genBlock(b *Block) {
 func (f *fgen) slotFor(sym *Symbol) slot {
 	s, ok := f.slots[sym]
 	if !ok {
-		s = f.newSlot(sym.Ty.IsRef())
+		s = f.newSlot(sym.Ty.IsRef() || sym.Boxed)
 		f.slots[sym] = s
 	}
 	return s
@@ -312,12 +329,21 @@ func (f *fgen) genStmt(st Stmt) {
 		f.genBlock(s)
 	case *LetStmt:
 		f.genExpr(s.Init)
-		f.store(f.slotFor(s.Sym))
+		if s.Sym.Boxed {
+			f.newBox(s.Sym)
+		} else {
+			f.store(f.slotFor(s.Sym))
+		}
 	case *AssignStmt:
 		switch t := s.Target.(type) {
 		case *Ident:
 			f.genExpr(s.Value)
-			f.store(f.slots[t.Sym])
+			if t.Sym.Boxed {
+				f.load(f.slots[t.Sym], "rcx")
+				f.emit("mov QWORD PTR [rcx + %d], rax", objHeader)
+			} else {
+				f.store(f.slots[t.Sym])
+			}
 		case *IndexExpr:
 			if t.X.ty().Kind == TMap {
 				kt, vt := t.X.ty().kv()
@@ -413,7 +439,7 @@ func (f *fgen) isSimple(e Expr) bool {
 	case *IntLit, *BoolLit, *FloatLit:
 		return true
 	case *Ident:
-		return (x.Sym != nil && x.Variant == nil) || x.Const != nil
+		return (x.Sym != nil && x.Variant == nil && !x.Sym.Boxed) || x.Const != nil
 	}
 	return false
 }
@@ -541,6 +567,9 @@ func (f *fgen) genRaw(e Expr) {
 			f.genEnumLit(x.Variant, nil)
 		} else {
 			f.load(f.slots[x.Sym], "rax")
+			if x.Sym.Boxed {
+				f.emit("mov rax, QWORD PTR [rax + %d]", objHeader)
+			}
 		}
 	case *Unary:
 		f.genExpr(x.X)
@@ -571,7 +600,7 @@ func (f *fgen) genRaw(e Expr) {
 	case *Lambda:
 		var mask uint64
 		for i, cp := range x.Caps {
-			if cp.Inner.Ty.IsRef() {
+			if cp.Inner.Ty.IsRef() || cp.Inner.Boxed {
 				mask |= 1 << uint(i+1)
 			}
 		}
@@ -770,6 +799,9 @@ func (f *fgen) genCall(x *Call) {
 	if x.CalleeSym != nil { // indirect call through a function value
 		done := f.passArgs(x.Args, 1)
 		f.load(f.slots[x.CalleeSym], "rdi")
+		if x.CalleeSym.Boxed {
+			f.emit("mov rdi, QWORD PTR [rdi + %d]", objHeader)
+		}
 		f.emit("mov rax, QWORD PTR [rdi + %d]", objHeader)
 		f.emit("call rax")
 		done()

@@ -185,8 +185,35 @@ fn main() {
 ```
 
 `fn(x) = expr` and `fn(x: Int) -> Int { ... }` are function values. Parameter types may be left out when the context
-fixes them (an argument position or an annotated `let`). A closure cannot capture a `var`; copy it into a `let`
-first (error E0312). Function values take at most 5 arguments.
+fixes them (an argument position or an annotated `let`). A closure captures `let` variables by value and `var`
+variables by reference (the variable moves into a shared heap cell), so `fn(x) { total += x }` updates the outer
+`total`. Function values take at most 5 arguments.
+
+A counter that closes over a `var`:
+
+```sable
+fn make_counter() -> fn() -> Int {
+    var n = 0
+    fn() -> Int {
+        n += 1
+        n
+    }
+}
+
+fn main() {
+    let next = make_counter()
+    println("${next()} ${next()} ${next()}")     // 1 2 3
+    var sum = 0
+    [1, 2, 3].each(fn(x) { sum += x })
+    println(sum)
+}
+
+fn each(xs: [Int], f: fn(Int)) {
+    for x in xs {
+        f(x)
+    }
+}
+```
 
 ## Standard library
 

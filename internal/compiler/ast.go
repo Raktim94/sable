@@ -500,5 +500,6 @@ type Symbol struct {
 	Name    string
 	Ty      Type
 	Mutable bool
-	Slot    int // assigned by codegen
+	Boxed   bool // a `var` captured by a closure lives in a heap cell shared with the closure
+	Slot    int  // assigned by codegen
 }

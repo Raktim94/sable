@@ -17,8 +17,8 @@
 - [x] A8 generics for functions, structs, enums (monomorphisation, inference, instance limit)
 - [ ] A9 traits/interfaces + impl blocks, methods `x.f()`
 - [x] A10a function values (named functions, indirect calls)
-- [x] A10 closures that capture `let` variables by value (capturing `var` is rejected, E0312)
-- [ ] A10b closures capturing `var` (needs heap cells)
+- [x] A10 closures that capture `let` variables by value
+- [x] A10b closures capturing `var` by reference (heap cells)
 - [x] A21 method-call syntax `x.f(a)` = `f(x, a)` (UFCS)
 - [x] A11 `Option<T>` for any type via generics (std/option); the `T?` sugar still only covers reference types
 - [ ] A12 tuples, destructuring `let (a, b) = ...`
