@@ -239,3 +239,138 @@ fn rt_cpu_count() -> Int {
     }
     c
 }
+
+// ---- non-blocking sockets and epoll (single-threaded event loops; see std/serve) ----
+fn rt_tcp_listen_nb(port: Int) -> Int {
+    let sig = scratch() + SC_SIGACT
+    poke(sig, 1)
+    poke(sig + 8, 0)
+    poke(sig + 16, 0)
+    poke(sig + 24, 0)
+    sys(13, 13, sig, 0, 8, 0)
+    let fd = sys(41, 2, 2049, 0, 0, 0) // AF_INET, SOCK_STREAM | SOCK_NONBLOCK
+    if fd < 0 {
+        return -1
+    }
+    let one = scratch() + SC_TIMEVAL
+    poke(one, 1)
+    sys(54, fd, 1, 2, one, 4)  // SO_REUSEADDR
+    sys(54, fd, 1, 15, one, 4) // SO_REUSEPORT: each worker owns a listener, the kernel balances connections
+    let sa = scratch() + SC_SOCKADDR
+    poke(sa, 2 | (htons(port) << 16))
+    poke(sa + 8, 0)
+    if sys(49, fd, sa, 16, 0, 0) < 0 || sys(50, fd, 1024, 0, 0, 0) < 0 {
+        sys(3, fd, 0, 0, 0, 0)
+        return -1
+    }
+    fd
+}
+
+// rt_tcp_accept_nb returns a non-blocking connection fd, or -1 when none is pending.
+fn rt_tcp_accept_nb(fd: Int) -> Int {
+    while true {
+        let c = sys(288, fd, 0, 0, 2048, 0) // accept4(SOCK_NONBLOCK)
+        if c == -4 {
+            continue
+        }
+        if c < 0 {
+            return -1
+        }
+        return c
+    }
+    -1
+}
+
+// rt_tcp_recv reads what is available; tcp_status() then tells why it may be empty:
+// 0 = data, 1 = nothing yet (EAGAIN), 2 = peer closed or error.
+fn rt_tcp_recv(fd: Int) -> Int {
+    var n = 0
+    while true {
+        n = sys(0, fd, gget(ST_RDBUF), RDBUF_LEN, 0, 0)
+        if n != -4 {
+            break
+        }
+    }
+    if n > 0 {
+        gset(ST_NETSTAT, 0)
+        return new_str_from(gget(ST_RDBUF), n)
+    }
+    if n == -11 {
+        gset(ST_NETSTAT, 1)
+    } else {
+        gset(ST_NETSTAT, 2)
+    }
+    new_str_raw(0)
+}
+
+fn rt_tcp_status() -> Int = gget(ST_NETSTAT)
+
+// rt_tcp_write_nb writes from offset `off`; returns bytes written (0 on EAGAIN) or -1 on error.
+fn rt_tcp_write_nb(fd: Int, s: Int, off: Int) -> Int {
+    let n = slen(s)
+    if off >= n {
+        return 0
+    }
+    while true {
+        let w = sys(1, fd, s + 8 + off, n - off, 0, 0)
+        if w == -4 {
+            continue
+        }
+        if w == -11 {
+            return 0
+        }
+        if w < 0 {
+            return -1
+        }
+        return w
+    }
+    -1
+}
+
+fn rt_ev_new() -> Int = sys(291, 0, 0, 0, 0, 0)
+
+fn ev_ctl(op: Int, ep: Int, fd: Int, events: Int) {
+    let e = scratch() + SC_SIGACT
+    poke(e, events | (fd << 32))
+    poke(e + 8, 0)
+    sys(233, ep, op, fd, e, 0)
+}
+
+fn rt_ev_add(ep: Int, fd: Int, events: Int) {
+    ev_ctl(1, ep, fd, events)
+}
+
+fn rt_ev_mod(ep: Int, fd: Int, events: Int) {
+    ev_ctl(3, ep, fd, events)
+}
+
+fn rt_ev_del(ep: Int, fd: Int) {
+    ev_ctl(2, ep, fd, 0)
+}
+
+// rt_ev_wait returns the next ready fd, or -1 on timeout (ms; -1 = wait forever).
+fn rt_ev_wait(ep: Int, timeout: Int) -> Int {
+    if gget(ST_EVBUF) == 0 {
+        gset(ST_EVBUF, os_map(4096))
+    }
+    if gget(ST_EVI) >= gget(ST_EVN) {
+        flush_out()
+        let n = sys(232, ep, gget(ST_EVBUF), 64, timeout, 0)
+        if n <= 0 {
+            gset(ST_EVN, 0)
+            gset(ST_EVI, 0)
+            return -1
+        }
+        gset(ST_EVN, n)
+        gset(ST_EVI, 0)
+    }
+    let i = gget(ST_EVI)
+    gset(ST_EVI, i + 1)
+    peek(gget(ST_EVBUF) + 12 * i + 4) & 4294967295
+}
+
+fn rt_now_ms() -> Int {
+    let ts = scratch() + SC_TIMEVAL
+    sys(228, 1, ts, 0, 0, 0)
+    peek(ts) * 1000 + peek(ts + 8) / 1000000
+}

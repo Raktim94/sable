@@ -1,0 +1,27 @@
+// Event-driven server: thousands of concurrent connections per worker process.
+// Env: PORT (default 8080), WORKERS (default: CPU count)
+import "std/serve"
+import "std/html"
+
+fn handle(req: String) -> String {
+    let path = http_path(req)
+    if path == "/healthz" {
+        return http_text(200, "ok")
+    }
+    if path == "/" {
+        return http_html(200, html_page("Sable", "<h1>hello from the event loop</h1>"))
+    }
+    http_text(404, "not found")
+}
+
+fn main() {
+    var port = 8080
+    if is_int(env("PORT")) {
+        port = parse_int(env("PORT"))
+    }
+    var workers = cpu_count()
+    if is_int(env("WORKERS")) {
+        workers = parse_int(env("WORKERS"))
+    }
+    serve(port, workers)
+}

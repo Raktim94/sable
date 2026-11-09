@@ -30,6 +30,10 @@ const ST_MSTACK = 184
 const ST_MSP = 192
 const ST_MCAP = 200
 const ST_RDBUF = 208
+const ST_EVBUF = 216
+const ST_EVN = 224
+const ST_EVI = 232
+const ST_NETSTAT = 240
 const ST_FREELIST = 256   // + 8*class (1..16): head of the free-cell list
 const ST_CURBLK = 400     // + 8*class: current bump block index + 1 (0 = none)
 const ST_SCRATCH = 4096

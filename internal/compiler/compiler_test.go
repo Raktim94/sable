@@ -397,3 +397,54 @@ func TestNoExternalToolchain(t *testing.T) {
 		}
 	}
 }
+
+// TestEpollServer: thousands of idle connections must not stop other clients, and requests
+// split across several TCP writes (with a body) must be reassembled.
+func TestEpollServer(t *testing.T) {
+	port, stop := startServer(t, "../../examples/epoll_server.sb", "WORKERS=2", "SABLE_GC_STRESS=0")
+	defer stop()
+	addr := "127.0.0.1:" + strconv.Itoa(port)
+	var idle []net.Conn
+	defer func() {
+		for _, c := range idle {
+			c.Close()
+		}
+	}()
+	// wait until up
+	httpGet(t, port, "GET /healthz HTTP/1.1\r\n\r\n")
+	for i := 0; i < 3000; i++ {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("idle conn %d: %v", i, err)
+		}
+		idle = append(idle, c)
+	}
+	start := time.Now()
+	for i := 0; i < 50; i++ {
+		if r := httpGet(t, port, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.HasSuffix(r, "ok") {
+			t.Fatalf("request %d with 3000 idle connections open: %q", i, r)
+		}
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("50 requests took %v with idle connections open", d)
+	}
+	// request delivered in three pieces
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	for _, part := range []string{"GET / HT", "TP/1.1\r\nHost: x\r\nContent-Le", "ngth: 4\r\n\r\nbo", "dy"} {
+		io.WriteString(c, part)
+		time.Sleep(30 * time.Millisecond)
+	}
+	b, _ := io.ReadAll(c)
+	if !strings.HasPrefix(string(b), "HTTP/1.1 200") || !strings.Contains(string(b), "hello from the event loop") {
+		t.Errorf("split request not served: %q", b)
+	}
+	// oversized body declaration is rejected without buffering it
+	if r := httpGet(t, port, "POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n"); !strings.HasPrefix(r, "HTTP/1.1 413") {
+		t.Errorf("want 413, got %q", r)
+	}
+}

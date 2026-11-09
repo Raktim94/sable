@@ -60,7 +60,7 @@
 ## D. Scale and concurrency
 - [x] per-connection timeouts, pre-fork workers (`fork_workers`)
 - [x] D1 load-test harness + published numbers (1 vs N workers)
-- [ ] D2 epoll event loop for many idle connections
+- [x] D2 epoll event loop (std/serve; one worker holds thousands of connections; no keep-alive yet)
 - [ ] D3 graceful shutdown on SIGTERM, health endpoint
 - [ ] D4 rate limiting + request size limits as library
 - [ ] D5 threads with per-thread shadow stacks

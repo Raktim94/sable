@@ -17,3 +17,15 @@ listening socket (no shared heap, no GC coordination); it does not help with 10k
 | + inliner, single-allocation `${}` | 49,194 rps | 120,815 rps |
 Net: ~30% slower than the C runtime for this string-heavy SSR page, with about half the memory per object. The remaining gap is
 our unoptimised code generator (no register allocation); see TODO E1-E2. Server binary is ~44 KB, static, no libc.
+
+## Event loop (epoll) server vs blocking server, /healthz, 4 s runs, same machine (load generator shares the CPUs)
+| server | workers | clients | req/s | errors | p50 | p99 | p99.9 |
+|---|---|---|---|---|---|---|---|
+| epoll (examples/epoll_server.sb) | 1 | 64 | 58,995 | 0 | 1.0 ms | 1.6 ms | 2.3 ms |
+| epoll | 4 | 64 | 121,771 | 0 | 0.42 ms | 1.7 ms | 2.6 ms |
+| epoll | 12 | 64 | 125,076 | 0 | 0.38 ms | 2.0 ms | 3.0 ms |
+| epoll | 4 | 3000 | 113,247 | 0 | 21.8 ms | 88 ms | 123 ms |
+| blocking (examples/ssr_app.sb) | 4 | 3000 | 86,381 | 3,456 | 0.9 ms | 3.2 ms | **1,865 ms** (max 4.3 s) |
+The blocking server serves one connection at a time per worker, so under 3000 clients connections queue in the kernel backlog and
+tail latency/errors explode; the event loop keeps every connection live. (Its p50 is higher because 3000 clients are in flight at once.)
+Also verified by test: 3000 idle connections held open do not stop other clients (TestEpollServer). Single runs; no TLS; each response closes the connection.
