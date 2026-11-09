@@ -18,6 +18,7 @@ const (
 	TMap      // {K: V}; Name = "K|V" canonical key|value
 	TEmptyMap // the literal {}
 	TFloat    // 64-bit IEEE-754 double, carried as raw bits in general registers
+	TFunc     // function value; Name = canonical "fn(A,B)->R" (no captures)
 	TArray    // growable, bounds-checked; Name = canonical element type
 	TEmptyArr // the literal []
 )
@@ -56,6 +57,8 @@ func (t Type) String() string {
 		s = "Unit"
 	case TStruct, TEnum:
 		s = t.Name
+	case TFunc:
+		s = t.Name
 	case TArray:
 		s = "[" + t.Name + "]"
 	case TMap:
@@ -90,6 +93,12 @@ var arrElems = map[string]Type{}
 
 func (t Type) elem() Type { return arrElems[t.Name] }
 
+// funcSigs maps a function type's canonical name to its parameter and result types.
+var funcSigs = map[string]struct {
+	params []Type
+	ret    Type
+}{}
+
 // mapElems maps a map type's canonical name to its key and value types.
 var mapElems = map[string][2]Type{}
 
@@ -108,9 +117,14 @@ func (t Type) nonOpt() Type { t.Opt = false; return t }
 
 type TypeRef struct {
 	Name       string
-	Elem       *TypeRef // non-nil for [T] and for the value type of {K: V}
-	Key        *TypeRef // non-nil for {K: V}
-	Bang       bool     // T!
+	Elem       *TypeRef  // non-nil for [T] and for the value type of {K: V}
+	Key        *TypeRef  // non-nil for {K: V}
+	Args       []TypeRef // type arguments: Name<A, B>
+	IsFn       bool      // fn(A, B) -> R
+	FnParams   []TypeRef
+	FnRet      *TypeRef
+	Fixed      *Type // pre-resolved type (set when a type parameter is substituted)
+	Bang       bool  // T!
 	Opt        bool
 	Start, End Pos
 }
@@ -125,7 +139,8 @@ type Field struct {
 }
 
 type StructDecl struct {
-	File       string // defining source file (for diagnostics)
+	File       string   // defining source file (for diagnostics)
+	TypeParams []string // generic type parameters: fn f<T, U>
 	Name       string
 	Fields     []*Field
 	Start, End Pos
@@ -151,7 +166,9 @@ type Param struct {
 }
 
 type FuncDecl struct {
-	File       string // defining source file (for diagnostics)
+	Sym        string   // assembler symbol suffix for generic instances
+	File       string   // defining source file (for diagnostics)
+	TypeParams []string // generic type parameters: fn f<T, U>
 	Name       string
 	Params     []*Param
 	Ret        *TypeRef
@@ -198,7 +215,8 @@ type Variant struct {
 }
 
 type EnumDecl struct {
-	File       string // defining source file (for diagnostics)
+	File       string   // defining source file (for diagnostics)
+	TypeParams []string // generic type parameters: fn f<T, U>
 	Name       string
 	Variants   []*Variant
 	Start, End Pos
@@ -355,6 +373,7 @@ type Ident struct {
 	Sym     *Symbol
 	Variant *Variant // nullary enum variant used as a value
 	Const   *ConstDecl
+	FuncRef *FuncDecl // a named function used as a value
 }
 type Unary struct {
 	exprBase
@@ -374,6 +393,7 @@ type Call struct {
 	Args      []Expr
 	Fn        *FuncDecl // nil for builtins
 	Variant   *Variant  // enum constructor call
+	CalleeSym *Symbol   // indirect call through a function-typed variable
 	Builtin   string
 }
 
@@ -389,6 +409,13 @@ type TryExpr struct {
 type InterpExpr struct {
 	exprBase
 	Parts []Expr
+}
+
+// CallValue is a call whose callee is an arbitrary expression of function type: `op.run(10)`.
+type CallValue struct {
+	exprBase
+	Fn   Expr
+	Args []Expr
 }
 type IndexExpr struct {
 	exprBase

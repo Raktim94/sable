@@ -221,6 +221,16 @@ fn rt_die(code: Int, msg: String) {
     sys(231, code, 0, 0, 0, 0)
 }
 
+// rt_panic implements the `panic(msg)` built-in: message, stack trace (-g), exit 101.
+fn rt_panic(msg: Int) {
+    flush_out()
+    err_str("panic: ")
+    write_all(2, msg + 8, slen(msg))
+    err_str("\n")
+    dbg_trace()
+    sys(231, 101, 0, 0, 0, 0)
+}
+
 fn rt_panic_overflow() {
     rt_die(101, "integer overflow")
 }

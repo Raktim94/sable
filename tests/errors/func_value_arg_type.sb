@@ -1,0 +1,5 @@
+fn dbl(x: Int) -> Int = x * 2
+fn apply(f: fn(Int) -> Int, x: Int) -> Int = f(x)
+fn main() {
+    println(apply(dbl, "a")) // expect-error: E0210
+}

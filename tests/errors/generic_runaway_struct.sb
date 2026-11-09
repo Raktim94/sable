@@ -1,0 +1,6 @@
+struct S<T> {
+    next: S<[T]>?
+}
+fn main() {
+    let x: S<Int>? = none // expect-error: E0302
+}

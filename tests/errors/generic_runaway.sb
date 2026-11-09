@@ -1,0 +1,6 @@
+fn f<T>(x: T) {
+    f([x]) // expect-error: E0302
+}
+fn main() {
+    f(1)
+}

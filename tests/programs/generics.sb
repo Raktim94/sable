@@ -1,0 +1,107 @@
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+struct Box<T> {
+    var v: T
+}
+
+enum Option<T> {
+    Some(T)
+    None
+}
+
+fn first<T>(xs: [T]) -> Option<T> {
+    if len(xs) == 0 {
+        return None
+    }
+    Some(xs[0])
+}
+
+fn unwrap_or<T>(o: Option<T>, d: T) -> T {
+    match o {
+        Some(v) => {
+            return v
+        }
+        None => {
+            return d
+        }
+    }
+}
+
+fn biggest<T>(a: T, b: T) -> T {
+    if a > b {
+        return a
+    }
+    b
+}
+
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> = Pair { a: p.b, b: p.a }
+
+fn reverse<T>(xs: [T]) -> [T] {
+    let out: [T] = []
+    var i = len(xs) - 1
+    while i >= 0 {
+        push(out, xs[i])
+        i -= 1
+    }
+    out
+}
+
+fn contains<T>(xs: [T], x: T) -> Bool {
+    for v in xs {
+        if v == x {
+            return true
+        }
+    }
+    false
+}
+
+fn wrap<T>(x: T) -> Box<T> = Box { v: x }
+
+fn describe(o: Option<String>) -> String {
+    match o {
+        Some(s) => {
+            return "some ${s}"
+        }
+        None => {
+            return "nothing"
+        }
+    }
+}
+
+fn main() {
+    println(unwrap_or(first([10, 20, 30]), -1))
+    let empty: [Int] = []
+    println(unwrap_or(first(empty), -1))
+    println(describe(first(["x", "y"])))
+    println(describe(None))
+    println(biggest(3, 9))
+    println(biggest(2.5, 1.5))
+    let p = Pair { a: 1, b: "one" }
+    let q = swap(p)
+    println("${q.a} ${q.b}")
+    println(reverse([1, 2, 3])[0])
+    println(reverse(["a", "b"])[0])
+    println(contains([1, 2, 3], 2))
+    println(contains(["a", "b"], "z"))
+    let b = wrap(41)
+    b.v += 1
+    println(b.v)
+    let nested: Box<Box<Int>> = wrap(wrap(7))
+    println(nested.v.v)
+    let items: [Pair<String, Int>] = []
+    var i = 0
+    while i < 2000 {
+        push(items, Pair { a: "k${i}", b: i })
+        i += 1
+    }
+    gc()
+    println(items[1999].a)
+    var total = 0
+    for it in items {
+        total += it.b
+    }
+    println(total)
+}

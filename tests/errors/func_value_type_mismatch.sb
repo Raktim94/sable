@@ -1,0 +1,4 @@
+fn dbl(x: Int) -> Int = x * 2
+fn main() {
+    let f: fn(String) -> Int = dbl // expect-error: E0210
+}

@@ -247,6 +247,11 @@ func (in *inliner) expr(e Expr) Expr {
 		x.X = in.expr(x.X)
 	case *IndexExpr:
 		x.X, x.Index = in.expr(x.X), in.expr(x.Index)
+	case *CallValue:
+		x.Fn = in.expr(x.Fn)
+		for i := range x.Args {
+			x.Args[i] = in.expr(x.Args[i])
+		}
 	case *TryExpr:
 		x.X = in.expr(x.X)
 	case *InterpExpr:

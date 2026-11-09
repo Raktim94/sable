@@ -1,0 +1,60 @@
+fn double(x: Int) -> Int = x * 2
+fn inc(x: Int) -> Int = x + 1
+
+fn apply(f: fn(Int) -> Int, x: Int) -> Int = f(x)
+
+fn twice(f: fn(Int) -> Int, x: Int) -> Int {
+    f(f(x))
+}
+
+fn map<T, U>(xs: [T], f: fn(T) -> U) -> [U] {
+    let out: [U] = []
+    for x in xs {
+        push(out, f(x))
+    }
+    out
+}
+
+fn is_even(x: Int) -> Bool = x % 2 == 0
+
+fn filter<T>(xs: [T], keep: fn(T) -> Bool) -> [T] {
+    let out: [T] = []
+    for x in xs {
+        if keep(x) {
+            push(out, x)
+        }
+    }
+    out
+}
+
+fn fold<T, A>(xs: [T], init: A, f: fn(A, T) -> A) -> A {
+    var acc = init
+    for x in xs {
+        acc = f(acc, x)
+    }
+    acc
+}
+
+fn add(a: Int, b: Int) -> Int = a + b
+fn show(x: Int) -> String = "<${x}>"
+
+struct Op {
+    name: String
+    run: fn(Int) -> Int
+}
+
+fn main() {
+    println(apply(double, 21))
+    println(twice(inc, 5))
+    let strs = map([1, 2, 3], show)
+    println(strs[0] + strs[2])
+    println(len(filter([1, 2, 3, 4, 5, 6], is_even)))
+    println(fold([1, 2, 3, 4], 0, add))
+    let ops = [Op { name: "dbl", run: double }, Op { name: "inc", run: inc }]
+    for op in ops {
+        println("${op.name} -> ${op.run(10)}")
+    }
+    let table = {"d": double}
+    let f = table["d"]
+    println(f(4))
+}

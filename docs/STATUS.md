@@ -1,30 +1,17 @@
-# Status and remaining work (2026-11-09)
+# Status (updated 2026-11-09)
 
-| Area | Implemented | Tested | Platforms | Limitations |
-|---|---|---|---|---|
-| Lexer/parser/AST | yes | 15 error-code tests | any (Go) | single file, no modules |
-| Type checker | yes (Int/Bool/String/structs/optionals/enums+match) | error suite (20 cases) | any | no generics/traits; match is statement-only |
-| JSON diagnostics | yes | schema check in tests | any | no auto-fix |
-| x86-64 codegen | yes, naive | 11 programs, deterministic asm | Linux x86-64 | ~3.1x slower than gcc -O2 on fib |
-| GC (mark-sweep, precise) | yes | all programs also under GC-stress | Linux x86-64 | single-threaded, non-generational |
-| Errors: `T!`, `fail`, `?`, traces, unused-result check | yes | 3 programs + 5 error cases | any | no error kinds/matching by type yet |
-| Debug mode (`-g`) stack traces | yes | exact-trace test, all programs re-run | Linux x86-64 | line granularity = statement; no debugger/DWARF yet |
-| HTTP server example (blocking TCP) | yes | real-socket test under GC stress | Linux | one connection at a time, no TLS, no timeouts |
-| Hardened binaries | yes | readelf test | Linux x86-64 | runtime itself unaudited |
-| Deterministic cleanup (`using`) | no | - | - | planned |
-| Threads/scheduler, collections, files, net | no | - | - | Phase 3 |
-| HTTP/JSON/DB, tensors, GPU, FFI | no | - | - | Phases 4-6 |
-| fmt, LSP, package manager | no | - | - | Phase 7 |
-| ARM64, fuzzing, benchmarks suite | no | - | - | Phase 8 |
+What exists and is tested (all programs under `tests/programs` also run under GC stress and as `-g` builds; `go test ./...`):
 
-Phase 0 (docs): partial. Phase 1 (compiler): done for the v0.1 subset. Phase 2 (GC): core done; missing `using`, stats API depth,
-pause metrics, memory limits.
+| Area | State | Limits |
+|---|---|---|
+| Front end: lexer, parser, checker, JSON diagnostics | working; stable error codes (docs/diagnostics.md) | fuzzed only in short runs (45 s + 40 s) |
+| Types | Int, Float, Bool, String, structs, enums, arrays, maps, optionals `T?`, results `T!`, function values, **generics** | no traits/methods, no closures capturing variables, no sized ints, map keys Int/String only |
+| Errors / debugging | `T!`, `fail`, `?` with traces, unused-result check, `panic`, `-g` stack traces | no error kinds / matching on type |
+| Native toolchain | own x86-64 assembler + ELF writer, no gcc/libc; inliner; dead-function elimination; symbols for gdb/objdump | Linux x86-64 only; no register allocation (fib 0.64 s vs Go 0.46 s, C -O2 0.21 s) |
+| Runtime (written in Sable) | size-class heap, mark-sweep GC (cycles), strings, arrays, maps, floats, math, files, sockets, epoll | single-threaded, non-generational, no weak refs/finalizers |
+| Standard library (in Sable) | http, html, json, serve (epoll), tensor (CPU), list, option | JSON ints only; tensors are plain loops; no TLS, no keep-alive |
+| Scale | epoll event loop + pre-fork workers: 113k req/s at 3000 clients, 0 errors (benchmarks/load) | no threads; no shared state across workers |
+| Security | static PIE, NX stack, bounds/overflow checks, size limits, escaping helpers, E0290 confines unsafe intrinsics to the runtime | no external audit; no stack canaries; deep recursion segfaults |
 
-## Next steps (in order)
-1. Write the real research docs (verify claims against official docs; fill source-index).
-2. Language: `Result`/`?` errors, match expressions, arrays/slices (bounds-checked), generics, modules, `using` cleanup.
-3. Introduce a target-neutral IR; register allocation; ARM64 emitter; or LLVM when installable.
-4. Threads: per-thread shadow stacks, safe points, scheduler, channels, structured concurrency.
-5. Stdlib: HTTP, JSON, logging, config; one DB; example CRUD API.
-6. Tooling: `fmt`, `test`, LSP; fuzz the front end; sanitizer builds of the runtime.
-7. AI/GPU integration (tensors, DLPack, ONNX Runtime, CUDA) only after 1-5.
+Not started: threads, TLS, database drivers, ARM64, GPU/CUDA, ONNX/DLPack, formatter, language server, package manager, `sable test`.
+Ordered plan: docs/TODO.md. Measurements: benchmarks/.

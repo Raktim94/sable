@@ -18,6 +18,9 @@ func isRT(file string) bool { return strings.HasPrefix(file, "rt/") }
 // symName is the assembler symbol of a function. Runtime functions named rt_x
 // are exported as sable_x so generated code can call them by fixed names.
 func symName(fn *FuncDecl) string {
+	if fn.Sym != "" {
+		return "sable_fn_" + fn.Sym
+	}
 	if isRT(fn.File) && strings.HasPrefix(fn.Name, "rt_") {
 		return "sable_" + strings.TrimPrefix(fn.Name, "rt_")
 	}
@@ -529,7 +532,9 @@ func (f *fgen) genRaw(e Expr) {
 	case *StringLit:
 		f.emit("lea rax, [rip + %s]", f.g.strLabel(x.Val))
 	case *Ident:
-		if x.Const != nil {
+		if x.FuncRef != nil {
+			f.emit("lea rax, [rip + %s]", symName(x.FuncRef))
+		} else if x.Const != nil {
 			f.emit("mov rax, %d", x.Const.Val)
 		} else if x.Variant != nil {
 			f.genEnumLit(x.Variant, nil)
@@ -558,6 +563,14 @@ func (f *fgen) genRaw(e Expr) {
 		f.emit("mov rax, QWORD PTR [rax + %d]", objHeader+8*x.Field.Index)
 	case *ArrayLit:
 		f.genArrayLit(x)
+	case *CallValue:
+		fp := f.newSlot(false)
+		f.genExpr(x.Fn)
+		f.store(fp)
+		done := f.passArgs(x.Args)
+		f.load(fp, "rax")
+		f.emit("call rax")
+		done()
 	case *MapLit:
 		f.genMapLit(x)
 	case *IndexExpr:
@@ -716,6 +729,13 @@ func (f *fgen) genCall(x *Call) {
 	}
 	if x.Builtin != "" {
 		f.genBuiltin(x)
+		return
+	}
+	if x.CalleeSym != nil { // indirect call through a function value
+		done := f.passArgs(x.Args)
+		f.load(f.slots[x.CalleeSym], "rax")
+		f.emit("call rax")
+		done()
 		return
 	}
 	done := f.passArgs(x.Args)

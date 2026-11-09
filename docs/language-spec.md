@@ -30,6 +30,19 @@ Maps: type `{K: V}` with `Int` or `String` keys, literal `{"a": 1}`, `let m: {St
 `m[k] = v`, `m[k] += 1`, `has(m, k)`, `remove(m, k)`, `get_or(m, k, default)`, `keys(m) -> [K]`, `len(m)`. Open-addressing hash table
 implemented in the Sable runtime; iteration order is unspecified. Maps are reference values.
 
+## Generics (implemented)
+`fn first<T>(xs: [T]) -> Option<T>`, `struct Pair<A, B> { a: A  b: B }`, `enum Option<T> { Some(T)  None }`. Type arguments of calls,
+struct literals and enum variants are **inferred** from the arguments (`first([1, 2])`, `Pair { a: 1, b: "x" }`, `Some(5)`); types
+are written `Pair<Int, String>`, `Box<Box<Int>>`. A bare `None` fits any `Option<T>` but needs context (`let o: Option<Int> = None`).
+Implemented by monomorphization: each distinct instantiation is compiled like hand-written code (no boxing, no runtime cost).
+There are no trait bounds: operations are checked per instance, so `biggest<String>` using `>` is an error that names the instance.
+Limits: no explicit call-site type arguments, generic functions cannot be used as values, at most 2000 instances per program (E0302).
+
+## Function values (implemented)
+Type `fn(A, B) -> R`. A named top-level function is a value (`apply(double, 21)`, `{"d": double}`, struct fields); call through
+a variable or expression (`f(x)`, `op.run(10)`). **No closures yet**: function values cannot capture local variables.
+`panic(msg)` stops the program (exit 101, trace in `-g`) and counts as never returning.
+
 ## Errors (implemented)
 `T!` is "a `T` or an `Error`" (`Unit!` for procedures). `fail("msg")` / `fail_code(code, "msg")` create failures; returning a plain
 `T` from a `T!` function succeeds. `x?` unwraps or returns the error to the caller, appending `at fn (file:line)` to the error's

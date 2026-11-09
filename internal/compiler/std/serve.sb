@@ -2,8 +2,8 @@
 // connections (idle ones cost a map entry, not a thread). Usage:
 //
 //   import "std/serve"
-//   fn handle(req: String) -> String { http_text(200, "hi") }     // you define this
-//   fn main() { serve(8080, 4) }                                    // port, worker processes
+//   fn handle(req: String) -> String { http_text(200, "hi") }
+//   fn main() { serve(8080, 4, handle) }       // port, worker processes, request handler
 //
 // Every response closes the connection (no keep-alive yet). Limits: 10,000 connections per worker,
 // 1 MiB request, 64 KiB headers, 15 s idle timeout (slow-client defence).
@@ -80,7 +80,7 @@ fn conn_respond(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, resp: String) {
     conn_flush(ep, conns, fd, cn)
 }
 
-fn conn_readable(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn) {
+fn conn_readable(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> String) {
     let s = tcp_recv(fd)
     let st = tcp_status()
     if st == 2 {
@@ -94,7 +94,7 @@ fn conn_readable(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn) {
     cn.last = now_ms()
     let done = request_complete(cn.buf)
     if done == 1 {
-        conn_respond(ep, conns, fd, cn, handle(cn.buf))
+        conn_respond(ep, conns, fd, cn, h(cn.buf))
     } else if done < 0 {
         conn_respond(ep, conns, fd, cn, http_text(413, "request too large or malformed"))
     }
@@ -109,7 +109,7 @@ fn sweep_idle(ep: Int, conns: {Int: Conn}) {
     }
 }
 
-fn serve(port: Int, workers: Int) {
+fn serve(port: Int, workers: Int, h: fn(String) -> String) {
     let id = fork_workers(workers)
     let srv = tcp_listen_nb(port)
     if srv < 0 {
@@ -153,7 +153,7 @@ fn serve(port: Int, workers: Int) {
             if cn.writing {
                 conn_flush(ep, conns, fd, cn)
             } else {
-                conn_readable(ep, conns, fd, cn)
+                conn_readable(ep, conns, fd, cn, h)
             }
         }
     }

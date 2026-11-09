@@ -134,7 +134,39 @@ func (ps *parser) syncTop() {
 
 func (ps *parser) parseType() (TypeRef, bool) {
 	var tr TypeRef
-	if ps.cur().Kind == LBRACE {
+	if ps.cur().Kind == KW_FN { // function type: fn(A, B) -> R
+		ft := ps.next()
+		if _, ok := ps.expect(LPAREN, "`(`"); !ok {
+			return TypeRef{}, false
+		}
+		tr = TypeRef{Name: "fn", IsFn: true, Start: ft.Start}
+		for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+			a, ok := ps.parseType()
+			if !ok {
+				return TypeRef{}, false
+			}
+			tr.FnParams = append(tr.FnParams, a)
+			if ps.cur().Kind == COMMA {
+				ps.next()
+			} else {
+				break
+			}
+		}
+		rp, ok := ps.expect(RPAREN, "`)`")
+		if !ok {
+			return TypeRef{}, false
+		}
+		tr.End = rp.End
+		if ps.cur().Kind == ARROW {
+			ps.next()
+			r, ok := ps.parseType()
+			if !ok {
+				return TypeRef{}, false
+			}
+			tr.FnRet = &r
+			tr.End = r.End
+		}
+	} else if ps.cur().Kind == LBRACE {
 		lb := ps.next()
 		k, ok := ps.parseType()
 		if !ok {
@@ -169,6 +201,26 @@ func (ps *parser) parseType() (TypeRef, bool) {
 			return TypeRef{}, false
 		}
 		tr = TypeRef{Name: t.Text, Start: t.Start, End: t.End}
+		if ps.cur().Kind == LT { // generic instance: Name<A, B>
+			ps.next()
+			for ps.cur().Kind != GT && ps.cur().Kind != SHR && ps.cur().Kind != EOF {
+				a, ok := ps.parseType()
+				if !ok {
+					return TypeRef{}, false
+				}
+				tr.Args = append(tr.Args, a)
+				if ps.cur().Kind == COMMA {
+					ps.next()
+				} else {
+					break
+				}
+			}
+			endTok := ps.cur()
+			if !ps.closeAngle() {
+				return TypeRef{}, false
+			}
+			tr.End = endTok.End
+		}
 	}
 	if ps.cur().Kind == QUESTION {
 		tr.Opt = true
@@ -188,6 +240,7 @@ func (ps *parser) parseStruct() *StructDecl {
 		return nil
 	}
 	sd := &StructDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
+	sd.TypeParams = ps.parseTypeParams()
 	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
 		ps.syncTop()
 		return nil
@@ -237,6 +290,7 @@ func (ps *parser) parseFunc() *FuncDecl {
 		return nil
 	}
 	fn := &FuncDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
+	fn.TypeParams = ps.parseTypeParams()
 	if _, ok := ps.expect(LPAREN, "`(`"); !ok {
 		ps.syncTop()
 		return nil
@@ -597,7 +651,34 @@ func (ps *parser) parsePostfix() Expr {
 	if x == nil {
 		return nil
 	}
-	for ps.cur().Kind == DOT || ps.cur().Kind == LBRACKET || ps.cur().Kind == QUESTION {
+	for ps.cur().Kind == DOT || ps.cur().Kind == LBRACKET || ps.cur().Kind == QUESTION || ps.cur().Kind == LPAREN {
+		if ps.cur().Kind == LPAREN {
+			ps.next()
+			saved := ps.noStructLit
+			ps.noStructLit = false
+			var args []Expr
+			for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+				a := ps.parseExpr()
+				if a == nil {
+					ps.noStructLit = saved
+					return nil
+				}
+				args = append(args, a)
+				if ps.cur().Kind == COMMA {
+					ps.next()
+				} else {
+					break
+				}
+			}
+			ps.noStructLit = saved
+			rp, ok := ps.expect(RPAREN, "`)`")
+			if !ok {
+				return nil
+			}
+			s, _ := x.span()
+			x = &CallValue{exprBase: exprBase{Start: s, End: rp.End}, Fn: x, Args: args}
+			continue
+		}
 		if ps.cur().Kind == QUESTION {
 			q := ps.next()
 			s, _ := x.span()
@@ -814,6 +895,7 @@ func (ps *parser) parseEnum() *EnumDecl {
 		return nil
 	}
 	ed := &EnumDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
+	ed.TypeParams = ps.parseTypeParams()
 	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
 		ps.syncTop()
 		return nil
@@ -973,4 +1055,46 @@ func (ps *parser) parseInterp(t Token) Expr {
 		ie.Parts = append(ie.Parts, x)
 	}
 	return ie
+}
+
+// parseTypeParams parses an optional `<T, U>` list after a declaration name.
+func (ps *parser) parseTypeParams() []string {
+	if ps.cur().Kind != LT {
+		return nil
+	}
+	ps.next()
+	var names []string
+	for ps.cur().Kind != GT && ps.cur().Kind != EOF {
+		n, ok := ps.expect(IDENT, "a type parameter name")
+		if !ok {
+			return names
+		}
+		names = append(names, n.Text)
+		if ps.cur().Kind == COMMA {
+			ps.next()
+		} else {
+			break
+		}
+	}
+	ps.expect(GT, "`>`")
+	return names
+}
+
+// closeAngle consumes one `>`, splitting a `>>` token so `Box<Box<Int>>` parses.
+func (ps *parser) closeAngle() bool {
+	switch ps.cur().Kind {
+	case GT:
+		ps.next()
+		return true
+	case SHR:
+		ps.toks[ps.p].Kind = GT
+		ps.toks[ps.p].Text = ">"
+		ps.toks[ps.p].Start.Off++
+		ps.toks[ps.p].Start.Col++
+		return true
+	}
+	t := ps.cur()
+	d := ps.errTok("E0102", "expected `>`, found "+describe(t), t)
+	d.Expected, d.Actual = "`>`", describe(t)
+	return false
 }

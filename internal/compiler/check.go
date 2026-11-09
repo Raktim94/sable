@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 )
 
 // MaxParams is the v0.1 limit on function parameters (register-passed only).
@@ -58,6 +59,7 @@ var builtins = map[string]*builtin{
 	"fabs":          {"fabs", []Type{tyFloat}, tyFloat, "sable_fabs"},
 	"floor":         {"floor", []Type{tyFloat}, tyFloat, "sable_floor"},
 	"ceil":          {"ceil", []Type{tyFloat}, tyFloat, "sable_ceil"},
+	"panic":         {"panic", []Type{tyString}, tyUnit, "sable_panic"},
 	"assert":        {"assert", []Type{tyBool}, tyUnit, "sable_assert"},
 	"push":          {"push", []Type{tyErr, tyErr}, tyUnit, "sable_arr_push"},
 	"has":           {"has", []Type{tyErr, tyErr}, tyBool, ""},
@@ -108,16 +110,25 @@ var intrinsics = map[string]*builtin{
 }
 
 type Checker struct {
-	ds       *Diagnostics
-	structs  map[string]*StructDecl
-	enums    map[string]*EnumDecl
-	consts   map[string]*ConstDecl
-	variants map[string]*Variant
-	funcs    map[string]*FuncDecl
-	scopes   []map[string]*Symbol
-	cur      *FuncDecl
-	tail     Stmt
-	loops    int
+	file         *File
+	genFuncs     map[string]*FuncDecl
+	genStructs   map[string]*StructDecl
+	genEnums     map[string]*EnumDecl
+	genVariants  map[string]*genVariant
+	funcInst     map[string]*FuncDecl
+	pending      []*FuncDecl
+	instLimitHit bool
+	instCount    int
+	ds           *Diagnostics
+	structs      map[string]*StructDecl
+	enums        map[string]*EnumDecl
+	consts       map[string]*ConstDecl
+	variants     map[string]*Variant
+	funcs        map[string]*FuncDecl
+	scopes       []map[string]*Symbol
+	cur          *FuncDecl
+	tail         Stmt
+	loops        int
 }
 
 // Check resolves names and types in f, annotating the AST in place.
@@ -125,6 +136,10 @@ func Check(f *File, ds *Diagnostics) {
 	mainFile := ds.File
 	defer func() { ds.File = mainFile }()
 	c := &Checker{ds: ds, structs: map[string]*StructDecl{}, enums: map[string]*EnumDecl{}, consts: map[string]*ConstDecl{}, variants: map[string]*Variant{}, funcs: map[string]*FuncDecl{}}
+	c.file = f
+	c.genFuncs, c.genStructs, c.genEnums = map[string]*FuncDecl{}, map[string]*StructDecl{}, map[string]*EnumDecl{}
+	c.genVariants, c.funcInst = map[string]*genVariant{}, map[string]*FuncDecl{}
+	c.extractGenerics(f)
 	for _, s := range f.Structs {
 		ds.File = s.File
 		if prev, dup := c.structs[s.Name]; dup {
@@ -240,6 +255,21 @@ func Check(f *File, ds *Diagnostics) {
 			c.checkFunc(fn)
 		}
 	}
+	for len(c.pending) > 0 { // generic instances (may enqueue more instances)
+		fn := c.pending[0]
+		c.pending = c.pending[1:]
+		ds.File = fn.File
+		before := len(ds.List)
+		c.checkFunc(fn)
+		for i := before; i < len(ds.List); i++ { // say which instantiation caused the error
+			note := "while compiling the generic instance `" + fn.Name + "`"
+			if ds.List[i].Help != "" {
+				ds.List[i].Help += "; " + note
+			} else {
+				ds.List[i].Help = note
+			}
+		}
+	}
 }
 
 func (c *Checker) resolveType(tr TypeRef) Type {
@@ -267,6 +297,34 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 		resElems[t.Name] = it
 		return t
 	}
+	if tr.IsFn { // fn(A, B) -> R
+		var ps []Type
+		var names []string
+		for _, p := range tr.FnParams {
+			pt := c.resolveType(p)
+			if pt.Kind == TErr {
+				return tyErr
+			}
+			ps = append(ps, pt)
+			names = append(names, pt.String())
+		}
+		ret := tyUnit
+		if tr.FnRet != nil {
+			if ret = c.resolveType(*tr.FnRet); ret.Kind == TErr {
+				return tyErr
+			}
+		}
+		t = Type{Kind: TFunc, Name: "fn(" + strings.Join(names, ",") + ")->" + ret.String()}
+		funcSigs[t.Name] = struct {
+			params []Type
+			ret    Type
+		}{ps, ret}
+		if tr.Opt {
+			c.ds.add("E0203", "type", tr.Start, tr.End, "function types cannot be optional")
+			return tyErr
+		}
+		return t
+	}
 	if tr.Key != nil { // {K: V}
 		kt, vt := c.resolveType(*tr.Key), c.resolveType(*tr.Elem)
 		if kt.Kind == TErr || vt.Kind == TErr {
@@ -290,6 +348,29 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 		t = Type{Kind: TArray, Name: et.String()}
 		arrElems[t.Name] = et
 		t.Opt = tr.Opt
+		return t
+	}
+	if tr.Fixed != nil {
+		t = *tr.Fixed
+		if tr.Opt {
+			if !t.IsRef() {
+				c.ds.add("E0203", "type", tr.Start, tr.End, fmt.Sprintf("optional `%s?` is not supported; only reference types can be optional", t))
+				return tyErr
+			}
+			t.Opt = true
+		}
+		return t
+	}
+	if len(tr.Args) > 0 || c.genStructs[tr.Name] != nil || c.genEnums[tr.Name] != nil {
+		if len(tr.Args) == 0 {
+			d := c.ds.add("E0301", "type", tr.Start, tr.End, fmt.Sprintf("generic type `%s` needs type arguments", tr.Name))
+			d.Help = "e.g. `" + tr.Name + "<Int>`"
+			return tyErr
+		}
+		t = c.resolveGenericRef(tr)
+		if t.Kind != TErr && tr.Opt {
+			t.Opt = true
+		}
 		return t
 	}
 	switch tr.Name {
@@ -380,6 +461,10 @@ func blockReturns(b *Block) bool {
 		switch s := s.(type) {
 		case *ReturnStmt:
 			return true
+		case *ExprStmt:
+			if call, ok := s.X.(*Call); ok && call.Builtin == "panic" {
+				return true // never returns
+			}
 		case *Block:
 			if blockReturns(s) {
 				return true
@@ -442,6 +527,13 @@ func assignable(to, from Type) bool {
 	if from.Kind == TFail {
 		return to.Kind == TResult
 	}
+	if from.Kind == TEnum && to.Kind == TEnum {
+		if fi, ok := instInfos[from.Name]; ok && fi.hole {
+			if ti, ok := instInfos[to.Name]; ok && ti.base == fi.base {
+				return to.Opt || !from.Opt // a bare `None` fits any instance of its enum
+			}
+		}
+	}
 	if to.Kind == TResult && from.Kind != TResult {
 		return assignable(to.inner(), from) // implicit success wrap
 	}
@@ -482,6 +574,10 @@ func (c *Checker) checkStmt(st Stmt) {
 		} else if ty.Kind == TEmptyArr {
 			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the element type of an empty array literal")
 			d.Help = "add a type annotation, e.g. `let xs: [Int] = []`"
+			ty = tyErr
+		} else if ty.Kind == TEnum && instInfos[ty.Name].hole {
+			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the type arguments of this value")
+			d.Help = "add a type annotation, e.g. `let x: Option<Int> = None`"
 			ty = tyErr
 		} else if ty.Kind == TEmptyMap {
 			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the type of an empty map literal")
@@ -666,6 +762,17 @@ func (c *Checker) checkExpr(e Expr) {
 				x.Const, x.T = k, tyInt
 				return
 			}
+			if gv, ok := c.genVariants[x.Name]; ok {
+				v := gv.enum.Variants[gv.tag]
+				if len(v.Fields) > 0 {
+					d := c.ds.add("E0261", "type", x.Start, x.End, fmt.Sprintf("variant `%s` needs %d argument(s)", v.Name, len(v.Fields)))
+					d.Help = fmt.Sprintf("write `%s(...)`", v.Name)
+					return
+				}
+				inst := c.instEnum(gv.enum, c.holeArgs(len(gv.enum.TypeParams)))
+				x.Variant, x.T = inst.Variants[gv.tag], Type{Kind: TEnum, Name: inst.Name}
+				return
+			}
 			if v, ok := c.variants[x.Name]; ok {
 				x.Variant, x.T = v, Type{Kind: TEnum, Name: v.Enum.Name}
 				if len(v.Fields) > 0 {
@@ -674,10 +781,17 @@ func (c *Checker) checkExpr(e Expr) {
 				}
 				return
 			}
-			d := c.ds.add("E0213", "name", x.Start, x.End, fmt.Sprintf("cannot find `%s` in this scope", x.Name))
-			if _, isFn := c.funcs[x.Name]; isFn {
-				d.Help = "functions must be called, e.g. `" + x.Name + "(...)`"
+			if fn, ok := c.funcs[x.Name]; ok {
+				x.FuncRef, x.T = fn, c.funcType(fn)
+				return
 			}
+			if _, ok := c.genFuncs[x.Name]; ok {
+				d := c.ds.add("E0310", "type", x.Start, x.End, fmt.Sprintf("generic function `%s` cannot be used as a value", x.Name))
+				d.Help = "wrap it in a small non-generic function with concrete types"
+				x.T = tyErr
+				return
+			}
+			c.ds.add("E0213", "name", x.Start, x.End, fmt.Sprintf("cannot find `%s` in this scope", x.Name))
 			x.T = tyErr
 			return
 		}
@@ -756,6 +870,31 @@ func (c *Checker) checkExpr(e Expr) {
 			return
 		}
 		x.T = xt.elem()
+	case *CallValue:
+		c.checkExpr(x.Fn)
+		for _, a := range x.Args {
+			c.checkExpr(a)
+		}
+		x.T = tyErr
+		ft := x.Fn.ty()
+		if ft.Kind == TErr {
+			return
+		}
+		if ft.Kind != TFunc {
+			a, b := x.Fn.span()
+			c.ds.add("E0311", "type", a, b, fmt.Sprintf("cannot call a value of type %s", ft))
+			return
+		}
+		sig := funcSigs[ft.Name]
+		x.T = sig.ret
+		if len(x.Args) != len(sig.params) {
+			d := c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("this function value takes %d argument(s), found %d", len(sig.params), len(x.Args)))
+			d.Expected, d.Actual = fmt.Sprint(len(sig.params)), fmt.Sprint(len(x.Args))
+			return
+		}
+		for i, pt := range sig.params {
+			c.expectAssignable(x.Args[i], pt, "in call through a function value")
+		}
 	case *MapLit:
 		c.checkMapLit(x)
 	case *FieldExpr:
@@ -875,6 +1014,19 @@ func (c *Checker) checkCall(x *Call) {
 		c.checkExpr(a)
 	}
 	x.T = tyErr
+	if sym := c.lookup(x.Name); sym != nil && sym.Ty.Kind == TFunc {
+		sig := funcSigs[sym.Ty.Name]
+		x.CalleeSym, x.T = sym, sig.ret
+		if len(x.Args) != len(sig.params) {
+			d := c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("`%s` takes %d argument(s), found %d", x.Name, len(sig.params), len(x.Args)))
+			d.Expected, d.Actual = fmt.Sprint(len(sig.params)), fmt.Sprint(len(x.Args))
+			return
+		}
+		for i, pt := range sig.params {
+			c.expectAssignable(x.Args[i], pt, "in call through `"+x.Name+"`")
+		}
+		return
+	}
 	if b, ok := intrinsics[x.Name]; ok {
 		if !isRT(c.cur.File) {
 			d := c.ds.add("E0290", "resolution", x.Start, x.End, fmt.Sprintf("`%s` is an unsafe runtime intrinsic and cannot be used outside the runtime", x.Name))
@@ -928,8 +1080,20 @@ func (c *Checker) checkCall(x *Call) {
 		}
 		return
 	}
+	if gv, ok := c.genVariants[x.Name]; ok {
+		c.genericVariantCall(x, gv)
+		return
+	}
+	if g, ok := c.genFuncs[x.Name]; ok {
+		c.callGeneric(x, g)
+		return
+	}
 	fn, ok := c.funcs[x.Name]
 	if !ok {
+		if sym := c.lookup(x.Name); sym != nil && sym.Ty.Kind != TErr { // a variable that is not a function
+			c.ds.add("E0311", "type", x.NameStart, x.NameEnd, fmt.Sprintf("cannot call `%s`: it is a value of type %s, not a function", x.Name, sym.Ty))
+			return
+		}
 		d := c.ds.add("E0213", "name", x.NameStart, x.NameEnd, fmt.Sprintf("cannot find function `%s`", x.Name))
 		if _, isStruct := c.structs[x.Name]; isStruct {
 			d.Help = "to construct a struct use braces: `" + x.Name + " { field: value }`"
@@ -954,10 +1118,18 @@ func (c *Checker) checkStructLit(x *StructLit) {
 	}
 	sd, ok := c.structs[x.Name]
 	if !ok {
+		if g := c.genStructs[x.Name]; g != nil {
+			if sd = c.genericStructLit(x, g); sd == nil {
+				return
+			}
+			ok = true
+		}
+	}
+	if !ok {
 		c.ds.add("E0202", "name", x.Start, x.End, fmt.Sprintf("unknown struct `%s`", x.Name))
 		return
 	}
-	x.Decl, x.T = sd, Type{Kind: TStruct, Name: x.Name}
+	x.Decl, x.T = sd, Type{Kind: TStruct, Name: sd.Name}
 	seen := map[string]bool{}
 	for _, f := range x.Fields {
 		fl := sd.field(f.Name)
@@ -1280,4 +1452,65 @@ func (c *Checker) checkMapLit(x *MapLit) {
 		c.expectAssignable(x.Keys[i], kt, "as map key")
 		c.expectAssignable(x.Vals[i], vt, "in map literal")
 	}
+}
+
+// extractGenerics moves generic declarations out of the file's lists: they are only ever
+// compiled through their instances.
+func (c *Checker) extractGenerics(f *File) {
+	var funcs []*FuncDecl
+	for _, fn := range f.Funcs {
+		if len(fn.TypeParams) == 0 {
+			funcs = append(funcs, fn)
+			continue
+		}
+		c.ds.File = fn.File
+		if _, dup := c.genFuncs[fn.Name]; dup {
+			c.ds.add("E0205", "name", fn.NameStart, fn.NameEnd, fmt.Sprintf("function `%s` is already defined", fn.Name))
+			continue
+		}
+		c.genFuncs[fn.Name] = fn
+	}
+	f.Funcs = funcs
+	var structs []*StructDecl
+	for _, s := range f.Structs {
+		if len(s.TypeParams) == 0 {
+			structs = append(structs, s)
+			continue
+		}
+		c.ds.File = s.File
+		c.genStructs[s.Name] = s
+	}
+	f.Structs = structs
+	var enums []*EnumDecl
+	for _, e := range f.Enums {
+		if len(e.TypeParams) == 0 {
+			enums = append(enums, e)
+			continue
+		}
+		c.ds.File = e.File
+		c.genEnums[e.Name] = e
+		for _, v := range e.Variants {
+			if _, dup := c.genVariants[v.Name]; dup {
+				c.ds.add("E0260", "name", v.Start, v.End, fmt.Sprintf("variant name `%s` is already used by another type or variant", v.Name))
+				continue
+			}
+			c.genVariants[v.Name] = &genVariant{enum: e, tag: v.Tag}
+		}
+	}
+	f.Enums = enums
+}
+
+func (c *Checker) funcType(fn *FuncDecl) Type {
+	var ps []Type
+	var names []string
+	for _, p := range fn.Params {
+		ps = append(ps, p.Ty)
+		names = append(names, p.Ty.String())
+	}
+	t := Type{Kind: TFunc, Name: "fn(" + strings.Join(names, ",") + ")->" + fn.RetTy.String()}
+	funcSigs[t.Name] = struct {
+		params []Type
+		ret    Type
+	}{ps, fn.RetTy}
+	return t
 }

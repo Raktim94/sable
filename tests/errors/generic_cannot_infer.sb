@@ -1,0 +1,4 @@
+fn first<T>(xs: [T]) -> T = xs[0]
+fn main() {
+    let x = first([]) // expect-error: E0300
+}

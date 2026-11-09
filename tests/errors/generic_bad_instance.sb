@@ -1,0 +1,9 @@
+fn biggest<T>(a: T, b: T) -> T {
+    if a > b { // expect-error: E0210 // expect-error: E0210
+        return a
+    }
+    b
+}
+fn main() {
+    println(biggest("a", "b"))
+}

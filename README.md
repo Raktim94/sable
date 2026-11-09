@@ -58,11 +58,12 @@ go test ./...                              # full suite (also builds and runs pr
 
 | Area | Details |
 |---|---|
-| Language | `Int` `Float` `Bool` `String`, structs, enums with payloads + exhaustive `match`, arrays `[T]`, hash maps `{K: V}`, optionals `T?`, `if let` / `while let`, `for` over ranges and arrays, `const`, bit operators, string interpolation `"${x}"`, tail-expression returns, `import` |
+| Language | `Int` `Float` `Bool` `String`, structs, enums with payloads + exhaustive `match`, **generics** (`Option<T>`, `fn map<T, U>`, inferred, zero runtime cost), **function values** `fn(A) -> B`, arrays `[T]`, hash maps `{K: V}`, optionals `T?`, `if let` / `while let`, `for` over ranges and arrays, `const`, bit operators, string interpolation `"${x}"`, tail-expression returns, `import` |
 | Errors | `T!` results, `fail`/`fail_code`, `?` propagation with automatic traces, `if let v = f() { } else e { }`; **ignoring a result is a compile error** |
 | Safety | non-null by default, bounds-checked arrays/strings, overflow and divide-by-zero panic (exit 101), no unsafe code outside the runtime |
 | Memory | precise, non-moving mark-sweep GC (cycles handled), 16-byte object headers, size-class heap: **about half the memory** of the earlier malloc-based runtime |
 | Toolchain | own x86-64 assembler + ELF64 writer, small-function inliner, dead-function elimination, ELF symbols (works with `gdb`, `objdump`, `nm`) |
+| Libraries (all written in Sable) | `std/list` (map, filter, fold, sort, reverse, ...), `std/option`, `std/json`, `std/http`, `std/html`, `std/serve`, `std/tensor` |
 | AI foundation | `Float` + `exp`/`ln`/`sqrt`, `std/tensor` (CPU tensors: matmul, transpose, softmax, relu, dense layer) with shape errors as values; no SIMD/GPU yet, so slow |
 | Data | `std/json`: strict JSON parser with depth/size limits and serializer (integers only so far) |
 | Scale | `std/serve`: epoll event loop (thousands of connections per worker process, idle-timeout and size limits) + pre-fork workers; measured 113k req/s at 3000 concurrent clients with 0 errors |
@@ -84,7 +85,7 @@ go test ./...                              # full suite (also builds and runs pr
 |---|---|
 | Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run) |
 | x86-64 backend + runtime | working, unoptimised (stack-slot code, no register allocation) |
-| Generics, traits/methods, closures, maps, floats, sized ints, modules/visibility | not started |
+| Traits/methods, closures that capture variables, sized ints, modules/visibility | not started |
 | Threads, TLS, keep-alive, database drivers | not started (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |

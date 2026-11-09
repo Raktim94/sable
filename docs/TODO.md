@@ -14,10 +14,11 @@
 - [x] A5 float type (`Float`, 64-bit IEEE, no implicit conversions)
 - [ ] A6 sized ints (`U8 I32 U64`), explicit conversions
 - [x] A7 maps `{K: V}` (Int/String keys; sets TODO)
-- [ ] A8 generics for functions and structs/enums (monomorphisation)
+- [x] A8 generics for functions, structs, enums (monomorphisation, inference, instance limit)
 - [ ] A9 traits/interfaces + impl blocks, methods `x.f()`
-- [ ] A10 closures / function values
-- [ ] A11 `Option<T>` for value types (`Int?`)
+- [x] A10a function values (named functions, indirect calls)
+- [ ] A10 closures that capture variables
+- [x] A11 `Option<T>` for any type via generics (std/option); the `T?` sugar still only covers reference types
 - [ ] A12 tuples, destructuring `let (a, b) = ...`
 - [ ] A13 char literals, UTF-8 string iteration, Unicode-safe `len`
 - [ ] A14 multi-line strings, raw strings

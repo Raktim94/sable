@@ -27,6 +27,11 @@ No automatic fix is emitted yet (`help` is advice, not a patch).
 | E0265-E0268 | syntax/name/type | unreachable or duplicate arm, `_` with bindings, unknown variant, wrong binding count |
 | E0250 | syntax | `break`/`continue` outside loop |
 | E0296 | type | operator not defined for Float (`%`, bit operators) |
+| E0300 | type | cannot infer a generic type parameter |
+| E0301 | type | wrong number of type arguments / missing type arguments / arguments on a non-generic type |
+| E0302 | resolution | runaway generic instantiation (limit 2000) |
+| E0310 | type | generic function used as a value |
+| E0311 | type | calling something that is not a function |
 | E0295 | type | map key type is not Int or String |
 | E0270 | type | indexing a non-array or optional array |
 | E0271 | type | `for` over something that is not an array or range |

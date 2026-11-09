@@ -1,0 +1,166 @@
+// std/list: generic algorithms over arrays [T]. All functions return new arrays (inputs are not modified)
+// unless noted. `fn(T) -> U` arguments are plain function values (no captures yet).
+import "std/option"
+
+fn first<T>(xs: [T]) -> Option<T> {
+    if len(xs) == 0 {
+        return None
+    }
+    Some(xs[0])
+}
+
+fn last<T>(xs: [T]) -> Option<T> {
+    if len(xs) == 0 {
+        return None
+    }
+    Some(xs[len(xs) - 1])
+}
+
+fn map<T, U>(xs: [T], f: fn(T) -> U) -> [U] {
+    let out: [U] = []
+    for x in xs {
+        push(out, f(x))
+    }
+    out
+}
+
+fn filter<T>(xs: [T], keep: fn(T) -> Bool) -> [T] {
+    let out: [T] = []
+    for x in xs {
+        if keep(x) {
+            push(out, x)
+        }
+    }
+    out
+}
+
+fn fold<T, A>(xs: [T], init: A, f: fn(A, T) -> A) -> A {
+    var acc = init
+    for x in xs {
+        acc = f(acc, x)
+    }
+    acc
+}
+
+fn any<T>(xs: [T], pred: fn(T) -> Bool) -> Bool {
+    for x in xs {
+        if pred(x) {
+            return true
+        }
+    }
+    false
+}
+
+fn all<T>(xs: [T], pred: fn(T) -> Bool) -> Bool {
+    for x in xs {
+        if !pred(x) {
+            return false
+        }
+    }
+    true
+}
+
+fn find_first<T>(xs: [T], pred: fn(T) -> Bool) -> Option<T> {
+    for x in xs {
+        if pred(x) {
+            return Some(x)
+        }
+    }
+    None
+}
+
+fn reverse<T>(xs: [T]) -> [T] {
+    let out: [T] = []
+    var i = len(xs) - 1
+    while i >= 0 {
+        push(out, xs[i])
+        i -= 1
+    }
+    out
+}
+
+fn concat<T>(a: [T], b: [T]) -> [T] {
+    let out: [T] = []
+    for x in a {
+        push(out, x)
+    }
+    for x in b {
+        push(out, x)
+    }
+    out
+}
+
+// slice returns xs[from .. to) clamped to the array bounds.
+fn slice<T>(xs: [T], from: Int, to: Int) -> [T] {
+    let out: [T] = []
+    var i = from
+    if i < 0 {
+        i = 0
+    }
+    while i < to && i < len(xs) {
+        push(out, xs[i])
+        i += 1
+    }
+    out
+}
+
+fn contains<T>(xs: [T], x: T) -> Bool {
+    for v in xs {
+        if v == x {
+            return true
+        }
+    }
+    false
+}
+
+fn index_of_elem<T>(xs: [T], x: T) -> Option<Int> {
+    var i = 0
+    while i < len(xs) {
+        if xs[i] == x {
+            return Some(i)
+        }
+        i += 1
+    }
+    None
+}
+
+// sort returns a sorted copy using `less(a, b)` (stable merge sort, O(n log n)).
+fn sort<T>(xs: [T], less: fn(T, T) -> Bool) -> [T] {
+    if len(xs) <= 1 {
+        return slice(xs, 0, len(xs))
+    }
+    let mid = len(xs) / 2
+    let left = sort(slice(xs, 0, mid), less)
+    let right = sort(slice(xs, mid, len(xs)), less)
+    let out: [T] = []
+    var i = 0
+    var j = 0
+    while i < len(left) && j < len(right) {
+        if less(right[j], left[i]) {
+            push(out, right[j])
+            j += 1
+        } else {
+            push(out, left[i])
+            i += 1
+        }
+    }
+    while i < len(left) {
+        push(out, left[i])
+        i += 1
+    }
+    while j < len(right) {
+        push(out, right[j])
+        j += 1
+    }
+    out
+}
+
+fn range_of(n: Int) -> [Int] {
+    let out: [Int] = []
+    var i = 0
+    while i < n {
+        push(out, i)
+        i += 1
+    }
+    out
+}

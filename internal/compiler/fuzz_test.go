@@ -22,6 +22,9 @@ func FuzzFrontend(f *testing.F) {
 		}
 	}
 	f.Add("fn main() { let x = \"${1 +\" }")
+	f.Add("fn f<T>(x: T) -> [T] { [x] }\nfn main() { f(f(1)) }")
+	f.Add("enum O<T> { S(T)\n N }\nfn g<T>(o: O<T>) -> T { match o { S(v) => { return v } N => { return g(o) } } }\nfn main() { g(S(1)) }")
+	f.Add("fn a(f: fn(Int) -> Int) -> Int = f(1)\nfn main() { a(a) }")
 	f.Add("struct A { var a: A? }\nfn main() { let a = A { a: none } }")
 	f.Fuzz(func(t *testing.T, src string) {
 		if len(src) > 20000 {

@@ -1,0 +1,54 @@
+// std/option: Option<T> for values that may be absent (works for Int, Float, Bool too; `T?` only covers
+// reference types). Pair with `match`:
+//   match find_first(xs, is_even) { Some(v) => { ... } None => { ... } }
+enum Option<T> {
+    Some(T)
+    None
+}
+
+fn is_some<T>(o: Option<T>) -> Bool {
+    match o {
+        Some(v) => {
+            return true
+        }
+        None => {
+            return false
+        }
+    }
+}
+
+fn is_none<T>(o: Option<T>) -> Bool = !is_some(o)
+
+fn unwrap_or<T>(o: Option<T>, d: T) -> T {
+    match o {
+        Some(v) => {
+            return v
+        }
+        None => {
+            return d
+        }
+    }
+}
+
+// unwrap panics (exit 101 with the usual trace in -g builds) when the option is empty.
+fn unwrap<T>(o: Option<T>) -> T {
+    match o {
+        Some(v) => {
+            return v
+        }
+        None => {
+            panic("unwrap of an empty Option")
+        }
+    }
+}
+
+fn option_map<T, U>(o: Option<T>, f: fn(T) -> U) -> Option<U> {
+    match o {
+        Some(v) => {
+            return Some(f(v))
+        }
+        None => {
+            return None
+        }
+    }
+}

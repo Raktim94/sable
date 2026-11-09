@@ -23,5 +23,5 @@ fn main() {
     if is_int(env("WORKERS")) {
         workers = parse_int(env("WORKERS"))
     }
-    serve(port, workers)
+    serve(port, workers, handle)
 }

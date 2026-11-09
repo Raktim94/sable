@@ -323,6 +323,10 @@ func (a *assembler) instr(mn string, ops []operand) {
 		if !need(1) {
 			return
 		}
+		if mn == "call" && ops[0].kind == 'r' && ops[0].reg.size == 8 { // call r64
+			a.emitRM(false, []byte{0xFF}, 2, ops[0], false, 0)
+			return
+		}
 		if ops[0].kind != 'l' {
 			a.fail("%s needs a label", mn)
 			return
