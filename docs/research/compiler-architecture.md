@@ -7,4 +7,4 @@ Planned: name/module resolution, a typed target-neutral IR (explicit allocation,
 register allocation, ARM64 emitter, debug info, incremental/parallel builds, formatter and LSP sharing the front end.
 Decisions: ADR 0001 (Go), ADR 0002 (direct assembly; LLVM unavailable here). Revisit LLVM when installable: the main gain is
 optimisation and ARM64, the cost is a large dependency and `gc.statepoint` integration work.
-Measured weakness: naive stack-slot code is ~3.4x slower than `gcc -O2` on fib (benchmarks/RESULTS.md).
+Measured weakness: naive stack-slot code is ~3.1x slower than `gcc -O2` on fib (benchmarks/RESULTS.md).

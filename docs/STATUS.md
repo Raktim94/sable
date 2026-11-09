@@ -5,7 +5,7 @@
 | Lexer/parser/AST | yes | 15 error-code tests | any (Go) | single file, no modules |
 | Type checker | yes (Int/Bool/String/structs/optionals/enums+match) | error suite (20 cases) | any | no generics/traits; match is statement-only |
 | JSON diagnostics | yes | schema check in tests | any | no auto-fix |
-| x86-64 codegen | yes, naive | 11 programs, deterministic asm | Linux x86-64 | ~3.4x slower than gcc -O2 on fib |
+| x86-64 codegen | yes, naive | 11 programs, deterministic asm | Linux x86-64 | ~3.1x slower than gcc -O2 on fib |
 | GC (mark-sweep, precise) | yes | all programs also under GC-stress | Linux x86-64 | single-threaded, non-generational |
 | Deterministic cleanup (`using`) | no | - | - | planned |
 | Threads/scheduler, collections, files, net | no | - | - | Phase 3 |

@@ -141,19 +141,25 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	var o strings.Builder
 	fmt.Fprintf(&o, "\t.globl sable_fn_%s\nsable_fn_%s:\n", fn.Name, fn.Name)
 	fmt.Fprintf(&o, "\tpush rbp\n\tmov rbp, rsp\n\tsub rsp, .Lf%d_sz\n", f.id)
-	fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_top]\n\tmov QWORD PTR [rbp - .Lf%d_b], rax\n", f.id)
-	fmt.Fprintf(&o, "\tmov QWORD PTR [rbp - .Lf%d_b + 8], %d\n", f.id, f.nr)
-	for i := 0; i < f.nr; i++ {
-		fmt.Fprintf(&o, "\tmov QWORD PTR [rbp + (%d - .Lf%d_ro)], 0\n", 8*i, f.id)
+	if f.nr > 0 { // only functions that hold GC pointers need a shadow-stack frame
+		fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_top]\n\tmov QWORD PTR [rbp - .Lf%d_b], rax\n", f.id)
+		fmt.Fprintf(&o, "\tmov QWORD PTR [rbp - .Lf%d_b + 8], %d\n", f.id, f.nr)
+		for i := 0; i < f.nr; i++ {
+			fmt.Fprintf(&o, "\tmov QWORD PTR [rbp + (%d - .Lf%d_ro)], 0\n", 8*i, f.id)
+		}
+		fmt.Fprintf(&o, "\tlea rax, [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rax\n", f.id)
 	}
-	fmt.Fprintf(&o, "\tlea rax, [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rax\n", f.id)
 	for i, s := range paramSlots {
 		fmt.Fprintf(&o, "\tmov %s, %s\n", f.mem(s), argRegs[i])
 	}
 	o.WriteString(f.b.String())
 	// Falling off the end of a Unit function returns; value functions are
 	// proven to return by the checker, so rax is unspecified here.
-	fmt.Fprintf(&o, "%s:\n\tmov rcx, QWORD PTR [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rcx\n\tleave\n\tret\n", retL, f.id)
+	fmt.Fprintf(&o, "%s:\n", retL)
+	if f.nr > 0 {
+		fmt.Fprintf(&o, "\tmov rcx, QWORD PTR [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rcx\n", f.id)
+	}
+	o.WriteString("\tleave\n\tret\n")
 	ro := 8*f.np + 8*f.nr
 	text := o.String()
 	// Frame geometry is only known now; substitute it textually (symbolic
@@ -162,7 +168,7 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	text = strings.ReplaceAll(text, fmt.Sprintf(".Lf%d_b", f.id), fmt.Sprint(ro+16))
 	text = strings.ReplaceAll(text, fmt.Sprintf(".Lf%d_sz", f.id), fmt.Sprint((ro+16+15)/16*16))
 	o.Reset()
-	o.WriteString(text)
+	o.WriteString(peephole(text))
 	g.out.WriteString(o.String())
 }
 
@@ -647,4 +653,21 @@ func (f *fgen) genFor(s *ForStmt) {
 	f.emit("jmp %s", top)
 	f.label(end)
 	f.release(arr)
+}
+
+// peephole removes `mov rax, X` directly after `mov X, rax` (value already in
+// rax). Labels sit on their own lines, so a jump target never sits between.
+func peephole(text string) string {
+	lines := strings.Split(text, "\n")
+	out := lines[:0:0]
+	for _, ln := range lines {
+		if n := len(out); n > 0 && strings.HasPrefix(ln, "\tmov rax, ") && strings.HasPrefix(out[n-1], "\tmov ") {
+			prev := strings.TrimPrefix(out[n-1], "\tmov ")
+			if prev == strings.TrimPrefix(ln, "\tmov rax, ")+", rax" {
+				continue
+			}
+		}
+		out = append(out, ln)
+	}
+	return strings.Join(out, "\n")
 }

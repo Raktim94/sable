@@ -10,7 +10,7 @@ compiled by the same `gcc` call and linked in.
 LLVM IR would still need `clang`/`llc`, which are also absent.
 
 **Honest costs.**
-- Codegen is a naive stack-slot generator with no register allocation: measured ~3.4x slower than `gcc -O2` on recursive
+- Codegen is a naive stack-slot generator with no register allocation: measured ~3.1x slower than `gcc -O2` on recursive
   fib (benchmarks/RESULTS.md). An IR + optimiser is Phase 8 work.
 - ARM64 is not implemented. Plan: introduce a target-neutral IR first, then two emitters (or LLVM) rather than a second
   AST walker.

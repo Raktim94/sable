@@ -20,7 +20,7 @@ Plan: smaller headers, value-type structs stored inline, arenas per request, mem
 profiler (`sable profile`). Not measured against Go/Rust yet.
 
 ## 3. Fast on CPU
-Honest state: generated code is ~3.4x slower than `gcc -O2` on recursive fib. Plan: typed IR, register allocation, inlining,
+Honest state: generated code is ~3.1x slower than `gcc -O2` on recursive fib. Plan: typed IR, register allocation, inlining,
 bounds-check elimination, LLVM or a better native backend, then multi-core scheduler. Speed claims wait for benchmarks.
 
 ## 4. GPU
