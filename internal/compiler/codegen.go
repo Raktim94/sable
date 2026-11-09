@@ -404,6 +404,32 @@ func (f *fgen) okUnit() {
 
 func (f *fgen) genRaw(e Expr) {
 	switch x := e.(type) {
+	case *InterpExpr:
+		acc := f.newSlot(true)
+		for i, p := range x.Parts {
+			f.genExpr(p)
+			switch p.ty().Kind {
+			case TInt:
+				f.emit("mov rdi, rax")
+				f.rtcall("sable_str_from_int")
+			case TBool:
+				f.emit("mov rdi, rax")
+				f.rtcall("sable_str_from_bool")
+			}
+			if i == 0 {
+				f.store(acc)
+				continue
+			}
+			part := f.newSlot(true)
+			f.store(part)
+			f.load(acc, "rdi")
+			f.load(part, "rsi")
+			f.rtcall("sable_str_concat")
+			f.store(acc)
+			f.release(part)
+		}
+		f.load(acc, "rax")
+		f.release(acc)
 	case *TryExpr:
 		res := f.newSlot(true)
 		okL := f.newLabel()

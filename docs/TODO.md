@@ -1,0 +1,123 @@
+# Sable TODO (ordered roughly by priority). `[x]` = done and tested.
+
+## A. Language core
+- [x] Int/Bool/String, structs, optionals `T?`, `if let`, `while let`
+- [x] enums with payloads + exhaustive `match`
+- [x] arrays `[T]` (bounds-checked), `for` loops, ranges
+- [x] results `T!`, `fail`, `?`, error traces, unused-result error
+- [x] string interpolation `"${x}"`
+- [x] `+=` `-=` `*=`, tail-expression returns, `fn f() = expr`
+- [ ] A1 `/=` `%=` compound ops; `&&=`-style not needed
+- [ ] A2 `match` as an expression; `match` on Int/String/Bool values
+- [ ] A3 modules: `import "path.sb"` with per-file diagnostics
+- [ ] A4 visibility (`pub`) and namespaced names
+- [ ] A5 float type (`Float`, 64-bit) with defined NaN/overflow rules
+- [ ] A6 sized ints (`U8 I32 U64`), explicit conversions
+- [ ] A7 maps `{K: V}` (hash map) and sets
+- [ ] A8 generics for functions and structs/enums (monomorphisation)
+- [ ] A9 traits/interfaces + impl blocks, methods `x.f()`
+- [ ] A10 closures / function values
+- [ ] A11 `Option<T>` for value types (`Int?`)
+- [ ] A12 tuples, destructuring `let (a, b) = ...`
+- [ ] A13 char literals, UTF-8 string iteration, Unicode-safe `len`
+- [ ] A14 multi-line strings, raw strings
+- [ ] A15 constants `const X = 5`
+- [ ] A16 struct update / shorthand `P { x, y }`
+- [ ] A17 nested match patterns, guards, literals in patterns
+- [ ] A18 `defer` / `using` deterministic cleanup
+- [ ] A19 integer wrap/saturate/checked explicit ops
+- [ ] A20 `assert_eq`, test blocks `test "name" { }` + `sable test`
+
+## B. Errors and debugging
+- [x] stack traces on panics (`-g`), error traces through `?`
+- [ ] B1 error kinds / typed errors, `match` on error code
+- [ ] B2 `err_wrap(e, "context")`
+- [ ] B3 DWARF line info so gdb works
+- [ ] B4 source-line snippet + caret in text diagnostics
+- [ ] B5 `sable check --json` fix suggestions (safe ones only)
+- [ ] B6 warnings: unused variable, unreachable code, shadowing
+- [ ] B7 `sable explain E0210` long-form docs
+- [ ] B8 allocation profiler `sable profile`
+
+## C. Web: SSR, SSG, APIs
+- [x] HTML escape built-in, file/dir writing, interpolation
+- [ ] C1 SSG example: build a multi-page site into `dist/`
+- [ ] C2 SSR example: server-rendered pages with escaping
+- [ ] C3 HTTP request parser (method, path, query, headers, body) with limits
+- [ ] C4 response builder, status helpers, content types
+- [ ] C5 router (path params `/users/:id`)
+- [ ] C6 JSON encode/decode with schema validation
+- [ ] C7 static file serving with safe path handling (no `..`)
+- [ ] C8 cookies, sessions (signed), CSRF token helper
+- [ ] C9 template includes/layouts
+- [ ] C10 keep-alive, chunked/streaming responses, SSE
+- [ ] C11 TLS via a vetted library (no custom crypto)
+- [ ] C12 WebSockets
+- [ ] C13 HTTP client
+- [ ] C14 OpenAPI generation from route declarations
+- [ ] C15 WebAssembly target + small JS bridge (front end)
+
+## D. Scale and concurrency
+- [x] per-connection timeouts, pre-fork workers (`fork_workers`)
+- [ ] D1 load-test harness + published numbers (1 vs N workers)
+- [ ] D2 epoll event loop for many idle connections
+- [ ] D3 graceful shutdown on SIGTERM, health endpoint
+- [ ] D4 rate limiting + request size limits as library
+- [ ] D5 threads with per-thread shadow stacks
+- [ ] D6 GC safe points + stop-the-world across threads
+- [ ] D7 channels, structured concurrency, cancellation, deadlines
+- [ ] D8 worker pool + bounded queues (backpressure)
+- [ ] D9 cgroup-aware CPU/memory limits
+- [ ] D10 connection pool for DB clients
+- [ ] D11 database drivers (SQLite first, then PostgreSQL)
+
+## E. Performance
+- [x] skip GC frame for pointer-free functions, peephole
+- [ ] E1 typed IR between checker and backend
+- [ ] E2 register allocation
+- [ ] E3 inlining of small functions
+- [ ] E4 bounds-check elimination in `for`
+- [ ] E5 constant folding
+- [ ] E6 generational GC; large-object space; pause metrics
+- [ ] E7 value-type structs inline (no heap)
+- [ ] E8 arenas per request
+- [ ] E9 ARM64 backend
+- [ ] E10 benchmark suite vs Go/Rust/Node (published, reproducible)
+
+## F. AI / GPU
+- [ ] F1 `Tensor` type (shape, strides, dtype, device)
+- [ ] F2 C-ABI FFI with pinning/handles
+- [ ] F3 DLPack import/export
+- [ ] F4 ONNX Runtime CPU inference
+- [ ] F5 CUDA driver API: detect, alloc, copy, streams
+- [ ] F6 GPU kernel launch of prebuilt PTX
+- [ ] F7 model-serving example with batching
+
+## G. Security and quality
+- [x] hardened binaries, bounds checks, size limits
+- [ ] G1 fuzz lexer/parser/checker (Go native fuzzing)
+- [ ] G2 sanitizer builds of the C runtime (ASan/UBSan)
+- [ ] G3 `Untrusted<T>` boundary + generated validators
+- [ ] G4 secure random, constant-time compare
+- [ ] G5 dependency lockfile + integrity (package manager)
+- [ ] G6 vulnerability reporting policy (SECURITY.md)
+- [ ] G7 CI workflow (test, vet, race)
+
+## H. Tooling
+- [ ] H1 `sable fmt` canonical formatter
+- [ ] H2 `sable test` runner
+- [ ] H3 language server (diagnostics, hover, go-to-def)
+- [ ] H4 package manager + manifest
+- [ ] H5 `sable doc`
+- [ ] H6 `sable new` project template
+- [ ] H7 MCP/agent tool interface
+- [ ] H8 syntax highlighting grammar (TextMate/VS Code)
+- [ ] H9 playground
+- [ ] H10 installer / release binaries
+
+## I. Docs and project
+- [ ] I1 re-verify research sources against official docs
+- [ ] I2 language tour / tutorial
+- [ ] I3 LICENSE chosen by owner
+- [ ] I4 CONTRIBUTING.md, CODE_OF_CONDUCT
+- [ ] I5 name clearance (trademark, domains)

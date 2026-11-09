@@ -601,6 +601,9 @@ func (ps *parser) parsePrimary() Expr {
 	case STRING:
 		ps.next()
 		return &StringLit{exprBase: b, Val: t.Text}
+	case INTERP:
+		ps.next()
+		return ps.parseInterp(t)
 	case KW_TRUE, KW_FALSE:
 		ps.next()
 		return &BoolLit{exprBase: b, Val: t.Kind == KW_TRUE}
@@ -850,4 +853,41 @@ func pureTarget(x Expr) bool {
 		}
 	}
 	return false
+}
+
+// parseInterp parses the expression pieces of an interpolated string.
+func (ps *parser) parseInterp(t Token) Expr {
+	ie := &InterpExpr{exprBase: exprBase{Start: t.Start, End: t.End}}
+	for _, p := range t.Parts {
+		if !p.IsEx {
+			ie.Parts = append(ie.Parts, &StringLit{exprBase: exprBase{Start: t.Start, End: t.End}, Val: p.Lit})
+			continue
+		}
+		sub := &Diagnostics{File: ps.ds.File}
+		toks := Lex(p.Src, sub)
+		for i := range toks { // map sub-lexer positions back into the file
+			for _, pp := range []*Pos{&toks[i].Start, &toks[i].End} {
+				if pp.Line == 1 {
+					pp.Col += p.Off.Col - 1
+				}
+				pp.Line += p.Off.Line - 1
+				pp.Off += p.Off.Off
+			}
+		}
+		ps.ds.List = append(ps.ds.List, sub.List...)
+		sp := &parser{toks: toks, ds: ps.ds}
+		x := sp.parseExpr()
+		if x == nil {
+			return nil
+		}
+		for sp.cur().Kind == SEMI {
+			sp.next()
+		}
+		if sp.cur().Kind != EOF {
+			ps.errTok("E0105", "unexpected "+describe(sp.cur())+" in `${...}`", sp.cur())
+			return nil
+		}
+		ie.Parts = append(ie.Parts, x)
+	}
+	return ie
 }

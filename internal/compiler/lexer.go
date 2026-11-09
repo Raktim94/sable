@@ -12,6 +12,7 @@ const (
 	IDENT
 	INT
 	STRING
+	INTERP
 	SEMI // explicit ';' or inserted at newline
 	// punctuation
 	LPAREN
@@ -72,7 +73,16 @@ var keywords = map[string]TokKind{
 	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "for": KW_FOR, "in": KW_IN, "match": KW_MATCH,
 }
 
+// InterpPart is a piece of an interpolated string "text ${expr} text".
+type InterpPart struct {
+	Lit  string // literal text (when Src == "")
+	Src  string // expression source
+	Off  Pos    // position of Src in the file
+	IsEx bool
+}
+
 type Token struct {
+	Parts      []InterpPart
 	Kind       TokKind
 	Text       string // identifier name, or decoded string contents
 	Int        int64
@@ -109,7 +119,7 @@ func isDigit(c byte) bool  { return c >= '0' && c <= '9' }
 // (same rule as Go's automatic semicolon insertion).
 func needsSemi(k TokKind) bool {
 	switch k {
-	case IDENT, INT, STRING, RPAREN, RBRACKET, RBRACE, QUESTION, BANG, KW_TRUE, KW_FALSE, KW_NONE,
+	case IDENT, INT, STRING, INTERP, RPAREN, RBRACKET, RBRACE, QUESTION, BANG, KW_TRUE, KW_FALSE, KW_NONE,
 		KW_RETURN, KW_BREAK, KW_CONTINUE:
 		return true
 	}
@@ -174,6 +184,7 @@ func (l *lexer) lexString() {
 	s := l.pos()
 	l.adv()
 	var sb strings.Builder
+	var parts []InterpPart
 	for {
 		if l.i >= len(l.src) || l.src[l.i] == '\n' {
 			l.ds.add("E0003", "syntax", s, l.pos(), "unterminated string literal")
@@ -183,6 +194,33 @@ func (l *lexer) lexString() {
 		c := l.adv()
 		if c == '"' {
 			break
+		}
+		if c == '$' && l.i < len(l.src) && l.src[l.i] == '{' {
+			l.adv()
+			start := l.pos()
+			depth := 1
+			for l.i < len(l.src) && l.src[l.i] != '\n' {
+				if l.src[l.i] == '{' {
+					depth++
+				} else if l.src[l.i] == '}' {
+					depth--
+					if depth == 0 {
+						break
+					}
+				}
+				l.adv()
+			}
+			if depth != 0 {
+				l.ds.add("E0003", "syntax", cp, l.pos(), "unterminated `${` in string")
+				break
+			}
+			if sb.Len() > 0 {
+				parts = append(parts, InterpPart{Lit: sb.String()})
+				sb.Reset()
+			}
+			parts = append(parts, InterpPart{Src: l.src[start.Off:l.i], Off: start, IsEx: true})
+			l.adv() // closing }
+			continue
 		}
 		if c == '\\' && l.i < len(l.src) {
 			e := l.adv()
@@ -197,6 +235,8 @@ func (l *lexer) lexString() {
 				sb.WriteByte('\\')
 			case '"':
 				sb.WriteByte('"')
+			case '$':
+				sb.WriteByte('$')
 			case '0':
 				sb.WriteByte(0)
 			default:
@@ -205,6 +245,13 @@ func (l *lexer) lexString() {
 			continue
 		}
 		sb.WriteByte(c)
+	}
+	if len(parts) > 0 {
+		if sb.Len() > 0 {
+			parts = append(parts, InterpPart{Lit: sb.String()})
+		}
+		l.toks = append(l.toks, Token{Kind: INTERP, Parts: parts, Start: s, End: l.pos()})
+		return
 	}
 	l.toks = append(l.toks, Token{Kind: STRING, Text: sb.String(), Start: s, End: l.pos()})
 }

@@ -14,6 +14,9 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <signal.h>
+#include <sys/stat.h>
+#include <sys/prctl.h>
+#include <sys/time.h>
 
 typedef struct Obj {
     struct Obj *next;
@@ -316,6 +319,75 @@ void sable_tcp_write(int64_t fd, Obj *s) {
     }
 }
 void sable_tcp_close(int64_t fd) { close((int)fd); }
+
+void *sable_str_from_bool(int64_t v) { return v ? new_str("true", 4) : new_str("false", 5); }
+void *sable_html_escape(Obj *s) { /* & < > " ' -> entities; the SSR/SSG defence against HTML injection */
+    uint64_t n = 0;
+    const char *p = sdata(s);
+    for (uint64_t i = 0; i < s->n; i++)
+        switch (p[i]) { case '&': n += 5; break; case '<': case '>': n += 4; break; case '"': n += 6; break; case '\'': n += 5; break; default: n++; }
+    Obj *o = alloc(K_STRING, n, n + 1, 0);
+    char *d = (char *)o + HDR;
+    p = sdata(s);
+    for (uint64_t i = 0; i < s->n; i++)
+        switch (p[i]) {
+        case '&': memcpy(d, "&amp;", 5); d += 5; break;
+        case '<': memcpy(d, "&lt;", 4); d += 4; break;
+        case '>': memcpy(d, "&gt;", 4); d += 4; break;
+        case '"': memcpy(d, "&quot;", 6); d += 6; break;
+        case '\'': memcpy(d, "&#39;", 5); d += 5; break;
+        default: *d++ = p[i];
+        }
+    return o;
+}
+static void *io_fail(const char *what, Obj *path) { /* builds "what: path"; no GC between creation and use */
+    inhibit++;
+    uint64_t n = strlen(what) + 2 + path->n;
+    Obj *m = alloc(K_STRING, n, n + 1, 0);
+    char *d = (char *)m + HDR;
+    memcpy(d, what, strlen(what)); memcpy(d + strlen(what), ": ", 2); memcpy(d + strlen(what) + 2, sdata(path), path->n);
+    inhibit--;
+    return sable_fail_code(errno, m);
+}
+void *sable_write_file(Obj *path, Obj *content) {
+    char *p = strndup(sdata(path), path->n);
+    FILE *f = p ? fopen(p, "wb") : 0;
+    free(p);
+    if (!f) return io_fail("cannot write", path);
+    size_t w = fwrite(sdata(content), 1, content->n, f);
+    if (fclose(f) != 0 || w != content->n) return io_fail("write failed", path);
+    return sable_result_alloc(4);
+}
+void *sable_mkdir_p(Obj *path) {
+    char *p = strndup(sdata(path), path->n);
+    if (!p) die(102, "out of memory");
+    for (char *q = p + 1; *q; q++)
+        if (*q == '/') { *q = 0; mkdir(p, 0755); *q = '/'; }
+    int r = mkdir(p, 0755);
+    int bad = r != 0 && errno != EEXIST;
+    free(p);
+    return bad ? io_fail("cannot create directory", path) : sable_result_alloc(4);
+}
+/* Pre-fork scaling: returns 0 in the parent and 1..n-1 in children. Call after tcp_listen so all
+   workers share the listening socket; the kernel balances accept() across them. */
+int64_t sable_fork_workers(int64_t n) {
+    if (n < 1) n = 1;
+    if (n > 256) n = 256;
+    fflush(stdout);
+    signal(SIGCHLD, SIG_IGN);
+    for (int64_t i = 1; i < n; i++) {
+        pid_t pid = fork();
+        if (pid < 0) break;
+        if (pid == 0) { prctl(PR_SET_PDEATHSIG, SIGKILL); return i; }
+    }
+    return 0;
+}
+int64_t sable_cpu_count(void) { long c = sysconf(_SC_NPROCESSORS_ONLN); return c > 0 ? c : 1; }
+void sable_tcp_timeout(int64_t fd, int64_t ms) { /* read/write timeout: stops slow clients pinning a worker */
+    struct timeval tv = { (time_t)(ms / 1000), (suseconds_t)((ms % 1000) * 1000) };
+    setsockopt((int)fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt((int)fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+}
 
 void sable_print_int(int64_t v) { printf("%" PRId64, v); }
 void sable_println_int(int64_t v) { printf("%" PRId64 "\n", v); }

@@ -19,9 +19,20 @@ type builtin struct {
 }
 
 var tyError = Type{Kind: TError}
+var tyUnitRes = Type{Kind: TResult, Name: "Unit"}
+
+func init() { resElems["Unit"] = tyUnit }
+
 var tyFail = Type{Kind: TFail}
 
 var builtins = map[string]*builtin{
+	"html_escape":  {"html_escape", []Type{tyString}, tyString, "sable_html_escape"},
+	"bool_str":     {"bool_str", []Type{tyBool}, tyString, "sable_str_from_bool"},
+	"write_file":   {"write_file", []Type{tyString, tyString}, tyUnitRes, "sable_write_file"},
+	"mkdir_p":      {"mkdir_p", []Type{tyString}, tyUnitRes, "sable_mkdir_p"},
+	"fork_workers": {"fork_workers", []Type{tyInt}, tyInt, "sable_fork_workers"},
+	"cpu_count":    {"cpu_count", nil, tyInt, "sable_cpu_count"},
+	"tcp_timeout":  {"tcp_timeout", []Type{tyInt, tyInt}, tyUnit, "sable_tcp_timeout"},
 	"fail":         {"fail", []Type{tyString}, tyFail, "sable_fail"},
 	"fail_code":    {"fail_code", []Type{tyInt, tyString}, tyFail, "sable_fail_code"},
 	"fail_err":     {"fail_err", []Type{tyError}, tyFail, "sable_fail_err"},
@@ -584,6 +595,17 @@ func (c *Checker) checkExpr(e Expr) {
 		c.checkCall(x)
 	case *StructLit:
 		c.checkStructLit(x)
+	case *InterpExpr:
+		x.T = tyString
+		for _, p := range x.Parts {
+			c.checkExpr(p)
+			pt := p.ty()
+			if pt.Kind != TErr && pt.Kind != TInt && pt.Kind != TBool && !(pt.Kind == TString && !pt.Opt) {
+				a, b := p.span()
+				d := c.ds.add("E0285", "type", a, b, fmt.Sprintf("cannot interpolate a value of type %s", pt))
+				d.Expected, d.Actual = "Int | Bool | String", pt.String()
+			}
+		}
 	case *TryExpr:
 		c.checkExpr(x.X)
 		x.T = tyErr

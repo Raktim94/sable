@@ -340,6 +340,13 @@ type TryExpr struct {
 	X   Expr
 	Loc string // "fn (file:line)" appended to the error trace on propagation
 }
+
+// InterpExpr is "a ${x} b": parts are string literals or expressions of type
+// Int, Bool or String, concatenated.
+type InterpExpr struct {
+	exprBase
+	Parts []Expr
+}
 type IndexExpr struct {
 	exprBase
 	X, Index Expr
