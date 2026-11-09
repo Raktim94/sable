@@ -1,0 +1,82 @@
+// std/session: signed tokens, cookies and CSRF tokens for logins and sessions. Built on std/crypto (HMAC-SHA256).
+//
+//   let token = issue_token(secret, "user:42", 3600)          // valid for one hour
+//   let who = check_token(secret, token)?                      // "user:42", or an error (bad signature / expired / malformed)
+//   resp = with_header(resp, set_cookie("sid", token, 3600))   // HttpOnly; Secure; SameSite=Lax
+//   let sid = cookie_get(req, "sid")
+//
+// Tokens are signed, not encrypted: anyone can read the payload, nobody can change it. Keep the secret long (32+ random
+// bytes, e.g. random_hex(32)) and out of source control. Rotating the secret invalidates every token.
+import "std/crypto"
+import "std/http"
+
+fn sign_token(secret: String, payload: String) -> String {
+    let body = base64url_encode(payload)
+    body + "." + base64url_encode(hmac_sha256(secret, body))
+}
+
+fn verify_token(secret: String, token: String) -> String! {
+    let dot = index_of(token, ".")
+    if dot < 0 {
+        return fail("malformed token")
+    }
+    let body = substr(token, 0, dot)
+    let sig = substr(token, dot + 1, len(token) - dot - 1)
+    if !consttime_eq(sig, base64url_encode(hmac_sha256(secret, body))) {
+        return fail("bad signature")
+    }
+    base64_decode(body)?
+}
+
+// issue_token signs "<expiry unix time>:<payload>"; check_token verifies the signature and the expiry.
+fn issue_token(secret: String, payload: String, ttl_seconds: Int) -> String {
+    sign_token(secret, "${unix_time() + ttl_seconds}:${payload}")
+}
+
+fn check_token(secret: String, token: String) -> String! {
+    let inner = verify_token(secret, token)?
+    let colon = index_of(inner, ":")
+    if colon < 1 || !is_int(substr(inner, 0, colon)) {
+        return fail("malformed token")
+    }
+    if parse_int(substr(inner, 0, colon)) < unix_time() {
+        return fail("token expired")
+    }
+    substr(inner, colon + 1, len(inner) - colon - 1)
+}
+
+// cookie_get returns the value of a cookie sent by the client, or "".
+fn cookie_get(req: String, name: String) -> String {
+    let header = http_header(req, "cookie")
+    var rest = header
+    while len(rest) > 0 {
+        var e = index_of(rest, ";")
+        if e < 0 {
+            e = len(rest)
+        }
+        var part = substr(rest, 0, e)
+        while len(part) > 0 && char_at(part, 0) == ' ' {
+            part = substr(part, 1, len(part) - 1)
+        }
+        let eq = index_of(part, "=")
+        if eq > 0 && substr(part, 0, eq) == name {
+            return substr(part, eq + 1, len(part) - eq - 1)
+        }
+        if e >= len(rest) {
+            break
+        }
+        rest = substr(rest, e + 1, len(rest) - e - 1)
+    }
+    ""
+}
+
+// set_cookie builds a "Set-Cookie: ..." header line (for with_header) with safe defaults.
+// The name and value must not contain ';', ',', spaces or control characters (token values from this module never do).
+fn set_cookie(name: String, value: String, max_age_seconds: Int) -> String {
+    "Set-Cookie: ${name}=${value}; Path=/; Max-Age=${max_age_seconds}; HttpOnly; Secure; SameSite=Lax"
+}
+
+fn clear_cookie(name: String) -> String = set_cookie(name, "", 0)
+
+// csrf_token returns an unguessable token to embed in forms and cookies; compare with consttime_eq.
+fn csrf_token() -> String = random_hex(16)

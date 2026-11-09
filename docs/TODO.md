@@ -53,7 +53,7 @@
 - [ ] C5 router (path params `/users/:id`)
 - [ ] C6 JSON encode/decode with schema validation
 - [ ] C7 static file serving (helper `safe_rel_path` exists in std/http; no serve function yet)
-- [ ] C8 cookies, sessions (signed), CSRF token helper
+- [x] C8 cookies, signed sessions/tokens, CSRF token helper (std/session)
 - [ ] C9 template includes/layouts
 - [x] C10a HTTP/1.1 keep-alive + pipelining in std/serve (TestKeepAlive; 299k req/s @64 clients)
 - [ ] C10 chunked/streaming responses, SSE
@@ -115,7 +115,7 @@
 - [x] G1 fuzz front end (FuzzFrontend; only a 45 s run so far: 38k execs, no findings; longer runs TODO)
 - [ ] G2 stress/fuzz the Sable runtime (allocator, GC, string ops) - there is no C runtime any more
 - [ ] G3 `Untrusted<T>` boundary + generated validators
-- [ ] G4 secure random, constant-time compare
+- [x] G4 secure random (`random_int`, `random_hex`), constant-time compare (`consttime_eq`), SHA-256/HMAC (std/crypto)
 - [ ] G5 dependency lockfile + integrity (package manager)
 - [x] G6 vulnerability reporting policy (SECURITY.md)
 - [x] G7 CI workflow (test, vet, race)

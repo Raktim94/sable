@@ -431,7 +431,9 @@ func (f *fgen) loadSimple(e Expr, reg string) {
 		}
 		f.emit("mov %s, %d", reg, v)
 	case *Ident:
-		if x.Const != nil {
+		if x.Const != nil && x.Const.IsStr {
+			f.emit("lea %s, [rip + %s]", reg, f.g.strLabel(x.Const.Str))
+		} else if x.Const != nil {
 			f.emit("mov %s, %d", reg, x.Const.Val)
 		} else {
 			f.load(f.slots[x.Sym], reg)
@@ -531,6 +533,8 @@ func (f *fgen) genRaw(e Expr) {
 			f.rtcall("sable_alloc_struct")
 			f.emit("lea rcx, [rip + %s]", f.g.fvWrapper(x.FuncRef))
 			f.emit("mov QWORD PTR [rax + %d], rcx", objHeader)
+		} else if x.Const != nil && x.Const.IsStr {
+			f.emit("lea rax, [rip + %s]", f.g.strLabel(x.Const.Str))
 		} else if x.Const != nil {
 			f.emit("mov rax, %d", x.Const.Val)
 		} else if x.Variant != nil {
@@ -1278,7 +1282,7 @@ func (f *fgen) immOf(e Expr) (int64, bool) {
 			v = 1
 		}
 	case *Ident:
-		if x.Const == nil {
+		if x.Const == nil || x.Const.IsStr {
 			return 0, false
 		}
 		v = x.Const.Val

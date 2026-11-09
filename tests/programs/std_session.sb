@@ -1,0 +1,29 @@
+import "std/session"
+import "std/test"
+
+fn main() -> Unit! {
+    let secret = "test-secret-key"
+    let t = sign_token(secret, "user:42")
+    assert_eq(verify_token(secret, t)?, "user:42")
+    if let x = verify_token("other-secret", t) { println("unexpected ${x}") } else e { println(err_msg(e)) }
+    let forged = base64url_encode("user:1") + substr(t, index_of(t, "."), len(t) - index_of(t, "."))
+    if let x = verify_token(secret, forged) { println("unexpected ${x}") } else e { println(err_msg(e)) }
+    if let x = verify_token(secret, "nodot") { println("unexpected ${x}") } else e { println(err_msg(e)) }
+
+    let good = issue_token(secret, "alice", 60)
+    assert_eq(check_token(secret, good)?, "alice")
+    let old = issue_token(secret, "alice", -5)
+    if let x = check_token(secret, old) { println("unexpected ${x}") } else e { println(err_msg(e)) }
+
+    let req = "GET / HTTP/1.1\r\nCookie: a=1; sid=${good}; b=2\r\n\r\n"
+    assert_eq(cookie_get(req, "sid"), good)
+    assert_eq(cookie_get(req, "b"), "2")
+    assert_eq(cookie_get(req, "missing"), "")
+
+    let resp = with_header(http_text(200, "hi"), set_cookie("sid", "abc", 60))
+    assert_true(index_of(resp, "Set-Cookie: sid=abc; Path=/; Max-Age=60; HttpOnly; Secure; SameSite=Lax\r\n") > 0, "cookie header present")
+    assert_true(starts_with(resp, "HTTP/1.1 200 OK\r\n"), "status line first")
+    assert_eq(with_header("HTTP/1.1 200 OK\r\n\r\n", "X: a\r\nEvil: 1"), "HTTP/1.1 200 OK\r\n\r\n")
+    assert_eq(csrf_token().len(), 32)
+    println("session ok")
+}

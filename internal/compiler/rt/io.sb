@@ -369,6 +369,13 @@ fn rt_ev_wait(ep: Int, timeout: Int) -> Int {
     peek(gget(ST_EVBUF) + 12 * i + 4) & 4294967295
 }
 
+// rt_unix_time returns wall-clock seconds since 1970-01-01 UTC.
+fn rt_unix_time() -> Int {
+    let ts = scratch() + SC_TIMEVAL
+    sys(228, 0, ts, 0, 0, 0)
+    peek(ts)
+}
+
 fn rt_now_ms() -> Int {
     let ts = scratch() + SC_TIMEVAL
     sys(228, 1, ts, 0, 0, 0)

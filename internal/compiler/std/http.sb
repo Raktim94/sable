@@ -129,6 +129,19 @@ fn http_response(code: Int, ctype: String, body: String) -> String {
     "HTTP/1.1 ${code} ${http_reason(code)}\r\nContent-Type: ${ctype}\r\nContent-Length: ${len(body)}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n\r\n${body}"
 }
 
+// with_header inserts one header line ("Name: value") into a response built by http_response and friends.
+// CR and LF in the line are rejected (header injection): the response is returned unchanged.
+fn with_header(resp: String, line: String) -> String {
+    if index_of(line, "\r") >= 0 || index_of(line, "\n") >= 0 {
+        return resp
+    }
+    let e = index_of(resp, "\r\n")
+    if e < 0 {
+        return resp
+    }
+    substr(resp, 0, e + 2) + line + "\r\n" + substr(resp, e + 2, len(resp) - e - 2)
+}
+
 fn http_html(code: Int, body: String) -> String = http_response(code, "text/html; charset=utf-8", body)
 fn http_text(code: Int, body: String) -> String = http_response(code, "text/plain; charset=utf-8", body)
 fn http_json(code: Int, body: String) -> String = http_response(code, "application/json", body)

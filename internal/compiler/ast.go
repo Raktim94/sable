@@ -192,6 +192,8 @@ type ConstDecl struct {
 	X          Expr
 	File       string
 	Val        int64
+	IsStr      bool // `const NAME = "literal"`
+	Str        string
 	state      int // 0 unresolved, 1 resolving, 2 done
 	Start, End Pos
 	NameStart  Pos

@@ -111,6 +111,7 @@ var builtins = map[string]*builtin{
 	"tcp_recv":      {"tcp_recv", []Type{tyInt}, tyString, "sable_tcp_recv"},
 	"tcp_status":    {"tcp_status", nil, tyInt, "sable_tcp_status"},
 	"tcp_write_nb":  {"tcp_write_nb", []Type{tyInt, tyString, tyInt}, tyInt, "sable_tcp_write_nb"},
+	"unix_time":     {"unix_time", nil, tyInt, "sable_unix_time"},
 	"now_ms":        {"now_ms", nil, tyInt, "sable_now_ms"},
 	"tcp_listen":    {"tcp_listen", []Type{tyInt}, tyInt, "sable_tcp_listen"},
 	"tcp_accept":    {"tcp_accept", []Type{tyInt}, tyInt, "sable_tcp_accept"},
@@ -1047,6 +1048,9 @@ func (c *Checker) checkExpr(e Expr) {
 			if k, ok := c.consts[x.Name]; ok {
 				c.evalConst(k)
 				x.Const, x.T = k, tyInt
+				if k.IsStr {
+					x.T = tyString
+				}
 				return
 			}
 			if gv, ok := c.genVariants[x.Name]; ok {
@@ -1915,6 +1919,10 @@ func (c *Checker) evalConst(k *ConstDecl) {
 		k.state = 2
 		return
 	}
+	if lit, ok := k.X.(*StringLit); ok {
+		k.IsStr, k.Str, k.state = true, lit.Val, 2
+		return
+	}
 	k.state = 1
 	saved := c.ds.File
 	c.ds.File = k.File
@@ -1936,6 +1944,9 @@ func (c *Checker) constValue(e Expr) int64 {
 	case *Ident:
 		if k, ok := c.consts[x.Name]; ok {
 			c.evalConst(k)
+			if k.IsStr {
+				return bad()
+			}
 			return k.Val
 		}
 		return bad()

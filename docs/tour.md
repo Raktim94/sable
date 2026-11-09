@@ -202,10 +202,14 @@ Import what you need; everything is written in Sable and compiled into your prog
 | `std/http` | request parsing (`http_method http_path http_header http_body http_query`), responses (`http_text http_json http_html http_redirect`), `path_seg`, `safe_rel_path` |
 | `std/html` | `h()` escaping, `html_page`, helpers |
 | `std/serve` | `serve(port, workers, handler)`: epoll event loop plus pre-fork workers |
+| `std/crypto` | `sha256 sha256_hex hmac_sha256 to_hex base64_encode base64_decode base64url_*` (test vectors from NIST/RFC 4231/RFC 4648; no encryption, no TLS) |
+| `std/session` | signed tokens (`issue_token`/`check_token` with expiry), `cookie_get`, `set_cookie`, `csrf_token` |
 | `std/tensor` | CPU tensors (`matmul`, `softmax`, ...) |
 | `std/test` | `assert_eq`, `assert_ne`, `assert_true` for `sable test` |
 
-Files: `read_file`, `write_file`, `mkdir_p`, `env`. Time: `now_ms`. Raw TCP: `tcp_listen`, `tcp_accept`, ...
+Files: `read_file`, `write_file`, `append_file`, `remove_file`, `list_dir`, `file_exists`, `mkdir_p`. Process: `args()`, `env`, `exit`,
+`read_line()` / `read_stdin()`. Time: `now_ms` (monotonic), `unix_time`. Randomness: `random_int(n)`, `random_hex(bytes)` (kernel CSPRNG);
+`consttime_eq(a, b)` compares secrets. Raw TCP: `tcp_listen`, `tcp_accept`, ...
 
 ## A web service
 
