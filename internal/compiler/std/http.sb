@@ -1,0 +1,172 @@
+// std/http: small HTTP/1.1 helpers. All parsing is bounds-checked; callers still
+// decide limits (tcp_read returns at most 64 KiB per call).
+
+fn http_method(req: String) -> String {
+    let i = index_of(req, " ")
+    if i < 0 { return "" }
+    substr(req, 0, i)
+}
+
+fn http_target(req: String) -> String {
+    let a = index_of(req, " ")
+    if a < 0 { return "" }
+    let rest = substr(req, a + 1, len(req) - a - 1)
+    let b = index_of(rest, " ")
+    if b < 0 { return "" }
+    substr(rest, 0, b)
+}
+
+fn http_path(req: String) -> String {
+    let t = http_target(req)
+    let q = index_of(t, "?")
+    if q < 0 { return t }
+    substr(t, 0, q)
+}
+
+fn http_query_string(req: String) -> String {
+    let t = http_target(req)
+    let q = index_of(t, "?")
+    if q < 0 { return "" }
+    substr(t, q + 1, len(t) - q - 1)
+}
+
+fn hex_val(c: Int) -> Int {
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    -1
+}
+
+// url_decode decodes %XX and '+'; malformed escapes are kept literally.
+fn url_decode(s: String) -> String {
+    var out = ""
+    var i = 0
+    while i < len(s) {
+        let c = char_at(s, i)
+        if c == 43 {
+            out = out + " "
+        } else if c == 37 && i + 2 < len(s) && hex_val(char_at(s, i + 1)) >= 0 && hex_val(char_at(s, i + 2)) >= 0 {
+            out = out + chr(hex_val(char_at(s, i + 1)) * 16 + hex_val(char_at(s, i + 2)))
+            i += 2
+        } else {
+            out = out + chr(c)
+        }
+        i += 1
+    }
+    out
+}
+
+// http_query returns the decoded value of a query parameter, or "" when absent.
+fn http_query(req: String, key: String) -> String {
+    let qs = http_query_string(req)
+    let want = key + "="
+    var pos = 0
+    while pos <= len(qs) {
+        var end = index_of(substr(qs, pos, len(qs) - pos), "&")
+        if end < 0 { end = len(qs) - pos }
+        let pair = substr(qs, pos, end)
+        if starts_with(pair, want) {
+            return url_decode(substr(pair, len(want), len(pair) - len(want)))
+        }
+        pos += end + 1
+    }
+    ""
+}
+
+// http_header returns a header value (name matched case-insensitively), or "".
+fn http_header(req: String, name: String) -> String {
+    let head_end = index_of(req, "\r\n\r\n")
+    var head = req
+    if head_end >= 0 { head = substr(req, 0, head_end) }
+    let want = to_lower(name) + ":"
+    var pos = index_of(head, "\r\n")
+    while pos >= 0 && pos + 2 <= len(head) {
+        let rest = substr(head, pos + 2, len(head) - pos - 2)
+        var e = index_of(rest, "\r\n")
+        if e < 0 { e = len(rest) }
+        let line = substr(rest, 0, e)
+        if starts_with(to_lower(line), want) {
+            var v = substr(line, len(want), len(line) - len(want))
+            while len(v) > 0 && char_at(v, 0) == 32 { v = substr(v, 1, len(v) - 1) }
+            return v
+        }
+        if e >= len(rest) { return "" }
+        pos += e + 2
+    }
+    ""
+}
+
+fn http_body(req: String) -> String {
+    let i = index_of(req, "\r\n\r\n")
+    if i < 0 { return "" }
+    substr(req, i + 4, len(req) - i - 4)
+}
+
+fn http_reason(code: Int) -> String {
+    if code == 200 { return "OK" }
+    if code == 201 { return "Created" }
+    if code == 204 { return "No Content" }
+    if code == 301 { return "Moved Permanently" }
+    if code == 302 { return "Found" }
+    if code == 400 { return "Bad Request" }
+    if code == 401 { return "Unauthorized" }
+    if code == 403 { return "Forbidden" }
+    if code == 404 { return "Not Found" }
+    if code == 405 { return "Method Not Allowed" }
+    if code == 413 { return "Payload Too Large" }
+    if code == 429 { return "Too Many Requests" }
+    if code == 500 { return "Internal Server Error" }
+    if code == 503 { return "Service Unavailable" }
+    "Status"
+}
+
+// http_response builds a response with conservative security headers by default.
+fn http_response(code: Int, ctype: String, body: String) -> String {
+    "HTTP/1.1 ${code} ${http_reason(code)}\r\nContent-Type: ${ctype}\r\nContent-Length: ${len(body)}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n${body}"
+}
+
+fn http_html(code: Int, body: String) -> String = http_response(code, "text/html; charset=utf-8", body)
+fn http_text(code: Int, body: String) -> String = http_response(code, "text/plain; charset=utf-8", body)
+fn http_json(code: Int, body: String) -> String = http_response(code, "application/json", body)
+
+fn http_redirect(location: String) -> String {
+    // reject header injection: no CR/LF in the target
+    if index_of(location, "\r") >= 0 || index_of(location, "\n") >= 0 {
+        return http_text(400, "bad redirect")
+    }
+    "HTTP/1.1 302 Found\r\nLocation: ${location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+}
+
+// path_seg returns the i-th '/'-separated segment of a path ("/a/b" -> 0:"a", 1:"b"), or "".
+fn path_seg(path: String, i: Int) -> String {
+    var rest = path
+    if starts_with(rest, "/") { rest = substr(rest, 1, len(rest) - 1) }
+    var n = 0
+    while true {
+        var e = index_of(rest, "/")
+        if e < 0 { e = len(rest) }
+        if n == i { return substr(rest, 0, e) }
+        if e >= len(rest) { return "" }
+        rest = substr(rest, e + 1, len(rest) - e - 1)
+        n += 1
+    }
+    ""
+}
+
+// safe_rel_path rejects traversal for static file serving: no "..", no backslash, no NUL, not absolute.
+fn safe_rel_path(p: String) -> Bool {
+    if len(p) == 0 || starts_with(p, "/") { return false }
+    if index_of(p, "..") >= 0 || index_of(p, "\\") >= 0 { return false }
+    var i = 0
+    while i < len(p) {
+        if char_at(p, i) == 0 { return false }
+        i += 1
+    }
+    true
+}
+
+// http_read reads one request from a connection with a timeout (ms).
+fn http_read(conn: Int, timeout_ms: Int) -> String {
+    tcp_timeout(conn, timeout_ms)
+    tcp_read(conn)
+}

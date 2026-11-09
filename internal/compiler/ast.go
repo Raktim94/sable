@@ -109,6 +109,7 @@ type Field struct {
 }
 
 type StructDecl struct {
+	File       string // defining source file (for diagnostics)
 	Name       string
 	Fields     []*Field
 	Start, End Pos
@@ -134,6 +135,7 @@ type Param struct {
 }
 
 type FuncDecl struct {
+	File       string // defining source file (for diagnostics)
 	Name       string
 	Params     []*Param
 	Ret        *TypeRef
@@ -144,7 +146,13 @@ type FuncDecl struct {
 	NameEnd    Pos
 }
 
+type ImportDecl struct {
+	Path       string
+	Start, End Pos
+}
+
 type File struct {
+	Imports []ImportDecl
 	Enums   []*EnumDecl
 	Structs []*StructDecl
 	Funcs   []*FuncDecl
@@ -161,6 +169,7 @@ type Variant struct {
 }
 
 type EnumDecl struct {
+	File       string // defining source file (for diagnostics)
 	Name       string
 	Variants   []*Variant
 	Start, End Pos

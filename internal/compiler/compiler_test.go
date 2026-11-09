@@ -247,3 +247,109 @@ func TestProgramsDebugBuild(t *testing.T) {
 		})
 	}
 }
+
+// TestSSG runs the static site generator and inspects the files it wrote.
+func TestSSG(t *testing.T) {
+	exe := build(t, "../../examples/ssg_site.sb")
+	out := t.TempDir()
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), "OUT="+out+"/site", "SABLE_GC_STRESS=1")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	read := func(p string) string {
+		b, err := os.ReadFile(filepath.Join(out, "site", p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if s := read("posts/gc.html"); !strings.Contains(s, "Garbage &lt;collection&gt;") || strings.Contains(s, "<collection>") {
+		t.Errorf("title not escaped:\n%s", s)
+	}
+	if s := read("index.html"); !strings.Contains(s, `href="/posts/hello.html"`) || !strings.HasPrefix(s, "<!doctype html>") {
+		t.Errorf("bad index:\n%s", s)
+	}
+	// unwritable output must fail with a clear error and exit code 1
+	bad := exec.Command(exe)
+	bad.Env = append(os.Environ(), "OUT=/proc/nope/site")
+	var stderr bytes.Buffer
+	bad.Stderr = &stderr
+	err := bad.Run()
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 || !strings.Contains(stderr.String(), "error: cannot create directory") {
+		t.Errorf("want exit 1 with error, got %v / %q", err, stderr.String())
+	}
+}
+
+func startServer(t *testing.T, example string, env ...string) (port int, stop func()) {
+	t.Helper()
+	exe := build(t, example)
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	port = ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	cmd := exec.Command(exe)
+	cmd.Env = append(append(os.Environ(), "PORT="+strconv.Itoa(port)), env...)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return port, func() { cmd.Process.Kill(); cmd.Wait() }
+}
+
+func httpGet(t *testing.T, port int, raw string) string {
+	t.Helper()
+	var conn net.Conn
+	var err error
+	for i := 0; i < 100; i++ {
+		if conn, err = net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(conn, raw)
+	b, _ := io.ReadAll(conn)
+	return string(b)
+}
+
+// TestSSR exercises the server-rendered app, including XSS escaping and security headers.
+func TestSSR(t *testing.T) {
+	port, stop := startServer(t, "../../examples/ssr_app.sb", "WORKERS=3", "SABLE_GC_STRESS=1")
+	defer stop()
+	get := func(path string) string {
+		return httpGet(t, port, "GET "+path+" HTTP/1.1\r\nHost: x\r\n\r\n")
+	}
+	cases := []struct{ path, status, contains, absent string }{
+		{"/", "200", `href="/user/2">Grace Hopper</a>`, ""},
+		{"/user/1", "200", "First programmer &lt;b&gt;ever&lt;/b&gt;", "<b>ever</b>"},
+		{"/user/99", "404", "No such user", ""},
+		{"/user/abc", "400", "Invalid user id", ""},
+		{"/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E", "200", "Results for &lt;script&gt;alert(1)&lt;/script&gt;", "<script>alert"},
+		{"/healthz", "200", "ok", ""},
+		{"/nothing", "404", "Not found", ""},
+	}
+	for _, c := range cases {
+		r := get(c.path)
+		if !strings.HasPrefix(r, "HTTP/1.1 "+c.status) || !strings.Contains(r, c.contains) || (c.absent != "" && strings.Contains(r, c.absent)) {
+			t.Errorf("GET %s: unexpected response:\n%s", c.path, r)
+		}
+	}
+	r := get("/")
+	for _, hdr := range []string{"X-Content-Type-Options: nosniff", "X-Frame-Options: DENY", "Content-Security-Policy:"} {
+		if !strings.Contains(r, hdr) {
+			t.Errorf("missing header %q", hdr)
+		}
+	}
+	if r := httpGet(t, port, "POST / HTTP/1.1\r\n\r\n"); !strings.HasPrefix(r, "HTTP/1.1 405") {
+		t.Errorf("POST should be 405, got %q", r)
+	}
+	// a client that connects and sends nothing must not block other users (3 workers, timeout 3s)
+	idle, _ := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	defer idle.Close()
+	if r := get("/healthz"); !strings.Contains(r, "ok") {
+		t.Errorf("server blocked by idle client: %q", r)
+	}
+}

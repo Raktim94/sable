@@ -1,0 +1,12 @@
+GET
+/users/42
+Ann B!
+1
+true
+abc
+body!
+42
+true
+false
+&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;
+true

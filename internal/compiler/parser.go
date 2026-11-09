@@ -25,6 +25,11 @@ func Parse(toks []Token, ds *Diagnostics) *File {
 			if s := ps.parseStruct(); s != nil {
 				f.Structs = append(f.Structs, s)
 			}
+		case KW_IMPORT:
+			it := ps.next()
+			if p, ok := ps.expect(STRING, "a quoted file path after `import`"); ok {
+				f.Imports = append(f.Imports, ImportDecl{Path: p.Text, Start: it.Start, End: p.End})
+			}
 		case KW_ENUM:
 			if e := ps.parseEnum(); e != nil {
 				f.Enums = append(f.Enums, e)
@@ -32,7 +37,7 @@ func Parse(toks []Token, ds *Diagnostics) *File {
 		case EOF:
 		default:
 			t := ps.cur()
-			ps.errTok("E0101", "expected `fn`, `struct` or `enum` at top level", t)
+			ps.errTok("E0101", "expected `fn`, `struct`, `enum` or `import` at top level", t)
 			ps.syncTop()
 		}
 	}
@@ -100,7 +105,7 @@ func (ps *parser) syncTop() {
 			depth++
 		case RBRACE:
 			depth--
-		case KW_FN, KW_STRUCT, KW_ENUM:
+		case KW_FN, KW_STRUCT, KW_ENUM, KW_IMPORT:
 			if depth <= 0 {
 				return
 			}

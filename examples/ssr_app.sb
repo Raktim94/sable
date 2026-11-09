@@ -1,0 +1,84 @@
+// Server-side rendered app: HTML is built on the server per request, every dynamic value is escaped.
+// Env: PORT (default 8080), WORKERS (default = CPU count), SABLE_MAX_REQUESTS (testing aid).
+import "std/http"
+import "std/html"
+
+struct User {
+    id: Int
+    name: String
+    bio: String
+}
+
+fn users() -> [User] {
+    [
+        User { id: 1, name: "Ada Lovelace", bio: "First programmer <b>ever</b>" },
+        User { id: 2, name: "Grace Hopper", bio: "Invented the compiler & more" },
+        User { id: 3, name: "Alan Turing", bio: "Thinking machines" },
+    ]
+}
+
+fn layout(title: String, body: String) -> String {
+    html_page(title, "<nav>${html_link("/", "Home")} | ${html_link("/search?q=sable", "Search")}</nav>\n<main>\n${body}\n</main>")
+}
+
+fn page_home() -> String {
+    var items = ""
+    for u in users() {
+        items = items + "<li>${html_link("/user/" + str(u.id), u.name)}</li>\n"
+    }
+    http_html(200, layout("Users", "<h1>Users</h1>\n<ul>\n${items}</ul>"))
+}
+
+fn page_user(id_text: String) -> String {
+    if !is_int(id_text) {
+        return http_html(400, layout("Bad request", "<h1>Invalid user id</h1>"))
+    }
+    let id = parse_int(id_text)
+    for u in users() {
+        if u.id == id {
+            return http_html(200, layout(u.name, "<h1>${h(u.name)}</h1>\n<p>${h(u.bio)}</p>"))
+        }
+    }
+    http_html(404, layout("Not found", "<h1>No such user</h1>"))
+}
+
+fn page_search(req: String) -> String {
+    let q = http_query(req, "q")
+    http_html(200, layout("Search", "<h1>Results for ${h(q)}</h1>"))
+}
+
+fn route(req: String) -> String {
+    if len(req) == 0 { return http_text(400, "empty request") }
+    let method = http_method(req)
+    let path = http_path(req)
+    if path == "/healthz" { return http_text(200, "ok") }
+    if method != "GET" { return http_text(405, "method not allowed") }
+    if path == "/" { return page_home() }
+    if path == "/search" { return page_search(req) }
+    if starts_with(path, "/user/") { return page_user(path_seg(path, 1)) }
+    http_html(404, layout("Not found", "<h1>Not found</h1>"))
+}
+
+fn main() {
+    var port = 8080
+    if is_int(env("PORT")) { port = parse_int(env("PORT")) }
+    var workers = cpu_count()
+    if is_int(env("WORKERS")) { workers = parse_int(env("WORKERS")) }
+    let srv = tcp_listen(port)
+    if srv < 0 {
+        println("cannot listen on ${port}")
+        return
+    }
+    let id = fork_workers(workers)
+    if id == 0 { println("listening on ${port} with ${workers} worker(s)") }
+    var served = 0
+    var limit = -1
+    if is_int(env("SABLE_MAX_REQUESTS")) { limit = parse_int(env("SABLE_MAX_REQUESTS")) }
+    while limit < 0 || served < limit {
+        let c = tcp_accept(srv)
+        if c < 0 { continue }
+        tcp_write(c, route(http_read(c, 3000)))
+        tcp_close(c)
+        served += 1
+    }
+}

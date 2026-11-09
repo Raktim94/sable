@@ -54,6 +54,7 @@ const (
 	KW_BREAK
 	KW_CONTINUE
 	KW_ENUM
+	KW_IMPORT
 	KW_FOR
 	KW_IN
 	DOTDOT
@@ -70,7 +71,7 @@ var keywords = map[string]TokKind{
 	"fn": KW_FN, "let": KW_LET, "var": KW_VAR, "if": KW_IF, "else": KW_ELSE,
 	"while": KW_WHILE, "return": KW_RETURN, "struct": KW_STRUCT,
 	"true": KW_TRUE, "false": KW_FALSE, "none": KW_NONE,
-	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "for": KW_FOR, "in": KW_IN, "match": KW_MATCH,
+	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "import": KW_IMPORT, "for": KW_FOR, "in": KW_IN, "match": KW_MATCH,
 }
 
 // InterpPart is a piece of an interpolated string "text ${expr} text".
@@ -281,3 +282,5 @@ func (l *lexer) lexPunct() {
 	l.adv()
 	l.ds.add("E0001", "syntax", s, l.pos(), "unexpected character "+strconv.QuoteRune(rune(c)))
 }
+
+func init() { _ = strconv.Itoa }

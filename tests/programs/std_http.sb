@@ -1,0 +1,17 @@
+import "std/http"
+import "std/html"
+fn main() {
+    let req = "GET /users/42?name=Ann+B%21&x=1 HTTP/1.1\r\nHost: a\r\nX-Token:  abc\r\n\r\nbody!"
+    println(http_method(req))
+    println(http_path(req))
+    println(http_query(req, "name"))
+    println(http_query(req, "x"))
+    println(http_query(req, "zzz") == "")
+    println(http_header(req, "x-token"))
+    println(http_body(req))
+    println(path_seg(http_path(req), 1))
+    println(safe_rel_path("a/b.html"))
+    println(safe_rel_path("../etc/passwd"))
+    println(h("<script>alert('x')</script>"))
+    println(len(html_page("T & Co", "<p>hi</p>")) > 50)
+}

@@ -26,6 +26,8 @@ func init() { resElems["Unit"] = tyUnit }
 var tyFail = Type{Kind: TFail}
 
 var builtins = map[string]*builtin{
+	"chr":          {"chr", []Type{tyInt}, tyString, "sable_chr"},
+	"to_lower":     {"to_lower", []Type{tyString}, tyString, "sable_to_lower"},
 	"html_escape":  {"html_escape", []Type{tyString}, tyString, "sable_html_escape"},
 	"bool_str":     {"bool_str", []Type{tyBool}, tyString, "sable_str_from_bool"},
 	"write_file":   {"write_file", []Type{tyString, tyString}, tyUnitRes, "sable_write_file"},
@@ -78,8 +80,11 @@ type Checker struct {
 
 // Check resolves names and types in f, annotating the AST in place.
 func Check(f *File, ds *Diagnostics) {
+	mainFile := ds.File
+	defer func() { ds.File = mainFile }()
 	c := &Checker{ds: ds, structs: map[string]*StructDecl{}, enums: map[string]*EnumDecl{}, variants: map[string]*Variant{}, funcs: map[string]*FuncDecl{}}
 	for _, s := range f.Structs {
+		ds.File = s.File
 		if prev, dup := c.structs[s.Name]; dup {
 			d := ds.add("E0201", "name", s.NameStart, s.NameEnd, fmt.Sprintf("struct `%s` is already defined", s.Name))
 			d.Help = fmt.Sprintf("first defined at line %d", prev.NameStart.Line)
@@ -88,6 +93,7 @@ func Check(f *File, ds *Diagnostics) {
 		c.structs[s.Name] = s
 	}
 	for _, e := range f.Enums {
+		ds.File = e.File
 		if _, dup := c.structs[e.Name]; dup || c.enums[e.Name] != nil {
 			ds.add("E0201", "name", e.NameStart, e.NameEnd, fmt.Sprintf("type `%s` is already defined", e.Name))
 			continue
@@ -95,6 +101,7 @@ func Check(f *File, ds *Diagnostics) {
 		c.enums[e.Name] = e
 	}
 	for _, e := range f.Enums {
+		ds.File = e.File
 		if c.enums[e.Name] != e {
 			continue
 		}
@@ -114,6 +121,7 @@ func Check(f *File, ds *Diagnostics) {
 		}
 	}
 	for _, e := range f.Enums {
+		ds.File = e.File
 		if c.enums[e.Name] != e {
 			continue
 		}
@@ -125,6 +133,7 @@ func Check(f *File, ds *Diagnostics) {
 		}
 	}
 	for _, s := range f.Structs {
+		ds.File = s.File
 		if c.structs[s.Name] != s {
 			continue
 		}
@@ -141,6 +150,7 @@ func Check(f *File, ds *Diagnostics) {
 		}
 	}
 	for _, fn := range f.Funcs {
+		ds.File = fn.File
 		if _, isB := builtins[fn.Name]; isB {
 			ds.add("E0205", "name", fn.NameStart, fn.NameEnd, fmt.Sprintf("`%s` is a built-in function and cannot be redefined", fn.Name))
 			continue
@@ -162,12 +172,14 @@ func Check(f *File, ds *Diagnostics) {
 			ds.add("E0207", "resolution", fn.NameStart, fn.NameEnd, fmt.Sprintf("function `%s` has %d parameters; v0.1 supports at most %d", fn.Name, len(fn.Params), MaxParams))
 		}
 	}
+	ds.File = mainFile
 	if m, ok := c.funcs["main"]; !ok {
 		ds.add("E0206", "resolution", Pos{0, 1, 1}, Pos{0, 1, 1}, "program has no `fn main()` entry point")
 	} else if len(m.Params) != 0 || (m.RetTy.Kind != TUnit && !isUnitResult(m.RetTy)) {
 		ds.add("E0206", "resolution", m.NameStart, m.NameEnd, "`main` must take no parameters and return nothing or `Unit!`")
 	}
 	for _, fn := range f.Funcs {
+		ds.File = fn.File
 		if c.funcs[fn.Name] == fn {
 			c.checkFunc(fn)
 		}

@@ -1,0 +1,13 @@
+// std/html: escaping-by-default helpers for server-rendered pages and static sites.
+
+// h escapes text for safe placement in HTML element content or attribute values.
+fn h(s: String) -> String = html_escape(s)
+
+// html_page wraps an already-safe body in a complete document. title is escaped.
+fn html_page(title: String, body: String) -> String {
+    "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>${h(title)}</title>\n</head>\n<body>\n${body}\n</body>\n</html>\n"
+}
+
+fn html_link(href: String, text: String) -> String = "<a href=\"${h(href)}\">${h(text)}</a>"
+
+fn html_li(text: String) -> String = "<li>${h(text)}</li>"

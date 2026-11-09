@@ -320,6 +320,12 @@ void sable_tcp_write(int64_t fd, Obj *s) {
 }
 void sable_tcp_close(int64_t fd) { close((int)fd); }
 
+void *sable_chr(int64_t c) { char b = (char)(c & 0xff); return new_str(&b, 1); }
+void *sable_to_lower(Obj *s) {
+    Obj *o = alloc(K_STRING, s->n, s->n + 1, 0);
+    for (uint64_t i = 0; i < s->n; i++) { char c = sdata(s)[i]; ((char *)o + HDR)[i] = (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+    return o;
+}
 void *sable_str_from_bool(int64_t v) { return v ? new_str("true", 4) : new_str("false", 5); }
 void *sable_html_escape(Obj *s) { /* & < > " ' -> entities; the SSR/SSG defence against HTML injection */
     uint64_t n = 0;

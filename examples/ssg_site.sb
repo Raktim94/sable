@@ -1,0 +1,38 @@
+// Static site generator: renders pages to OUT (default "dist") at build time.
+// Run: sable run examples/ssg_site.sb   -> dist/index.html, dist/about.html, dist/posts/*.html
+import "std/html"
+
+struct Post {
+    slug: String
+    title: String
+    body: String
+}
+
+fn posts() -> [Post] {
+    [
+        Post { slug: "hello", title: "Hello, Sable", body: "A new language & its first post." },
+        Post { slug: "gc", title: "Garbage <collection>", body: "Precise mark-sweep, tested under GC stress." },
+    ]
+}
+
+fn page(title: String, body: String) -> String {
+    html_page(title, "<nav>${html_link("/index.html", "Home")} ${html_link("/about.html", "About")}</nav>\n<main>\n${body}\n</main>")
+}
+
+fn build(out: String) -> Unit! {
+    mkdir_p("${out}/posts")?
+    var list = ""
+    for p in posts() {
+        write_file("${out}/posts/${p.slug}.html", page(p.title, "<h1>${h(p.title)}</h1>\n<p>${h(p.body)}</p>"))?
+        list = list + "<li>${html_link("/posts/" + p.slug + ".html", p.title)}</li>\n"
+    }
+    write_file("${out}/index.html", page("Blog", "<h1>Blog</h1>\n<ul>\n${list}</ul>"))?
+    write_file("${out}/about.html", page("About", "<h1>About</h1>"))?
+}
+
+fn main() -> Unit! {
+    var out = env("OUT")
+    if out == "" { out = "dist" }
+    build(out)?
+    println("site written to ${out}")
+}

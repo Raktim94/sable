@@ -1,21 +1,76 @@
 package compiler
 
 import (
+	"embed"
 	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 //go:embed runtime/sable_rt.c
 var runtimeC string
 
-// Frontend runs lex, parse and check on src.
+//go:embed std/*.sb
+var stdFS embed.FS
+
+// loadAll parses file and, recursively, everything it imports. Imports named
+// "std/x" come from the embedded standard library; others are paths relative
+// to the importing file. Each file is parsed once.
+func loadAll(name, src string, visited map[string]bool, all *Diagnostics, out *File, isMain bool) {
+	fd := &Diagnostics{File: name}
+	toks := Lex(src, fd)
+	ast := Parse(toks, fd)
+	all.List = append(all.List, fd.List...)
+	for _, imp := range ast.Imports {
+		var key, isrc, iname string
+		if strings.HasPrefix(imp.Path, "std/") {
+			b, err := stdFS.ReadFile(strings.TrimSuffix(imp.Path, ".sb") + ".sb")
+			key, iname = "std:"+imp.Path, imp.Path
+			if err != nil {
+				d := all.add("E0106", "resolution", imp.Start, imp.End, "unknown standard library module `"+imp.Path+"`")
+				d.File = name
+				continue
+			}
+			isrc = string(b)
+		} else {
+			p := filepath.Join(filepath.Dir(name), imp.Path)
+			b, err := os.ReadFile(p)
+			key, iname = p, p
+			if err != nil {
+				d := all.add("E0106", "resolution", imp.Start, imp.End, "cannot read import `"+imp.Path+"`")
+				d.File = name
+				continue
+			}
+			isrc = string(b)
+		}
+		if visited[key] {
+			continue
+		}
+		visited[key] = true
+		loadAll(iname, isrc, visited, all, out, false)
+	}
+	for _, s := range ast.Structs {
+		s.File = name
+	}
+	for _, e := range ast.Enums {
+		e.File = name
+	}
+	for _, f := range ast.Funcs {
+		f.File = name
+	}
+	out.Structs = append(out.Structs, ast.Structs...)
+	out.Enums = append(out.Enums, ast.Enums...)
+	out.Funcs = append(out.Funcs, ast.Funcs...)
+}
+
+// Frontend runs lex, parse and check on src (and its imports).
 func Frontend(file, src string) (*File, *Diagnostics) {
 	ds := &Diagnostics{File: file}
-	toks := Lex(src, ds)
-	ast := Parse(toks, ds)
+	ast := &File{}
+	loadAll(file, src, map[string]bool{file: true}, ds, ast, true)
 	if !ds.HasErrors() {
 		Check(ast, ds)
 	}
