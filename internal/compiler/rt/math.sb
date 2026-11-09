@@ -1,0 +1,77 @@
+// Elementary math on Float, written in Sable (no libm). Accuracy is ~1e-12 relative; not correctly rounded.
+
+fn ln2() -> Float = 0.6931471805599453
+
+fn rt_exp(x: Float) -> Float {
+    if x != x {
+        return x
+    }
+    if x > 709.0 {
+        return 1.0 / 0.0
+    }
+    if x < -745.0 {
+        return 0.0
+    }
+    // x = k*ln2 + r, |r| <= ln2/2; e^x = 2^k * e^r
+    let kf = rt_floor(x / ln2() + 0.5)
+    let k = f2i(kf)
+    let r = x - kf * ln2()
+    var term = 1.0
+    var sum = 1.0
+    var i = 1
+    while i <= 14 {
+        term = term * r / float(i)
+        sum += term
+        i += 1
+    }
+    var scale = 1.0
+    var n = k
+    while n > 0 {
+        scale = scale * 2.0
+        n -= 1
+    }
+    while n < 0 {
+        scale = scale / 2.0
+        n += 1
+    }
+    sum * scale
+}
+
+// ln via Newton iteration on exp: y <- y + 2*(x - e^y)/(x + e^y)
+fn rt_ln(x: Float) -> Float {
+    if x != x || x < 0.0 {
+        return 0.0 / 0.0
+    }
+    if x == 0.0 {
+        return -1.0 / 0.0
+    }
+    if x > 1.7976931348623157e308 {
+        return x
+    }
+    var m = x
+    var e = 0
+    while m >= 2.0 {
+        m = m / 2.0
+        e += 1
+    }
+    while m < 1.0 {
+        m = m * 2.0
+        e -= 1
+    }
+    // ln(m) for m in [1,2): start from a rational guess, refine
+    var y = (m - 1.0) / (m + 1.0) * 2.0
+    var i = 0
+    while i < 6 {
+        let ey = rt_exp(y)
+        y = y + 2.0 * (m - ey) / (m + ey)
+        i += 1
+    }
+    y + float(e) * ln2()
+}
+
+fn rt_fabs(x: Float) -> Float {
+    if x < 0.0 {
+        return -x
+    }
+    x
+}

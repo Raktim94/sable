@@ -920,18 +920,20 @@ func (ps *parser) parseMatch() Stmt {
 	return ms
 }
 
-// pureTarget reports whether evaluating x twice has no side effects.
+// pureTarget reports whether evaluating x twice has no side effects (no calls), so
+// `x op= e` can be rewritten as `x = x op e`.
 func pureTarget(x Expr) bool {
 	switch t := x.(type) {
-	case *Ident:
+	case *Ident, *IntLit, *StringLit, *BoolLit, *FloatLit:
 		return true
 	case *FieldExpr:
 		return pureTarget(t.X)
 	case *IndexExpr:
-		switch t.Index.(type) {
-		case *Ident, *IntLit, *StringLit:
-			return pureTarget(t.X)
-		}
+		return pureTarget(t.X) && pureTarget(t.Index)
+	case *Unary:
+		return pureTarget(t.X)
+	case *Binary:
+		return pureTarget(t.L) && pureTarget(t.R)
 	}
 	return false
 }

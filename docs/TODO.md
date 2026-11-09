@@ -95,7 +95,8 @@
 - [ ] E10 benchmark suite vs Go/Rust/Node (published, reproducible)
 
 ## F. AI / GPU
-- [ ] F1 `Tensor` type (shape, strides, dtype, device)
+- [x] F1a CPU `Tensor` (Float, row-major, shape-checked errors; std/tensor: matmul, transpose, add, relu, softmax, dense)
+- [ ] F1 `Tensor` strides, dtypes (F32/F16/I8), views, device field
 - [ ] F2 C-ABI FFI with pinning/handles
 - [ ] F3 DLPack import/export
 - [ ] F4 ONNX Runtime CPU inference

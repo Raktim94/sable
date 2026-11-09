@@ -1,0 +1,211 @@
+// std/tensor: dense row-major Float tensors on the CPU. This is the numeric foundation for ML code;
+// it is plain Sable (no SIMD, no GPU yet), so expect it to be orders of magnitude slower than BLAS.
+// Shape errors return `T!` errors instead of panicking.
+
+struct Tensor {
+    var shape: [Int]
+    var data: [Float]
+}
+
+fn shape_size(shape: [Int]) -> Int {
+    var n = 1
+    for d in shape {
+        n *= d
+    }
+    n
+}
+
+fn tensor_zeros(shape: [Int]) -> Tensor! {
+    for d in shape {
+        if d < 0 {
+            return fail_code(422, "negative dimension in tensor shape")
+        }
+    }
+    let n = shape_size(shape)
+    if n > 268435456 {
+        return fail_code(413, "tensor too large")
+    }
+    let data: [Float] = []
+    var i = 0
+    while i < n {
+        push(data, 0.0)
+        i += 1
+    }
+    Tensor { shape: shape, data: data }
+}
+
+fn tensor_from(shape: [Int], values: [Float]) -> Tensor! {
+    if shape_size(shape) != len(values) {
+        return fail_code(422, "shape does not match the number of values")
+    }
+    Tensor { shape: shape, data: values }
+}
+
+fn mat(rows: Int, cols: Int, values: [Float]) -> Tensor! = tensor_from([rows, cols], values)
+
+fn t_rank(t: Tensor) -> Int = len(t.shape)
+
+fn t_same_shape(a: Tensor, b: Tensor) -> Bool {
+    if len(a.shape) != len(b.shape) {
+        return false
+    }
+    var i = 0
+    while i < len(a.shape) {
+        if a.shape[i] != b.shape[i] {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+// t_at2 / t_set2 index a rank-2 tensor (bounds are checked by the underlying array).
+fn t_at2(t: Tensor, r: Int, c: Int) -> Float = t.data[r * t.shape[1] + c]
+
+fn t_set2(t: Tensor, r: Int, c: Int, v: Float) {
+    t.data[r * t.shape[1] + c] = v
+}
+
+fn t_add(a: Tensor, b: Tensor) -> Tensor! {
+    if !t_same_shape(a, b) {
+        return fail_code(422, "shape mismatch in add")
+    }
+    let out = tensor_zeros(a.shape)?
+    var i = 0
+    while i < len(a.data) {
+        out.data[i] = a.data[i] + b.data[i]
+        i += 1
+    }
+    out
+}
+
+fn t_scale(a: Tensor, k: Float) -> Tensor! {
+    let out = tensor_zeros(a.shape)?
+    var i = 0
+    while i < len(a.data) {
+        out.data[i] = a.data[i] * k
+        i += 1
+    }
+    out
+}
+
+fn t_sum(a: Tensor) -> Float {
+    var s = 0.0
+    for v in a.data {
+        s += v
+    }
+    s
+}
+
+fn t_matmul(a: Tensor, b: Tensor) -> Tensor! {
+    if t_rank(a) != 2 || t_rank(b) != 2 {
+        return fail_code(422, "matmul needs rank-2 tensors")
+    }
+    if a.shape[1] != b.shape[0] {
+        return fail_code(422, "matmul inner dimensions differ: ${a.shape[1]} vs ${b.shape[0]}")
+    }
+    let n = a.shape[0]
+    let m = a.shape[1]
+    let p = b.shape[1]
+    let out = tensor_zeros([n, p])?
+    var i = 0
+    while i < n {
+        var k = 0
+        while k < m {
+            let aik = a.data[i * m + k]
+            var j = 0
+            while j < p {
+                out.data[i * p + j] += aik * b.data[k * p + j]
+                j += 1
+            }
+            k += 1
+        }
+        i += 1
+    }
+    out
+}
+
+fn t_transpose(a: Tensor) -> Tensor! {
+    if t_rank(a) != 2 {
+        return fail_code(422, "transpose needs a rank-2 tensor")
+    }
+    let r = a.shape[0]
+    let c = a.shape[1]
+    let out = tensor_zeros([c, r])?
+    var i = 0
+    while i < r {
+        var j = 0
+        while j < c {
+            out.data[j * r + i] = a.data[i * c + j]
+            j += 1
+        }
+        i += 1
+    }
+    out
+}
+
+fn t_relu(a: Tensor) -> Tensor! {
+    let out = tensor_zeros(a.shape)?
+    var i = 0
+    while i < len(a.data) {
+        if a.data[i] > 0.0 {
+            out.data[i] = a.data[i]
+        }
+        i += 1
+    }
+    out
+}
+
+// t_softmax_rows: numerically stable softmax over the last axis of a rank-2 tensor.
+fn t_softmax_rows(a: Tensor) -> Tensor! {
+    if t_rank(a) != 2 {
+        return fail_code(422, "softmax needs a rank-2 tensor")
+    }
+    let r = a.shape[0]
+    let c = a.shape[1]
+    let out = tensor_zeros([r, c])?
+    var i = 0
+    while i < r {
+        var mx = a.data[i * c]
+        var j = 1
+        while j < c {
+            if a.data[i * c + j] > mx {
+                mx = a.data[i * c + j]
+            }
+            j += 1
+        }
+        var total = 0.0
+        j = 0
+        while j < c {
+            let e = exp(a.data[i * c + j] - mx)
+            out.data[i * c + j] = e
+            total += e
+            j += 1
+        }
+        j = 0
+        while j < c {
+            out.data[i * c + j] = out.data[i * c + j] / total
+            j += 1
+        }
+        i += 1
+    }
+    out
+}
+
+// t_dense computes relu(x . w + b) style layers: x [n,in], w [in,out], b [out] added to every row.
+fn t_dense(x: Tensor, w: Tensor, b: [Float]) -> Tensor! {
+    let y = t_matmul(x, w)?
+    if len(b) != y.shape[1] {
+        return fail_code(422, "bias length does not match output width")
+    }
+    var i = 0
+    while i < y.shape[0] {
+        var j = 0
+        while j < y.shape[1] {
+            y.data[i * y.shape[1] + j] += b[j]
+            j += 1
+        }
+        i += 1
+    }
+    y
+}

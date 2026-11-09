@@ -63,6 +63,7 @@ go test ./...                              # full suite (also builds and runs pr
 | Safety | non-null by default, bounds-checked arrays/strings, overflow and divide-by-zero panic (exit 101), no unsafe code outside the runtime |
 | Memory | precise, non-moving mark-sweep GC (cycles handled), 16-byte object headers, size-class heap: **about half the memory** of the earlier malloc-based runtime |
 | Toolchain | own x86-64 assembler + ELF64 writer, small-function inliner, dead-function elimination, ELF symbols (works with `gdb`, `objdump`, `nm`) |
+| AI foundation | `Float` + `exp`/`ln`/`sqrt`, `std/tensor` (CPU tensors: matmul, transpose, softmax, relu, dense layer) with shape errors as values; no SIMD/GPU yet, so slow |
 | Data | `std/json`: strict JSON parser with depth/size limits and serializer (integers only so far) |
 | Web | `std/http` (request parsing, URL decoding, responses with security headers, path-traversal check), `std/html` (escaping), blocking TCP, per-connection timeouts, pre-fork workers (`fork_workers`) |
 | Examples | HTTP server, server-rendered app ([SSR](examples/ssr_app.sb)), static site generator ([SSG](examples/ssg_site.sb)) |
