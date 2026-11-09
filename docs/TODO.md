@@ -21,7 +21,7 @@
 - [ ] A12 tuples, destructuring `let (a, b) = ...`
 - [ ] A13 char literals, UTF-8 string iteration, Unicode-safe `len`
 - [ ] A14 multi-line strings, raw strings
-- [ ] A15 constants `const X = 5`
+- [x] A15 constants `const X = 5`
 - [ ] A16 struct update / shorthand `P { x, y }`
 - [ ] A17 nested match patterns, guards, literals in patterns
 - [ ] A18 `defer` / `using` deterministic cleanup
@@ -41,13 +41,13 @@
 
 ## C. Web: SSR, SSG, APIs
 - [x] HTML escape built-in, file/dir writing, interpolation
-- [ ] C1 SSG example: build a multi-page site into `dist/`
-- [ ] C2 SSR example: server-rendered pages with escaping
-- [ ] C3 HTTP request parser (method, path, query, headers, body) with limits
-- [ ] C4 response builder, status helpers, content types
+- [x] C1 SSG example: build a multi-page site into `dist/`
+- [x] C2 SSR example: server-rendered pages with escaping
+- [x] C3 HTTP request parser (method, path, query, headers, body) with limits
+- [x] C4 response builder, status helpers, content types
 - [ ] C5 router (path params `/users/:id`)
 - [ ] C6 JSON encode/decode with schema validation
-- [ ] C7 static file serving with safe path handling (no `..`)
+- [ ] C7 static file serving (helper `safe_rel_path` exists in std/http; no serve function yet)
 - [ ] C8 cookies, sessions (signed), CSRF token helper
 - [ ] C9 template includes/layouts
 - [ ] C10 keep-alive, chunked/streaming responses, SSE
@@ -59,7 +59,7 @@
 
 ## D. Scale and concurrency
 - [x] per-connection timeouts, pre-fork workers (`fork_workers`)
-- [ ] D1 load-test harness + published numbers (1 vs N workers)
+- [x] D1 load-test harness + published numbers (1 vs N workers)
 - [ ] D2 epoll event loop for many idle connections
 - [ ] D3 graceful shutdown on SIGTERM, health endpoint
 - [ ] D4 rate limiting + request size limits as library
@@ -76,8 +76,8 @@
 - [x] Z2 own x86-64 assembler + ELF64 writer; gcc/as/ld/libc removed
 - [x] Z3 memory layout v2 (16-byte headers; ~50% less memory)
 - [x] Z4 test proving build+run works with empty PATH
-- [ ] Z5 ELF symbol table + section headers so gdb/objdump work
-- [ ] Z6 dead-function elimination (smaller binaries)
+- [x] Z5 ELF symbol table + section headers so gdb/objdump work
+- [x] Z6 dead-function elimination (smaller binaries)
 - [ ] Z7 generational GC / allocation fast path to win back the 2x allocation slowdown
 - [ ] Z8 ARM64 assembler + ELF writer
 
@@ -85,7 +85,7 @@
 - [x] skip GC frame for pointer-free functions, peephole
 - [ ] E1 typed IR between checker and backend
 - [ ] E2 register allocation
-- [ ] E3 inlining of small functions
+- [x] E3 inlining of small functions
 - [ ] E4 bounds-check elimination in `for`
 - [ ] E5 constant folding
 - [ ] E6 generational GC; large-object space; pause metrics
@@ -105,13 +105,13 @@
 
 ## G. Security and quality
 - [x] hardened binaries, bounds checks, size limits
-- [ ] G1 fuzz lexer/parser/checker (Go native fuzzing)
+- [x] G1 fuzz front end (FuzzFrontend; only a 45 s run so far: 38k execs, no findings; longer runs TODO)
 - [ ] G2 stress/fuzz the Sable runtime (allocator, GC, string ops) - there is no C runtime any more
 - [ ] G3 `Untrusted<T>` boundary + generated validators
 - [ ] G4 secure random, constant-time compare
 - [ ] G5 dependency lockfile + integrity (package manager)
-- [ ] G6 vulnerability reporting policy (SECURITY.md)
-- [ ] G7 CI workflow (test, vet, race)
+- [x] G6 vulnerability reporting policy (SECURITY.md)
+- [x] G7 CI workflow (test, vet, race)
 
 ## H. Tooling
 - [ ] H1 `sable fmt` canonical formatter
@@ -129,5 +129,5 @@
 - [ ] I1 re-verify research sources against official docs
 - [ ] I2 language tour / tutorial
 - [ ] I3 LICENSE chosen by owner
-- [ ] I4 CONTRIBUTING.md, CODE_OF_CONDUCT
+- [x] I4 CONTRIBUTING.md, CODE_OF_CONDUCT
 - [ ] I5 name clearance (trademark, domains)

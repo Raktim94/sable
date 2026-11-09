@@ -674,7 +674,80 @@ func BuildELF(src string) ([]byte, error) {
 	ph(3, 0x6474e551, pfR|pfW, 0, 0, 0, 16)                                            // PT_GNU_STACK: non-executable
 	copy(out[textOff:], a.data[secText])
 	copy(out[rodataOff:], a.data[secRodata])
-	return out, nil
+	return a.appendSections(out, base, textOff, rodataOff, bssAddr), nil
+}
+
+// appendSections adds section headers and a symbol table (not needed to run the program) so
+// gdb, objdump, nm and perf can name functions. Appended after the loadable image.
+func (a *assembler) appendSections(out []byte, base [nSecs]int, textOff, rodataOff, bssAddr int) []byte {
+	le := binary.LittleEndian
+	shstr := []byte{0}
+	addStr := func(b *[]byte, s string) int { i := len(*b); *b = append(*b, s...); *b = append(*b, 0); return i }
+	nText, nRo, nBss := addStr(&shstr, ".text"), addStr(&shstr, ".rodata"), addStr(&shstr, ".bss")
+	nSym, nStr, nShs := addStr(&shstr, ".symtab"), addStr(&shstr, ".strtab"), addStr(&shstr, ".shstrtab")
+	strtab := []byte{0}
+	var syms []byte
+	syms = append(syms, make([]byte, 24)...) // null symbol
+	names := make([]string, 0, len(a.labels))
+	for n := range a.labels {
+		if !strings.HasPrefix(n, ".L") {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		d := a.labels[n]
+		var e [24]byte
+		le.PutUint32(e[0:], uint32(addStr(&strtab, n)))
+		info := byte(0x10) // GLOBAL NOTYPE
+		if d.sec == secText && (strings.HasPrefix(n, "sable_") || n == "_start") {
+			info = 0x12 // GLOBAL FUNC
+		}
+		e[4] = info
+		le.PutUint16(e[6:], uint16(d.sec+1)) // section index: .text=1 .rodata=2 .bss=3
+		le.PutUint64(e[8:], uint64(base[d.sec]+d.off))
+		syms = append(syms, e[:]...)
+	}
+	align8 := func(b []byte) []byte {
+		for len(b)%8 != 0 {
+			b = append(b, 0)
+		}
+		return b
+	}
+	out = align8(out)
+	symOff := len(out)
+	out = append(out, syms...)
+	strOff := len(out)
+	out = append(out, strtab...)
+	shsOff := len(out)
+	out = append(out, shstr...)
+	out = align8(out)
+	shOff := len(out)
+	sh := func(name int, typ uint32, flags uint64, addr, off, size int, link, info uint32, align, entsize int) {
+		var h [64]byte
+		le.PutUint32(h[0:], uint32(name))
+		le.PutUint32(h[4:], typ)
+		le.PutUint64(h[8:], flags)
+		le.PutUint64(h[16:], uint64(addr))
+		le.PutUint64(h[24:], uint64(off))
+		le.PutUint64(h[32:], uint64(size))
+		le.PutUint32(h[40:], link)
+		le.PutUint32(h[44:], info)
+		le.PutUint64(h[48:], uint64(align))
+		le.PutUint64(h[56:], uint64(entsize))
+		out = append(out, h[:]...)
+	}
+	sh(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	sh(nText, 1, 6, base[secText], textOff, len(a.data[secText]), 0, 0, 16, 0)     // PROGBITS AX
+	sh(nRo, 1, 2, base[secRodata], rodataOff, len(a.data[secRodata]), 0, 0, 16, 0) // PROGBITS A
+	sh(nBss, 8, 3, bssAddr, bssAddr, a.bssLen, 0, 0, 4096, 0)                      // NOBITS WA
+	sh(nSym, 2, 0, 0, symOff, len(syms), 5, 1, 8, 24)                              // SYMTAB, link=.strtab
+	sh(nStr, 3, 0, 0, strOff, len(strtab), 0, 0, 1, 0)
+	sh(nShs, 3, 0, 0, shsOff, len(shstr), 0, 0, 1, 0)
+	le.PutUint64(out[40:], uint64(shOff)) // e_shoff
+	le.PutUint16(out[60:], 7)             // e_shnum
+	le.PutUint16(out[62:], 6)             // e_shstrndx
+	return out
 }
 
 // symbolTable lists label addresses (for debugging tools and tests).

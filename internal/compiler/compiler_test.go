@@ -383,4 +383,17 @@ func TestNoExternalToolchain(t *testing.T) {
 	if f.Type != elf.ET_DYN {
 		t.Errorf("want position-independent ET_DYN, got %v", f.Type)
 	}
+	syms, err := f.Symbols()
+	if err != nil {
+		t.Fatalf("no symbol table: %v", err)
+	}
+	found := map[string]bool{}
+	for _, s := range syms {
+		found[s.Name] = true
+	}
+	for _, want := range []string{"_start", "sable_fn_main", "sable_fn_fib", "sable_start"} {
+		if !found[want] {
+			t.Errorf("symbol %s missing", want)
+		}
+	}
 }

@@ -1,0 +1,15 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - run: go vet ./...
+      - run: gofmt -l . | (! grep .)
+      - run: go test ./...
+      # The compiler is self-contained: it must work with no gcc/ld on PATH (TestNoExternalToolchain).
+      - run: go test ./internal/compiler -run xxx -fuzz FuzzFrontend -fuzztime 60s
