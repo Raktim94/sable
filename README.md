@@ -9,8 +9,10 @@ Statically typed, garbage-collected, non-null by default, with errors as values.
 static x86-64 Linux executable. **No gcc, no linker, no libc, no C runtime**: the assembler, the ELF writer and the runtime
 (allocator, garbage collector, strings, sockets) are all part of this repository, and the runtime is written in Sable itself.
 
-> **Status: early prototype (v0.1).** It compiles and runs real programs, including HTTP servers, but it is not production-ready.
-> Linux x86-64 only. "Sable" is a working name and is not legally cleared. See [Status](#status) for what works and what does not.
+> **Status: v0.2, usable for small services, CLIs and static sites; not production-hardened.** It compiles and runs real programs,
+> including HTTP/JSON servers with keep-alive, and is tested against a reference interpreter on thousands of random programs.
+> Linux x86-64 only; no TLS, threads or database drivers yet. "Sable" is a working name and is not legally cleared.
+> See [Status](#status) and [Honest caveats](#honest-caveats) for what works and what does not.
 
 ```text
 import "std/http"
@@ -71,7 +73,8 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 | Memory | precise, non-moving mark-sweep GC (cycles handled), 16-byte object headers, size-class heap: **about half the memory** of the earlier malloc-based runtime |
 | Toolchain | own x86-64 assembler + ELF64 writer, small-function inliner, dead-function elimination, ELF symbols (works with `gdb`, `objdump`, `nm`) |
 | Tooling | `sable new` / `run` / `build` / `test` / `fmt` / `check --json`; `std/test` assertions; stack overflow reports a clear error (exit 101) |
-| Libraries (all written in Sable) | `std/list` (map, filter, fold, sort, reverse, ...), `std/str` (split, join, trim, replace, ...), `std/math`, `std/option`, `std/json`, `std/http`, `std/html`, `std/serve`, `std/tensor` |
+| Libraries (all written in Sable) | `std/list`, `std/str`, `std/math`, `std/option`, `std/json`, `std/http`, `std/html`, `std/serve` (epoll + keep-alive), `std/httpc` + `std/net` (HTTP client, DNS), `std/crypto` (SHA-256, HMAC, base64), `std/session` (signed tokens, cookies, CSRF), `std/time`, `std/log`, `std/test`, `std/tensor` |
+| Testing | unit-style tests for the compiler, every program also under GC stress, fuzzing, and **differential tests**: random programs checked against independent Go reference models (arithmetic/control flow, arrays/strings/maps/GC) |
 | AI foundation | `Float` + `exp`/`ln`/`sqrt`, `std/tensor` (CPU tensors: matmul, transpose, softmax, relu, dense layer) with shape errors as values; no SIMD/GPU yet, so slow |
 | Data | `std/json`: strict JSON parser with depth/size limits and serializer (ints and floats) |
 | Scale | `std/serve`: epoll event loop (thousands of connections per worker process, idle-timeout and size limits) + pre-fork workers; measured 113k req/s at 3000 concurrent clients with 0 errors |
