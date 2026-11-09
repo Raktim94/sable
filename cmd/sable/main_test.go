@@ -60,3 +60,13 @@ func TestLSPDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestStdlibReferenceIsCurrent(t *testing.T) {
+	b, err := os.ReadFile("../../docs/stdlib.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != referenceDoc() {
+		t.Fatal("docs/stdlib.md is out of date: run `go run ./cmd/sable doc reference > docs/stdlib.md`")
+	}
+}

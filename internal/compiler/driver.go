@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -123,4 +124,42 @@ func BuildOpts(file, src, out string, opt string, o Options) (*Diagnostics, erro
 		return nil, err
 	}
 	return ds, nil
+}
+
+// StdModules returns the embedded standard library sources keyed by import path ("std/list").
+func StdModules() map[string]string {
+	out := map[string]string{}
+	ents, _ := stdFS.ReadDir("std")
+	for _, e := range ents {
+		b, _ := stdFS.ReadFile("std/" + e.Name())
+		out["std/"+strings.TrimSuffix(e.Name(), ".sb")] = string(b)
+	}
+	return out
+}
+
+// BuiltinSignatures lists the user-visible built-in functions as "name(params) -> result" lines, sorted by name.
+// Polymorphic built-ins (print, push, len, ...) show "any" for parameters whose type depends on the call.
+func BuiltinSignatures() []string {
+	var out []string
+	for name, b := range builtins {
+		ps := make([]string, len(b.params))
+		for i, p := range b.params {
+			if p.Kind == TErr {
+				ps[i] = "any"
+			} else {
+				ps[i] = p.String()
+			}
+		}
+		ret := b.ret.String()
+		if b.ret.Kind == TErr {
+			ret = "any"
+		}
+		if b.ret.Kind == TUnit {
+			out = append(out, fmt.Sprintf("%s(%s)", name, strings.Join(ps, ", ")))
+		} else {
+			out = append(out, fmt.Sprintf("%s(%s) -> %s", name, strings.Join(ps, ", "), ret))
+		}
+	}
+	sort.Strings(out)
+	return out
 }

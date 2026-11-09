@@ -25,6 +25,7 @@ usage:
   sable fmt [--check] [path...]    format .sb files in place (default: current directory)
   sable check [--json] file.sb     type-check only; --json gives machine-readable diagnostics
   sable asm file.sb                print the generated x86-64 assembly
+  sable doc [module|all]           list the standard library (signatures and comments)
   sable lsp                        language server on stdin/stdout (live diagnostics)
   sable version
 
@@ -52,6 +53,8 @@ func main() {
 		os.Exit(cmdFmt(args))
 	case "test":
 		os.Exit(cmdTest(args))
+	case "doc":
+		os.Exit(cmdDoc(args, os.Stdout))
 	case "lsp":
 		os.Exit(cmdLSP(os.Stdin, os.Stdout))
 	case "check", "asm", "build", "run":
