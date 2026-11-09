@@ -206,6 +206,8 @@ Import what you need; everything is written in Sable and compiled into your prog
 | `std/session` | signed tokens (`issue_token`/`check_token` with expiry), `cookie_get`, `set_cookie`, `csrf_token` |
 | `std/net` | `tcp_connect(host, port, timeout_ms)` with name resolution (dotted quad, /etc/hosts, DNS over UDP; IPv4 only) |
 | `std/httpc` | HTTP/1.1 client over plain TCP: `http_get`, `http_post`, `http_request`; `https://` is refused (no TLS client) |
+| `std/time` | `iso_time(unix_time())`, `weekday` |
+| `std/log` | `log_info` / `log_warn` / `log_error`: timestamped lines on stderr (`eprintln` is the built-in) |
 | `std/tensor` | CPU tensors (`matmul`, `softmax`, ...) |
 | `std/test` | `assert_eq`, `assert_ne`, `assert_true` for `sable test` |
 

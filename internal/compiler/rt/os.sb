@@ -317,3 +317,11 @@ fn rt_udp_exchange(ip: Int, port: Int, packet: Int, timeout_ms: Int) -> Int {
     sys(3, fd, 0, 0, 0, 0)
     new_str_from(gget(ST_RDBUF), n)
 }
+
+// rt_eprintln writes a line to standard error immediately (unbuffered), after flushing pending standard output.
+fn rt_eprintln(s: Int) {
+    flush_out()
+    write_all(2, s + 8, slen(s))
+    poke8(scratch() + 3000, 10)
+    write_all(2, scratch() + 3000, 1)
+}

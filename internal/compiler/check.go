@@ -113,6 +113,7 @@ var builtins = map[string]*builtin{
 	"tcp_write_nb":   {"tcp_write_nb", []Type{tyInt, tyString, tyInt}, tyInt, "sable_tcp_write_nb"},
 	"tcp_connect_ip": {"tcp_connect_ip", []Type{tyInt, tyInt, tyInt}, tyInt, "sable_tcp_connect_ip"},
 	"udp_exchange":   {"udp_exchange", []Type{tyInt, tyInt, tyString, tyInt}, tyString, "sable_udp_exchange"},
+	"eprintln":       {"eprintln", []Type{tyString}, tyUnit, "sable_eprintln"},
 	"unix_time":      {"unix_time", nil, tyInt, "sable_unix_time"},
 	"now_ms":         {"now_ms", nil, tyInt, "sable_now_ms"},
 	"tcp_listen":     {"tcp_listen", []Type{tyInt}, tyInt, "sable_tcp_listen"},

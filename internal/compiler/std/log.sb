@@ -1,0 +1,35 @@
+// std/log: one-line logs on standard error with a UTC timestamp, written immediately (not buffered).
+//   log_info("listening on :8080")         2026-11-09T12:34:56Z INFO listening on :8080
+//   log_error("db down: ${err_msg(e)}")
+// Standard output stays free for program output. Messages are written as given; strip newlines from untrusted
+// text first (log injection): `log_clean(s)` replaces CR/LF with spaces.
+import "std/time"
+
+fn log_clean(s: String) -> String {
+    var out = ""
+    for i in 0..len(s) {
+        let c = char_at(s, i)
+        if c == 10 || c == 13 {
+            out = out + " "
+        } else {
+            out = out + chr(c)
+        }
+    }
+    out
+}
+
+fn log_line(level: String, msg: String) {
+    eprintln("${iso_time(unix_time())} ${level} ${log_clean(msg)}")
+}
+
+fn log_info(msg: String) {
+    log_line("INFO", msg)
+}
+
+fn log_warn(msg: String) {
+    log_line("WARN", msg)
+}
+
+fn log_error(msg: String) {
+    log_line("ERROR", msg)
+}
