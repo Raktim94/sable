@@ -1,0 +1,9 @@
+enum E { A(Int)
+ B }
+fn main() {
+    let e = B
+    match e {
+        A(x, y) => { println(1) } // expect-error: E0268
+        B => { println(2) }
+    }
+}

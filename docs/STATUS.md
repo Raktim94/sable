@@ -3,7 +3,7 @@
 | Area | Implemented | Tested | Platforms | Limitations |
 |---|---|---|---|---|
 | Lexer/parser/AST | yes | 15 error-code tests | any (Go) | single file, no modules |
-| Type checker | yes (Int/Bool/String/structs/optionals) | error suite | any | no generics/enums/traits |
+| Type checker | yes (Int/Bool/String/structs/optionals/enums+match) | error suite (20 cases) | any | no generics/traits; match is statement-only |
 | JSON diagnostics | yes | schema check in tests | any | no auto-fix |
 | x86-64 codegen | yes, naive | 11 programs, deterministic asm | Linux x86-64 | ~3.4x slower than gcc -O2 on fib |
 | GC (mark-sweep, precise) | yes | all programs also under GC-stress | Linux x86-64 | single-threaded, non-generational |
@@ -18,7 +18,7 @@ pause metrics, memory limits.
 
 ## Next steps (in order)
 1. Write the real research docs (verify claims against official docs; fill source-index).
-2. Language: enums + `match`, `Result`/`?` errors, arrays/slices (bounds-checked), generics, modules, `using` cleanup.
+2. Language: `Result`/`?` errors, match expressions, arrays/slices (bounds-checked), generics, modules, `using` cleanup.
 3. Introduce a target-neutral IR; register allocation; ARM64 emitter; or LLVM when installable.
 4. Threads: per-thread shadow stacks, safe points, scheduler, channels, structured concurrency.
 5. Stdlib: HTTP, JSON, logging, config; one DB; example CRUD API.

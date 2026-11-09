@@ -59,7 +59,8 @@ go test ./...                            # full test suite
 
 | Feature | Details |
 |---|---|
-| Types | `Int` (64-bit), `Bool`, `String`, user `struct`s, `T?` optionals (for `String` and structs) |
+| Types | `Int` (64-bit), `Bool`, `String`, user `struct`s, `enum`s with payloads, `T?` optionals (for reference types) |
+| Matching | exhaustive statement-form `match` on enums, checked at compile time |
 | Safety | No nulls outside `T?`; `if let` to unwrap; immutable `let` by default, `var` to mutate; fields immutable unless `var` |
 | Arithmetic | Overflow and division by zero **panic** (exit 101) rather than wrapping silently |
 | Memory | Automatic: precise, non-moving mark-sweep GC that handles cycles and very deep structures |
@@ -89,11 +90,11 @@ Useful runtime switches: `SABLE_GC_STATS=1` (summary on exit), `SABLE_GC_THRESHO
 
 | Area | State | Notes |
 |---|---|---|
-| Lexer, parser, type checker | Working | Single-file programs, 15 error-code tests |
+| Lexer, parser, type checker | Working | Single-file programs, 20 error-code tests |
 | x86-64 native backend | Working, **naive** | ~3.4x slower than `gcc -O2` on recursive `fib(40)` (0.72 s vs 0.21 s; Go: 0.46 s). One microbenchmark only. |
 | Garbage collector | Working | Single-threaded, stop-the-world, non-generational |
 | ARM64 | Not started | Needs a target-neutral IR first |
-| Enums, `match`, `Result`, arrays, generics, modules | Not started | Next language milestones |
+| `Result`/`?`, match expressions, arrays, generics, modules | Not started | Next language milestones |
 | `using` deterministic cleanup | Not started | |
 | Threads, scheduler, structured concurrency | Design only | [docs/concurrency-memory-model.md](docs/concurrency-memory-model.md) |
 | HTTP, JSON, databases | Not started | |

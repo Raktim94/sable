@@ -9,7 +9,10 @@ fn main() { let x = 5; var i = 0; while i < x { i = i + 1 }; println(i) }
 ```
 Types: `Int` (64-bit signed, overflow/div-by-zero panic with exit 101), `Bool`, `String` (immutable, `+` concatenates),
 structs (GC heap), `T?` for String/struct only (non-null otherwise; `none`, `x == none`, `if let v = x { } else { }`).
+Enums (tagged unions, heap-allocated): `enum Shape { Circle(Int)\n Rect(Int, Int)\n Empty }`; construct with `Circle(2)` / `Empty`;
+consume with statement-form `match s { Circle(r) => { ... } Empty => { ... } _ => { ... } }`. Matches must be exhaustive (or have `_`);
+variant names are global in v0.1; no `match` expressions, nested patterns or guards yet.
 Statements: `let`/`var`, assignment, `if`/`else`/`else if`, `while`, `break`, `continue`, `return`, calls.
 Built-ins: `print println str len gc heap_objects heap_bytes gc_cycles assert`. Newline ends a statement (Go rule).
-Limits: <=6 params, <=64 fields, no generics/enums/match/traits/arrays/maps/closures/modules/errors-as-values/async.
+Limits: <=6 params, <=64 fields, no generics/traits/arrays/maps/closures/modules/errors-as-values/async.
 Struct `==` is rejected (identity vs structural undecided). Diagnostics: docs/diagnostics.md.

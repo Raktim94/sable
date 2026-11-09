@@ -25,10 +25,14 @@ func Parse(toks []Token, ds *Diagnostics) *File {
 			if s := ps.parseStruct(); s != nil {
 				f.Structs = append(f.Structs, s)
 			}
+		case KW_ENUM:
+			if e := ps.parseEnum(); e != nil {
+				f.Enums = append(f.Enums, e)
+			}
 		case EOF:
 		default:
 			t := ps.cur()
-			ps.errTok("E0101", "expected `fn` or `struct` at top level", t)
+			ps.errTok("E0101", "expected `fn`, `struct` or `enum` at top level", t)
 			ps.syncTop()
 		}
 	}
@@ -96,7 +100,7 @@ func (ps *parser) syncTop() {
 			depth++
 		case RBRACE:
 			depth--
-		case KW_FN, KW_STRUCT:
+		case KW_FN, KW_STRUCT, KW_ENUM:
 			if depth <= 0 {
 				return
 			}
@@ -318,6 +322,8 @@ func (ps *parser) parseStmt() Stmt {
 		return &BranchStmt{Break: t.Kind == KW_BREAK, Start: t.Start, End: t.End}
 	case LBRACE:
 		return ps.parseBlock()
+	case KW_MATCH:
+		return ps.parseMatch()
 	}
 	x := ps.parseExpr()
 	if x == nil {
@@ -573,4 +579,118 @@ func (ps *parser) parseStructLit(name Token) Expr {
 	}
 	sl.Start, sl.End = name.Start, rb.End
 	return sl
+}
+
+func (ps *parser) parseEnum() *EnumDecl {
+	start := ps.next().Start
+	name, ok := ps.expect(IDENT, "an enum name")
+	if !ok {
+		ps.syncTop()
+		return nil
+	}
+	ed := &EnumDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
+	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
+		ps.syncTop()
+		return nil
+	}
+	for {
+		ps.skipSemis()
+		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
+			break
+		}
+		vn, ok := ps.expect(IDENT, "a variant name")
+		if !ok {
+			ps.syncTop()
+			return nil
+		}
+		v := &Variant{Name: vn.Text, Tag: len(ed.Variants), Enum: ed, Start: vn.Start, End: vn.End}
+		if ps.cur().Kind == LPAREN {
+			ps.next()
+			for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+				tr, ok := ps.parseType()
+				if !ok {
+					ps.syncTop()
+					return nil
+				}
+				v.Fields = append(v.Fields, tr)
+				if ps.cur().Kind == COMMA {
+					ps.next()
+				} else {
+					break
+				}
+			}
+			rp, ok := ps.expect(RPAREN, "`)`")
+			if !ok {
+				ps.syncTop()
+				return nil
+			}
+			v.End = rp.End
+		}
+		ed.Variants = append(ed.Variants, v)
+		if ps.cur().Kind == COMMA || ps.cur().Kind == SEMI {
+			ps.next()
+		}
+	}
+	end, _ := ps.expect(RBRACE, "`}`")
+	ed.End = end.End
+	return ed
+}
+
+func (ps *parser) parseMatch() Stmt {
+	t := ps.next()
+	ps.noStructLit = true
+	x := ps.parseExpr()
+	ps.noStructLit = false
+	if x == nil {
+		return nil
+	}
+	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
+		return nil
+	}
+	ms := &MatchStmt{X: x, Start: t.Start}
+	for {
+		ps.skipSemis()
+		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
+			break
+		}
+		pn, ok := ps.expect(IDENT, "a variant name or `_`")
+		if !ok {
+			return nil
+		}
+		arm := &MatchArm{Variant: pn.Text, Wildcard: pn.Text == "_", Start: pn.Start}
+		if ps.cur().Kind == LPAREN {
+			ps.next()
+			for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+				b, ok := ps.expect(IDENT, "a binding name")
+				if !ok {
+					return nil
+				}
+				arm.Binds = append(arm.Binds, b.Text)
+				arm.BindStarts = append(arm.BindStarts, b.Start)
+				if ps.cur().Kind == COMMA {
+					ps.next()
+				} else {
+					break
+				}
+			}
+			if _, ok := ps.expect(RPAREN, "`)`"); !ok {
+				return nil
+			}
+		}
+		if _, ok := ps.expect(FATARROW, "`=>`"); !ok {
+			return nil
+		}
+		arm.Body = ps.parseBlock()
+		if arm.Body == nil {
+			return nil
+		}
+		arm.End = arm.Body.End
+		ms.Arms = append(ms.Arms, arm)
+	}
+	rb, ok := ps.expect(RBRACE, "`}`")
+	if !ok {
+		return nil
+	}
+	ms.End = rb.End
+	return ms
 }

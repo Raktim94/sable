@@ -21,4 +21,8 @@ No automatic fix is emitted yet (`help` is advice, not a patch).
 | E0231 | type | wrong argument count |
 | E0240 / E0241 | type | field access on non-struct / on optional |
 | E0244 | name | missing field in struct literal |
+| E0260 / E0264 | name/resolution | variant name clash / enum with no variants |
+| E0261 | type | variant that needs arguments used bare |
+| E0262-E0263 | type | `match` on non-enum or optional / non-exhaustive match |
+| E0265-E0268 | syntax/name/type | unreachable or duplicate arm, `_` with bindings, unknown variant, wrong binding count |
 | E0250 | syntax | `break`/`continue` outside loop |

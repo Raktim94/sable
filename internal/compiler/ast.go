@@ -11,6 +11,7 @@ const (
 	TUnit
 	TStruct
 	TNone // type of the literal `none`
+	TEnum
 )
 
 // Type is a value-comparable type. Optional (T?) is only legal on reference
@@ -43,7 +44,7 @@ func (t Type) String() string {
 		s = "String"
 	case TUnit:
 		s = "Unit"
-	case TStruct:
+	case TStruct, TEnum:
 		s = t.Name
 	case TNone:
 		return "none"
@@ -55,7 +56,9 @@ func (t Type) String() string {
 }
 
 // IsRef reports whether values of the type are GC-managed pointers.
-func (t Type) IsRef() bool { return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone }
+func (t Type) IsRef() bool {
+	return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum
+}
 
 func (t Type) nonOpt() Type { t.Opt = false; return t }
 
@@ -113,9 +116,47 @@ type FuncDecl struct {
 }
 
 type File struct {
+	Enums   []*EnumDecl
 	Structs []*StructDecl
 	Funcs   []*FuncDecl
 }
+
+// Variant is one case of an enum. Heap layout: field 0 = tag, then payload.
+type Variant struct {
+	Name       string
+	Fields     []TypeRef
+	Tys        []Type
+	Tag        int
+	Enum       *EnumDecl
+	Start, End Pos
+}
+
+type EnumDecl struct {
+	Name       string
+	Variants   []*Variant
+	Start, End Pos
+	NameStart  Pos
+	NameEnd    Pos
+}
+
+type MatchArm struct {
+	Variant    string
+	Wildcard   bool
+	Binds      []string
+	BindStarts []Pos
+	Body       *Block
+	V          *Variant
+	Syms       []*Symbol
+	Start, End Pos
+}
+
+type MatchStmt struct {
+	X          Expr
+	Arms       []*MatchArm
+	Start, End Pos
+}
+
+func (s *MatchStmt) pos() (Pos, Pos) { return s.Start, s.End }
 
 // ---- statements ----
 
@@ -214,8 +255,9 @@ type StringLit struct {
 type NoneLit struct{ exprBase }
 type Ident struct {
 	exprBase
-	Name string
-	Sym  *Symbol
+	Name    string
+	Sym     *Symbol
+	Variant *Variant // nullary enum variant used as a value
 }
 type Unary struct {
 	exprBase
@@ -234,6 +276,7 @@ type Call struct {
 	NameEnd   Pos
 	Args      []Expr
 	Fn        *FuncDecl // nil for builtins
+	Variant   *Variant  // enum constructor call
 	Builtin   string
 }
 type FieldInit struct {

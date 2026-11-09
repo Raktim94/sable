@@ -237,6 +237,8 @@ func (f *fgen) genStmt(st Stmt) {
 		f.loops = f.loops[:len(f.loops)-1]
 		f.emit("jmp %s", top)
 		f.label(end)
+	case *MatchStmt:
+		f.genMatch(s)
 	case *BranchStmt:
 		l := f.loops[len(f.loops)-1]
 		if s.Break {
@@ -253,7 +255,7 @@ func (f *fgen) isSimple(e Expr) bool {
 	case *IntLit, *BoolLit:
 		return true
 	case *Ident:
-		return x.Sym != nil
+		return x.Sym != nil && x.Variant == nil
 	}
 	return false
 }
@@ -286,7 +288,11 @@ func (f *fgen) genExpr(e Expr) {
 	case *StringLit:
 		f.emit("lea rax, [rip + %s]", f.g.strLabel(x.Val))
 	case *Ident:
-		f.load(f.slots[x.Sym], "rax")
+		if x.Variant != nil {
+			f.genEnumLit(x.Variant, nil)
+		} else {
+			f.load(f.slots[x.Sym], "rax")
+		}
 	case *Unary:
 		f.genExpr(x.X)
 		if x.Op == MINUS {
@@ -388,6 +394,10 @@ func (f *fgen) genBinary(x *Binary) {
 }
 
 func (f *fgen) genCall(x *Call) {
+	if x.Variant != nil {
+		f.genEnumLit(x.Variant, x.Args)
+		return
+	}
 	if x.Builtin != "" {
 		f.genBuiltin(x)
 		return
@@ -474,4 +484,57 @@ func (f *fgen) genStructLit(x *StructLit) {
 	for _, fl := range x.Decl.Fields {
 		f.release(vals[fl.Index])
 	}
+}
+
+// genEnumLit builds an enum value: field 0 is the tag, payload follows.
+func (f *fgen) genEnumLit(v *Variant, args []Expr) {
+	n := 1 + len(args)
+	vals := make([]slot, len(args))
+	var mask uint64
+	for i, a := range args {
+		f.genExpr(a)
+		vals[i] = f.newSlot(a.ty().IsRef())
+		f.store(vals[i])
+		if v.Tys[i].IsRef() {
+			mask |= 1 << uint(i+1)
+		}
+	}
+	f.emit("mov rdi, %d", n)
+	f.emit("movabs rsi, %d", int64(mask))
+	f.rtcall("sable_alloc_struct")
+	f.emit("mov QWORD PTR [rax + %d], %d", objHeader, v.Tag)
+	for i := range args {
+		f.load(vals[i], "rcx")
+		f.emit("mov QWORD PTR [rax + %d], rcx", objHeader+8*(i+1))
+		f.release(vals[i])
+	}
+}
+
+func (f *fgen) genMatch(s *MatchStmt) {
+	end := f.newLabel()
+	f.genExpr(s.X)
+	scrut := f.newSlot(true)
+	f.store(scrut)
+	for _, a := range s.Arms {
+		next := f.newLabel()
+		if !a.Wildcard {
+			f.load(scrut, "rax")
+			f.emit("mov rax, QWORD PTR [rax + %d]", objHeader)
+			f.emit("cmp rax, %d", a.V.Tag)
+			f.emit("jne %s", next)
+			for i, sym := range a.Syms {
+				if a.Binds[i] == "_" {
+					continue
+				}
+				f.load(scrut, "rcx")
+				f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+8*(i+1))
+				f.store(f.slotFor(sym))
+			}
+		}
+		f.genBlock(a.Body)
+		f.emit("jmp %s", end)
+		f.label(next)
+	}
+	f.label(end)
+	f.release(scrut)
 }

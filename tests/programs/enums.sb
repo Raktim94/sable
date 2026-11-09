@@ -1,0 +1,59 @@
+enum Shape {
+    Circle(Int)
+    Rect(Int, Int)
+    Label(String, Shape?)
+    Empty
+}
+
+fn area(s: Shape) -> Int {
+    match s {
+        Circle(r) => {
+            return 3 * r * r
+        }
+        Rect(w, h) => {
+            return w * h
+        }
+        Label(_, inner) => {
+            if let i = inner {
+                return area(i)
+            }
+            return 0
+        }
+        Empty => {
+            return 0
+        }
+    }
+}
+
+fn describe(s: Shape) -> String {
+    var out = "?"
+    match s {
+        Circle(_) => {
+            out = "circle"
+        }
+        Label(name, _) => {
+            out = "label " + name
+        }
+        _ => {
+            out = "other"
+        }
+    }
+    return out
+}
+
+fn main() {
+    println(area(Circle(2)))
+    println(area(Rect(3, 4)))
+    println(area(Empty))
+    println(area(Label("x" + str(1), Rect(5, 6))))
+    println(describe(Label("n" + str(7), none)))
+    println(describe(Circle(1)))
+    println(describe(Empty))
+    var i = 0
+    var total = 0
+    while i < 2000 {
+        total = total + area(Rect(i, 2))
+        i = i + 1
+    }
+    println(total)
+}

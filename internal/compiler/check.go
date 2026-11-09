@@ -28,17 +28,19 @@ var builtins = map[string]*builtin{
 }
 
 type Checker struct {
-	ds      *Diagnostics
-	structs map[string]*StructDecl
-	funcs   map[string]*FuncDecl
-	scopes  []map[string]*Symbol
-	cur     *FuncDecl
-	loops   int
+	ds       *Diagnostics
+	structs  map[string]*StructDecl
+	enums    map[string]*EnumDecl
+	variants map[string]*Variant
+	funcs    map[string]*FuncDecl
+	scopes   []map[string]*Symbol
+	cur      *FuncDecl
+	loops    int
 }
 
 // Check resolves names and types in f, annotating the AST in place.
 func Check(f *File, ds *Diagnostics) {
-	c := &Checker{ds: ds, structs: map[string]*StructDecl{}, funcs: map[string]*FuncDecl{}}
+	c := &Checker{ds: ds, structs: map[string]*StructDecl{}, enums: map[string]*EnumDecl{}, variants: map[string]*Variant{}, funcs: map[string]*FuncDecl{}}
 	for _, s := range f.Structs {
 		if prev, dup := c.structs[s.Name]; dup {
 			d := ds.add("E0201", "name", s.NameStart, s.NameEnd, fmt.Sprintf("struct `%s` is already defined", s.Name))
@@ -46,6 +48,43 @@ func Check(f *File, ds *Diagnostics) {
 			continue
 		}
 		c.structs[s.Name] = s
+	}
+	for _, e := range f.Enums {
+		if _, dup := c.structs[e.Name]; dup || c.enums[e.Name] != nil {
+			ds.add("E0201", "name", e.NameStart, e.NameEnd, fmt.Sprintf("type `%s` is already defined", e.Name))
+			continue
+		}
+		c.enums[e.Name] = e
+	}
+	for _, e := range f.Enums {
+		if c.enums[e.Name] != e {
+			continue
+		}
+		if len(e.Variants) == 0 {
+			ds.add("E0264", "resolution", e.NameStart, e.NameEnd, fmt.Sprintf("enum `%s` has no variants", e.Name))
+		}
+		for _, v := range e.Variants {
+			if _, isS := c.structs[v.Name]; isS || c.variants[v.Name] != nil || c.enums[v.Name] != nil {
+				d := ds.add("E0260", "name", v.Start, v.End, fmt.Sprintf("variant name `%s` is already used by another type or variant", v.Name))
+				d.Help = "variant names are global in v0.1; make them unique, e.g. `Circle` -> `ShapeCircle`"
+				continue
+			}
+			c.variants[v.Name] = v
+			if len(v.Fields)+1 > MaxFields {
+				ds.add("E0204", "resolution", v.Start, v.End, fmt.Sprintf("variant `%s` has too many fields", v.Name))
+			}
+		}
+	}
+	for _, e := range f.Enums {
+		if c.enums[e.Name] != e {
+			continue
+		}
+		for _, v := range e.Variants {
+			v.Tys = nil
+			for _, tr := range v.Fields {
+				v.Tys = append(v.Tys, c.resolveType(tr))
+			}
+		}
 	}
 	for _, s := range f.Structs {
 		if c.structs[s.Name] != s {
@@ -109,9 +148,11 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 	default:
 		if _, ok := c.structs[tr.Name]; ok {
 			t = Type{Kind: TStruct, Name: tr.Name}
+		} else if _, ok := c.enums[tr.Name]; ok {
+			t = Type{Kind: TEnum, Name: tr.Name}
 		} else {
 			d := c.ds.add("E0202", "name", tr.Start, tr.End, fmt.Sprintf("unknown type `%s`", tr.Name))
-			d.Help = "types are Int, Bool, String, or a declared struct"
+			d.Help = "types are Int, Bool, String, or a declared struct/enum"
 			return tyErr
 		}
 	}
@@ -177,6 +218,10 @@ func blockReturns(b *Block) bool {
 			if s.Else != nil && blockReturns(s.Then) && stmtReturns(s.Else) {
 				return true
 			}
+		case *MatchStmt:
+			if stmtReturns(s) {
+				return true
+			}
 		}
 	}
 	return false
@@ -188,6 +233,13 @@ func stmtReturns(s Stmt) bool {
 		return blockReturns(s)
 	case *IfStmt:
 		return s.Else != nil && blockReturns(s.Then) && stmtReturns(s.Else)
+	case *MatchStmt:
+		for _, a := range s.Arms {
+			if !blockReturns(a.Body) {
+				return false
+			}
+		}
+		return len(s.Arms) > 0 // exhaustiveness is enforced by the checker
 	}
 	return false
 }
@@ -317,6 +369,8 @@ func (c *Checker) checkStmt(st Stmt) {
 		c.loops++
 		c.checkBlock(s.Body)
 		c.loops--
+	case *MatchStmt:
+		c.checkMatch(s)
 	case *BranchStmt:
 		if c.loops == 0 {
 			kw := map[bool]string{true: "break", false: "continue"}[s.Break]
@@ -350,6 +404,14 @@ func (c *Checker) checkExpr(e Expr) {
 	case *Ident:
 		sym := c.lookup(x.Name)
 		if sym == nil {
+			if v, ok := c.variants[x.Name]; ok {
+				x.Variant, x.T = v, Type{Kind: TEnum, Name: v.Enum.Name}
+				if len(v.Fields) > 0 {
+					d := c.ds.add("E0261", "type", x.Start, x.End, fmt.Sprintf("variant `%s` needs %d argument(s)", v.Name, len(v.Fields)))
+					d.Help = fmt.Sprintf("write `%s(...)`", v.Name)
+				}
+				return
+			}
 			d := c.ds.add("E0213", "name", x.Start, x.End, fmt.Sprintf("cannot find `%s` in this scope", x.Name))
 			if _, isFn := c.funcs[x.Name]; isFn {
 				d.Help = "functions must be called, e.g. `" + x.Name + "(...)`"
@@ -450,10 +512,10 @@ func (c *Checker) checkBinary(x *Binary) {
 			a, b := x.span()
 			d := c.ds.add("E0214", "type", a, b, fmt.Sprintf("cannot compare %s with %s using `%s`", lt, rt, opText(x.Op)))
 			d.Expected, d.Actual = lt.String(), rt.String()
-		case lt.Kind == TStruct:
+		case lt.Kind == TStruct || lt.Kind == TEnum:
 			a, b := x.span()
-			d := c.ds.add("E0214", "type", a, b, "struct values cannot be compared with `==` in v0.1 (identity vs. structural equality is undecided)")
-			d.Help = "compare individual fields"
+			d := c.ds.add("E0214", "type", a, b, "struct and enum values cannot be compared with `==` in v0.1 (identity vs. structural equality is undecided)")
+			d.Help = "compare individual fields, or use `match` for enums"
 		}
 	}
 }
@@ -473,6 +535,18 @@ func (c *Checker) checkCall(x *Call) {
 		c.checkExpr(a)
 	}
 	x.T = tyErr
+	if v, ok := c.variants[x.Name]; ok {
+		x.Variant, x.T = v, Type{Kind: TEnum, Name: v.Enum.Name}
+		if len(x.Args) != len(v.Fields) {
+			d := c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("variant `%s` takes %d argument(s), found %d", v.Name, len(v.Fields), len(x.Args)))
+			d.Expected, d.Actual = fmt.Sprint(len(v.Fields)), fmt.Sprint(len(x.Args))
+			return
+		}
+		for i := range v.Fields {
+			c.expectAssignable(x.Args[i], v.Tys[i], fmt.Sprintf("for field %d of `%s`", i+1, v.Name))
+		}
+		return
+	}
 	if b, ok := builtins[x.Name]; ok {
 		x.Builtin = b.name
 		x.T = b.ret
@@ -542,6 +616,93 @@ func (c *Checker) checkStructLit(x *StructLit) {
 		if !seen[fl.Name] {
 			d := c.ds.add("E0244", "name", x.Start, x.End, fmt.Sprintf("missing field `%s` in initialiser of `%s`", fl.Name, x.Name))
 			d.Help = "all fields must be initialised; there are no implicit defaults or nulls"
+		}
+	}
+}
+
+func (c *Checker) checkMatch(s *MatchStmt) {
+	c.checkExpr(s.X)
+	xt := s.X.ty()
+	var enum *EnumDecl
+	if xt.Kind != TErr {
+		if xt.Kind != TEnum || xt.Opt {
+			a, b := s.X.span()
+			d := c.ds.add("E0262", "type", a, b, fmt.Sprintf("`match` needs a non-optional enum value, found %s", xt))
+			d.Expected, d.Actual = "enum", xt.String()
+			if xt.Opt {
+				d.Help = "unwrap the optional first with `if let`"
+			}
+		} else {
+			enum = c.enums[xt.Name]
+		}
+	}
+	covered := map[string]bool{}
+	wild := false
+	for _, a := range s.Arms {
+		c.push()
+		if wild {
+			c.ds.add("E0265", "syntax", a.Start, a.Start, "unreachable arm after `_`")
+		}
+		if a.Wildcard {
+			wild = true
+			if len(a.Binds) > 0 {
+				c.ds.add("E0266", "syntax", a.Start, a.End, "`_` takes no bindings")
+			}
+		} else if enum != nil {
+			var v *Variant
+			for _, cand := range enum.Variants {
+				if cand.Name == a.Variant {
+					v = cand
+				}
+			}
+			if v == nil {
+				d := c.ds.add("E0267", "name", a.Start, a.Start, fmt.Sprintf("`%s` is not a variant of enum `%s`", a.Variant, enum.Name))
+				names := ""
+				for i, cand := range enum.Variants {
+					if i > 0 {
+						names += ", "
+					}
+					names += cand.Name
+				}
+				d.Help = "variants: " + names
+			} else {
+				a.V = v
+				if covered[v.Name] {
+					c.ds.add("E0265", "syntax", a.Start, a.Start, fmt.Sprintf("variant `%s` is matched twice", v.Name))
+				}
+				covered[v.Name] = true
+				if len(a.Binds) != len(v.Fields) {
+					d := c.ds.add("E0268", "type", a.Start, a.End, fmt.Sprintf("variant `%s` has %d field(s), pattern binds %d", v.Name, len(v.Fields), len(a.Binds)))
+					d.Expected, d.Actual = fmt.Sprint(len(v.Fields)), fmt.Sprint(len(a.Binds))
+				}
+				for i, bn := range a.Binds {
+					ty := tyErr
+					if i < len(v.Tys) {
+						ty = v.Tys[i]
+					}
+					var sym *Symbol
+					if bn == "_" {
+						sym = &Symbol{Name: bn, Ty: ty}
+					} else {
+						sym = c.declare(bn, ty, false, a.BindStarts[i], a.BindStarts[i])
+					}
+					a.Syms = append(a.Syms, sym)
+				}
+			}
+		}
+		c.checkBlock(a.Body)
+		c.pop()
+	}
+	if enum != nil && !wild {
+		var missing []string
+		for _, v := range enum.Variants {
+			if !covered[v.Name] {
+				missing = append(missing, v.Name)
+			}
+		}
+		if len(missing) > 0 {
+			d := c.ds.add("E0263", "type", s.Start, s.End, fmt.Sprintf("non-exhaustive `match`: missing %v", missing))
+			d.Help = "add arms for the missing variants or a `_` arm"
 		}
 	}
 }
