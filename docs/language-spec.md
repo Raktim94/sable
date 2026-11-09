@@ -73,3 +73,8 @@ call stack. Cost: a few stores per statement (use for development). `SABLE_GC_ST
 ## OS and network built-ins (blocking, single-threaded; no async yet)
 `substr index_of starts_with char_at is_int parse_int read_file env tcp_listen tcp_accept tcp_read tcp_write tcp_close`.
 `tcp_read` returns at most 64 KiB per call; `read_file` returns "" on failure and reads at most 64 MiB. See `examples/http_server.sb`.
+
+## Small syntax (implemented)
+Character literals `'a'`, `'\n'`, `'é'` are `Int` code points (compare with `char_at(s, i)`, which returns a byte). Raw strings
+use backticks, may span lines and have no escapes or interpolation. Struct literals accept the shorthand `P { x, y }` for
+`P { x: x, y: y }`. `for i, x in xs { }` binds the index too (arrays only).

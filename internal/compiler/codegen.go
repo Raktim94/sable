@@ -1143,6 +1143,10 @@ func (f *fgen) genFor(s *ForStmt) {
 	f.load(idx, "rsi")
 	f.rtcall("sable_arr_get")
 	f.store(f.slotFor(s.Sym))
+	if s.IdxSym != nil {
+		f.load(idx, "rax")
+		f.store(f.slotFor(s.IdxSym))
+	}
 	f.loops = append(f.loops, loopLabels{cont, end})
 	f.genBlock(s.Body)
 	f.loops = f.loops[:len(f.loops)-1]

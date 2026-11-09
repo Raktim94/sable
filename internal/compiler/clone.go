@@ -87,7 +87,7 @@ func cloneStmt(st Stmt, sb map[string]Type) Stmt {
 	case *WhileStmt:
 		return &WhileStmt{Cond: cloneExpr(s.Cond, sb), BindName: s.BindName, BindStart: s.BindStart, Body: cloneBlock(s.Body, sb), Start: s.Start, End: s.End}
 	case *ForStmt:
-		return &ForStmt{Var: s.Var, VarStart: s.VarStart, Lo: cloneExpr(s.Lo, sb), Hi: cloneExpr(s.Hi, sb), Iter: cloneExpr(s.Iter, sb),
+		return &ForStmt{Var: s.Var, VarStart: s.VarStart, IdxVar: s.IdxVar, IdxStart: s.IdxStart, Lo: cloneExpr(s.Lo, sb), Hi: cloneExpr(s.Hi, sb), Iter: cloneExpr(s.Iter, sb),
 			Body: cloneBlock(s.Body, sb), Start: s.Start, End: s.End}
 	case *MatchStmt:
 		n := &MatchStmt{X: cloneExpr(s.X, sb), Start: s.Start, End: s.End}

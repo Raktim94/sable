@@ -987,6 +987,12 @@ func (c *Checker) checkStmt(st Stmt) {
 				d.Help = "use an array `[T]` or a range `lo..hi`"
 			}
 		}
+		if s.IdxVar != "" {
+			if s.Hi != nil {
+				c.ds.add("E0316", "syntax", s.IdxStart, s.VarStart, "an index variable needs an array: `for i, x in xs`")
+			}
+			s.IdxSym = c.declare(s.IdxVar, tyInt, false, s.IdxStart, s.IdxStart)
+		}
 		s.Sym = c.declare(s.Var, elem, false, s.VarStart, s.VarStart)
 		c.loops++
 		c.checkBlock(s.Body)

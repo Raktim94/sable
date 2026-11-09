@@ -17,7 +17,18 @@ func Source(src string) string {
 	var out []string
 	depth := 0
 	blank := 0
+	inRaw := false // inside a multi-line `raw string`: lines are copied verbatim
 	for _, raw := range lines {
+		if inRaw {
+			if blank > 0 {
+				for ; blank > 0; blank-- {
+					out = append(out, "")
+				}
+			}
+			out = append(out, raw)
+			inRaw = rawOpenAfter(raw, true)
+			continue
+		}
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			blank++
@@ -33,6 +44,7 @@ func Source(src string) string {
 		}
 		blank = 0
 		opens, closes, leadClose := scan(line)
+		inRaw = rawOpenAfter(line, false)
 		d := depth - leadClose
 		if d < 0 {
 			d = 0
@@ -47,6 +59,50 @@ func Source(src string) string {
 		return ""
 	}
 	return strings.Join(out, "\n") + "\n"
+}
+
+// rawOpenAfter reports whether a raw string (backticks) is still open at the end of line, given the state at its start.
+func rawOpenAfter(line string, open bool) bool {
+	inStr := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case open:
+			if c == '`' {
+				open = false
+			}
+		case inStr:
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				inStr = false
+			}
+		case c == '"':
+			inStr = true
+		case c == '`':
+			open = true
+		case c == '/' && i+1 < len(line) && line[i+1] == '/':
+			return false
+		case c == '\'':
+			if j := charLitEnd(line, i); j > 0 {
+				i = j
+			}
+		}
+	}
+	return open
+}
+
+// charLitEnd returns the index of the closing quote of a character literal starting at i, or -1.
+func charLitEnd(line string, i int) int {
+	for j := i + 2; j < len(line) && j <= i+6; j++ {
+		if line[j] == '\'' && line[j-1] != '\\' {
+			return j
+		}
+		if line[j] == '\'' && j-2 > i && line[j-2] == '\\' { // '\\'
+			return j
+		}
+	}
+	return -1
 }
 
 // scan counts bracket opens/closes outside strings and comments, and the closers that start the line.
@@ -68,6 +124,18 @@ func scan(line string) (opens, closes, leadClose int) {
 		case '"':
 			inStr = true
 			leading = false
+		case '`': // a raw string that opens (and maybe closes) on this line: skip to its end
+			leading = false
+			j := strings.IndexByte(line[i+1:], '`')
+			if j < 0 {
+				return
+			}
+			i += j + 1
+		case '\'':
+			leading = false
+			if j := charLitEnd(line, i); j > 0 {
+				i = j
+			}
 		case '/':
 			if i+1 < len(line) && line[i+1] == '/' {
 				return

@@ -22,10 +22,12 @@
 - [x] A21 method-call syntax `x.f(a)` = `f(x, a)` (UFCS)
 - [x] A11 `Option<T>` for any type via generics (std/option); the `T?` sugar still only covers reference types
 - [ ] A12 tuples, destructuring `let (a, b) = ...`
-- [ ] A13 char literals, UTF-8 string iteration, Unicode-safe `len`
-- [ ] A14 multi-line strings, raw strings
+- [x] A13a char literals `'a'` (Int code points)
+- [ ] A13 UTF-8 string iteration, Unicode-safe `len`
+- [x] A14 raw multi-line strings (backticks)
 - [x] A15 constants `const X = 5`
-- [ ] A16 struct update / shorthand `P { x, y }`
+- [x] A16a struct shorthand `P { x, y }`
+- [ ] A16 struct update `P { ..p, x: 1 }`
 - [ ] A17 nested match patterns, guards, literals in patterns
 - [ ] A18 `defer` / `using` deterministic cleanup
 - [ ] A19 integer wrap/saturate/checked explicit ops

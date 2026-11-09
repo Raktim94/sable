@@ -47,3 +47,14 @@ func TestFormatPreservesMeaning(t *testing.T) {
 		}
 	}
 }
+
+func TestRawStringsAndCharsUntouched(t *testing.T) {
+	in := "fn main() {\nlet a = `x\n   keep   this\n\n  { and this\n`\nlet q = '\"'\nlet b = '}'\nprintln(a)\n}\n"
+	want := "fn main() {\n    let a = `x\n   keep   this\n\n  { and this\n`\n    let q = '\"'\n    let b = '}'\n    println(a)\n}\n"
+	if got := Source(in); got != want {
+		t.Fatalf("got:\n%q\nwant:\n%q", got, want)
+	}
+	if again := Source(want); again != want {
+		t.Fatalf("not idempotent:\n%q", again)
+	}
+}

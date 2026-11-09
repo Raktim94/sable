@@ -459,10 +459,19 @@ func (ps *parser) parseStmt() Stmt {
 		if !ok {
 			return nil
 		}
+		fs := &ForStmt{Var: v.Text, VarStart: v.Start, Start: t.Start}
+		if ps.cur().Kind == COMMA { // for i, x in xs
+			ps.next()
+			v2, ok := ps.expect(IDENT, "the element variable name")
+			if !ok {
+				return nil
+			}
+			fs.IdxVar, fs.IdxStart = v.Text, v.Start
+			fs.Var, fs.VarStart = v2.Text, v2.Start
+		}
 		if _, ok := ps.expect(KW_IN, "`in`"); !ok {
 			return nil
 		}
-		fs := &ForStmt{Var: v.Text, VarStart: v.Start, Start: t.Start}
 		ps.noStructLit = true
 		first := ps.parseExpr()
 		if first != nil && ps.cur().Kind == DOTDOT {
@@ -957,12 +966,17 @@ func (ps *parser) parseStructLit(name Token) Expr {
 		if !ok {
 			return nil
 		}
-		if _, ok := ps.expect(COLON, "`:` after field name"); !ok {
-			return nil
-		}
-		v := ps.parseExpr()
-		if v == nil {
-			return nil
+		var v Expr
+		if k := ps.cur().Kind; k == COMMA || k == SEMI || k == RBRACE { // shorthand `P { x, y }`
+			v = &Ident{exprBase: exprBase{Start: fn.Start, End: fn.End}, Name: fn.Text}
+		} else {
+			if _, ok := ps.expect(COLON, "`:` after field name"); !ok {
+				return nil
+			}
+			v = ps.parseExpr()
+			if v == nil {
+				return nil
+			}
 		}
 		_, e := v.span()
 		sl.Fields = append(sl.Fields, &FieldInit{Name: fn.Text, Value: v, Start: fn.Start, End: e})

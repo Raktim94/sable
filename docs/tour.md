@@ -97,6 +97,9 @@ fn main() {
 }
 ```
 
+`for i, x in xs` also gives the index; character literals like `'a'` are `Int` code points; backtick strings are raw
+and may span lines; `P { x, y }` is shorthand for `P { x: x, y: y }`.
+
 Arrays and maps are reference values (assignment aliases). Map keys are `Int` or `String`; iteration order is unspecified.
 
 ## Errors are values

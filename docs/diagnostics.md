@@ -45,3 +45,4 @@ No automatic fix is emitted yet (`help` is advice, not a patch).
 | E0312 | type | a closure captures a mutable `var` (copy it into a `let` first) |
 | E0313 | type | function value with more than 5 arguments |
 | E0314 | type | cannot infer a lambda's parameter or result type; write it |
+| E0316 | syntax | `for i, x in` over a range (the index form needs an array) |

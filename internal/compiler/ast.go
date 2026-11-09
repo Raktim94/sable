@@ -307,6 +307,9 @@ type WhileStmt struct {
 type ForStmt struct {
 	Var        string
 	VarStart   Pos
+	IdxVar     string // `for i, x in xs`: the index variable
+	IdxStart   Pos
+	IdxSym     *Symbol
 	Lo, Hi     Expr
 	Iter       Expr // array form
 	Body       *Block

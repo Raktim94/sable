@@ -1,8 +1,10 @@
 package compiler
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type TokKind int
@@ -221,6 +223,10 @@ func Lex(src string, ds *Diagnostics) []Token {
 			l.toks = append(l.toks, Token{Kind: INT, Int: v, Text: text, Start: s, End: l.pos()})
 		case c == '"':
 			l.lexString()
+		case c == '\'':
+			l.lexChar()
+		case c == '`':
+			l.lexRaw()
 		default:
 			l.lexPunct()
 		}
@@ -231,6 +237,68 @@ func Lex(src string, ds *Diagnostics) []Token {
 	}
 	l.toks = append(l.toks, Token{Kind: EOF, Start: p, End: p})
 	return l.toks
+}
+
+// lexChar lexes a character literal such as 'a', '\n' or 'é' into an Int token holding the code point.
+func (l *lexer) lexChar() {
+	s := l.pos()
+	l.adv()
+	if l.i >= len(l.src) || l.src[l.i] == '\n' {
+		l.ds.add("E0003", "syntax", s, l.pos(), "unterminated character literal")
+		return
+	}
+	var v int64
+	if l.src[l.i] == '\\' {
+		l.adv()
+		if l.i >= len(l.src) {
+			l.ds.add("E0003", "syntax", s, l.pos(), "unterminated character literal")
+			return
+		}
+		e := l.adv()
+		switch e {
+		case 'n':
+			v = 10
+		case 't':
+			v = 9
+		case 'r':
+			v = 13
+		case '0':
+			v = 0
+		case '\\', '\'', '"':
+			v = int64(e)
+		default:
+			l.ds.add("E0004", "syntax", s, l.pos(), fmt.Sprintf("unknown escape `\\%c` in character literal", e))
+		}
+	} else {
+		r, size := utf8.DecodeRuneInString(l.src[l.i:])
+		v = int64(r)
+		for k := 0; k < size; k++ {
+			l.adv()
+		}
+	}
+	if l.i >= len(l.src) || l.src[l.i] != '\'' {
+		l.ds.add("E0003", "syntax", s, l.pos(), "character literal must contain exactly one character and end with `'`")
+		return
+	}
+	l.adv()
+	l.toks = append(l.toks, Token{Kind: INT, Int: v, Text: l.src[s.Off:l.i], Start: s, End: l.pos()})
+}
+
+// lexRaw lexes a `raw string`: any characters (including newlines), no escapes, no interpolation.
+func (l *lexer) lexRaw() {
+	s := l.pos()
+	l.adv()
+	start := l.i
+	for l.i < len(l.src) && l.src[l.i] != '`' {
+		l.adv()
+	}
+	if l.i >= len(l.src) {
+		l.ds.add("E0003", "syntax", s, l.pos(), "unterminated raw string literal")
+		return
+	}
+	text := l.src[start:l.i]
+	l.adv()
+	l.toks = append(l.toks, Token{Kind: STRING, Text: text, Start: s, End: l.pos()})
 }
 
 func (l *lexer) lexString() {

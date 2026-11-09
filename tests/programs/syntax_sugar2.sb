@@ -1,0 +1,35 @@
+struct P {
+    x: Int
+    y: Int
+}
+
+fn mk(x: Int, y: Int) -> P = P { x, y }
+
+fn count_vowels(s: String) -> Int {
+    var n = 0
+    for i in 0..len(s) {
+        let c = char_at(s, i)
+        if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' {
+            n += 1
+        }
+    }
+    n
+}
+
+fn main() {
+    let p = mk(3, 4)
+    println("${p.x} ${p.y}")
+    println(count_vowels("education"))
+    println('A' + 1)
+    println('\n')
+    println('é')
+    let page = `<p class="a">
+  raw ${not} interpolated \n
+</p>`
+    println(page.len())
+    println(page)
+    let names = ["ann", "bo", "cy"]
+    for i, n in names {
+        println("${i}: ${n}")
+    }
+}
