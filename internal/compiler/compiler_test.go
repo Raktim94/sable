@@ -1,11 +1,13 @@
 package compiler_test
 
 import (
+	"bufio"
 	"bytes"
 	"debug/elf"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -322,6 +324,10 @@ func httpGet(t *testing.T, port int, raw string) string {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	// these tests read until the server closes the connection, so ask for that (keep-alive has its own test)
+	if i := strings.Index(raw, "\r\n"); i > 0 && !strings.Contains(strings.ToLower(raw), "connection:") {
+		raw = raw[:i+2] + "Connection: close\r\n" + raw[i+2:]
+	}
 	io.WriteString(conn, raw)
 	b, _ := io.ReadAll(conn)
 	return string(b)
@@ -553,5 +559,56 @@ func TestDiagnosticSnippet(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+// TestKeepAlive: several requests on one connection (also pipelined), HTTP/1.0 and "Connection: close" still close.
+func TestKeepAlive(t *testing.T) {
+	port, stop := startServer(t, "../../examples/epoll_server.sb", "WORKERS=1", "SABLE_GC_STRESS=0")
+	defer stop()
+	httpGet(t, port, "GET /healthz HTTP/1.1\r\n\r\n") // wait until up
+	conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	rd := bufio.NewReader(conn)
+	read := func() (*http.Response, string) {
+		resp, err := http.ReadResponse(rd, nil)
+		if err != nil {
+			t.Fatalf("read response: %v", err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	for i := 0; i < 3; i++ { // sequential requests reuse the connection
+		io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
+		if resp, body := read(); resp.StatusCode != 200 || body != "ok" {
+			t.Fatalf("request %d: %d %q", i, resp.StatusCode, body)
+		}
+	}
+	io.WriteString(conn, "GET /healthz HTTP/1.1\r\n\r\nGET /nope HTTP/1.1\r\n\r\nGET /healthz HTTP/1.1\r\n\r\n") // pipelined
+	for i, want := range []int{200, 404, 200} {
+		if resp, _ := read(); resp.StatusCode != want {
+			t.Fatalf("pipelined %d: got %d want %d", i, resp.StatusCode, want)
+		}
+	}
+	// split request across writes on a kept-alive connection
+	io.WriteString(conn, "GET /heal")
+	time.Sleep(50 * time.Millisecond)
+	io.WriteString(conn, "thz HTTP/1.1\r\n\r\n")
+	if resp, body := read(); resp.StatusCode != 200 || body != "ok" {
+		t.Fatalf("split request: %d %q", resp.StatusCode, body)
+	}
+	// the client can ask to close
+	io.WriteString(conn, "GET /healthz HTTP/1.1\r\nConnection: close\r\n\r\n")
+	read()
+	if _, err := rd.ReadByte(); err == nil {
+		t.Fatal("connection should be closed after Connection: close")
+	}
+	// HTTP/1.0 closes by default
+	if r := httpGet(t, port, "GET /healthz HTTP/1.0\r\n\r\n"); !strings.HasPrefix(r, "HTTP/1.1 200") {
+		t.Fatalf("http/1.0: %q", r)
 	}
 }

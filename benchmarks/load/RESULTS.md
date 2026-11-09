@@ -29,3 +29,13 @@ our unoptimised code generator (no register allocation); see TODO E1-E2. Server 
 The blocking server serves one connection at a time per worker, so under 3000 clients connections queue in the kernel backlog and
 tail latency/errors explode; the event loop keeps every connection live. (Its p50 is higher because 3000 clients are in flight at once.)
 Also verified by test: 3000 idle connections held open do not stop other clients (TestEpollServer). Single runs; no TLS; each response closes the connection.
+
+## Keep-alive (2026-11-09), epoll server, /healthz, 5 s runs, 4 workers, same machine (load generator shares the CPUs)
+`go run ./benchmarks/load -k` reuses one connection per client; without `-k` each request opens a connection and sends `Connection: close`.
+| mode | clients | req/s | errors | p50 | p99 | p99.9 |
+|---|---|---|---|---|---|---|
+| connection per request | 64 | 138,443 | 0 | 0.38 ms | 1.5 ms | 2.4 ms |
+| keep-alive | 64 | 299,435 | 0 | 0.17 ms | 0.66 ms | 1.3 ms |
+| keep-alive | 3000 | 268,382 | 0 | 10.7 ms | 15.8 ms | 28.0 ms |
+Single runs, trivial handler. Keep-alive and pipelining are covered by TestKeepAlive; idle keep-alive connections are dropped after 120 s.
+A stateful JSON API (examples/todo_api.sb, GET /todos, 1 worker) ran at ~12k req/s with a flat ~0.8 MB resident size over 240k requests.

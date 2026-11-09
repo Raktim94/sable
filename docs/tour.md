@@ -231,7 +231,7 @@ fn main() {
 ```
 
 With several workers each worker process has its own copy of the state (no shared memory between workers yet);
-keep shared state in a database or file. Requests are parsed and answered one per connection (no keep-alive yet).
+keep shared state in a database or file. HTTP/1.1 keep-alive and pipelining are supported.
 Request size limits and idle timeouts are enforced by `serve`. `html_escape` / `h()` escape text for HTML so
 server-rendered pages are injection-safe by default.
 
@@ -272,6 +272,6 @@ Environment variables for any compiled program: `SABLE_GC_STATS=1` prints collec
 
 ## What is not there yet
 
-Threads, TLS, keep-alive and streaming responses, closures capturing `var`, traits and `impl` blocks (use plain
+Threads, TLS, streaming responses/SSE, closures capturing `var`, traits and `impl` blocks (use plain
 functions and method-call syntax), sized integers, tuples, chars, Windows/macOS/ARM64 targets, a package manager,
 a language server. See [STATUS.md](STATUS.md) and [TODO.md](TODO.md) for the full, honest list.

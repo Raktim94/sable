@@ -94,7 +94,7 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 | Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run) |
 | x86-64 backend + runtime | working, unoptimised (stack-slot code, no register allocation) |
 | Traits / `impl` blocks, closures capturing `var`, sized ints, tuples, modules/visibility | not started (functions + method-call syntax cover most uses) |
-| Threads, TLS, keep-alive, database drivers | not started (scaling today = event loop + separate worker processes) |
+| Threads, TLS, streaming/SSE, database drivers | not started (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |
 | Language server, package manager, editor plugins | not started (a TextMate grammar is in `editors/`) |

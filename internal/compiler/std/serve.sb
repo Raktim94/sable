@@ -5,13 +5,17 @@
 //   fn handle(req: String) -> String { http_text(200, "hi") }
 //   fn main() { serve(8080, 4, handle) }       // port, worker processes, request handler
 //
-// Every response closes the connection (no keep-alive yet). Limits: 10,000 connections per worker,
-// 1 MiB request, 64 KiB headers, 15 s idle timeout (slow-client defence).
+// HTTP/1.1 keep-alive and pipelining are supported: a connection stays open after a response unless the client sent
+// "Connection: close" (or speaks HTTP/1.0), the response has no Content-Length, or the handler's response says
+// "Connection: close". Limits: 10,000 connections per worker, 1 MiB request, 64 KiB headers, 15 s to deliver a
+// request (slow-client defence), 120 s idle between requests (longer than common proxy/tunnel idle timeouts, so
+// the proxy closes first and never reuses a connection this server already dropped).
 import "std/http"
 
 const SRV_MAX_CONNS = 10000
 const SRV_MAX_REQ = 1048576
 const SRV_IDLE_MS = 15000
+const SRV_KEEPALIVE_MS = 120000
 const EV_IN = 1
 const EV_OUT = 4
 
@@ -21,9 +25,10 @@ struct Conn {
     var off: Int
     var last: Int
     var writing: Bool
+    var keep: Bool
 }
 
-// request_complete: 1 = full request buffered, 0 = need more bytes, -1 = malformed/too large
+// request_complete: n > 0 = a full request of n bytes is buffered, 0 = need more bytes, -1 = malformed/too large
 fn request_complete(buf: String) -> Int {
     let he = index_of(buf, "\r\n\r\n")
     if he < 0 {
@@ -45,7 +50,7 @@ fn request_complete(buf: String) -> Int {
         need += n
     }
     if len(buf) >= need {
-        return 1
+        return need
     }
     0
 }
@@ -56,28 +61,78 @@ fn conn_close(ep: Int, conns: {Int: Conn}, fd: Int) {
     remove(conns, fd)
 }
 
-fn conn_flush(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn) {
+// wants_keepalive: HTTP/1.1 request without "Connection: close".
+fn wants_keepalive(req: String) -> Bool {
+    let e = index_of(req, "\r\n")
+    if e < 8 || substr(req, e - 8, 8) != "HTTP/1.1" {
+        return false
+    }
+    to_lower(http_header(req, "connection")) != "close"
+}
+
+// can_keep: the response delimits its own body (Content-Length) and does not ask to close.
+fn can_keep(resp: String) -> Bool {
+    let he = index_of(resp, "\r\n\r\n")
+    if he < 0 {
+        return false
+    }
+    let head = to_lower(substr(resp, 0, he))
+    index_of(head, "\r\ncontent-length:") >= 0 && index_of(head, "\r\nconnection: close") < 0
+}
+
+fn conn_flush(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> String) {
     let w = tcp_write_nb(fd, cn.out, cn.off)
     if w < 0 {
         conn_close(ep, conns, fd)
         return
     }
     cn.off += w
-    if cn.off >= len(cn.out) {
+    if cn.off < len(cn.out) {
+        if !cn.writing {
+            cn.writing = true
+            ev_mod(ep, fd, EV_OUT)
+        }
+        return
+    }
+    if !cn.keep {
         conn_close(ep, conns, fd)
         return
     }
-    if !cn.writing {
-        cn.writing = true
-        ev_mod(ep, fd, EV_OUT)
+    cn.out = ""
+    cn.off = 0
+    cn.last = now_ms()
+    if cn.writing {
+        cn.writing = false
+        ev_mod(ep, fd, EV_IN)
+    }
+    if len(cn.buf) > 0 {
+        conn_process(ep, conns, fd, cn, h)
     }
 }
 
-fn conn_respond(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, resp: String) {
+fn conn_respond(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, resp: String, h: fn(String) -> String) {
     cn.out = resp
     cn.off = 0
-    cn.buf = ""
-    conn_flush(ep, conns, fd, cn)
+    conn_flush(ep, conns, fd, cn, h)
+}
+
+// conn_process answers the first complete request in the buffer, if there is one.
+fn conn_process(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> String) {
+    let need = request_complete(cn.buf)
+    if need == 0 {
+        return
+    }
+    if need < 0 {
+        cn.keep = false
+        cn.buf = ""
+        conn_respond(ep, conns, fd, cn, http_text(413, "request too large or malformed"), h)
+        return
+    }
+    let req = substr(cn.buf, 0, need)
+    cn.buf = substr(cn.buf, need, len(cn.buf) - need)
+    let resp = h(req)
+    cn.keep = wants_keepalive(req) && can_keep(resp)
+    conn_respond(ep, conns, fd, cn, resp, h)
 }
 
 fn conn_readable(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> String) {
@@ -90,20 +145,25 @@ fn conn_readable(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -
     if st == 1 {
         return
     }
-    cn.buf = cn.buf + s
-    cn.last = now_ms()
-    let done = request_complete(cn.buf)
-    if done == 1 {
-        conn_respond(ep, conns, fd, cn, h(cn.buf))
-    } else if done < 0 {
-        conn_respond(ep, conns, fd, cn, http_text(413, "request too large or malformed"))
+    if len(cn.buf) == 0 {
+        cn.last = now_ms()
     }
+    cn.buf = cn.buf + s
+    conn_process(ep, conns, fd, cn, h)
+}
+
+// a connection waiting for its next request may idle longer than one that is mid-request or mid-response
+fn conn_limit(cn: Conn) -> Int {
+    if cn.keep && len(cn.buf) == 0 && len(cn.out) == 0 {
+        return SRV_KEEPALIVE_MS
+    }
+    SRV_IDLE_MS
 }
 
 fn sweep_idle(ep: Int, conns: {Int: Conn}) {
     let now = now_ms()
     for fd in keys(conns) {
-        if has(conns, fd) && now - conns[fd].last > SRV_IDLE_MS {
+        if has(conns, fd) && now - conns[fd].last > conn_limit(conns[fd]) {
             conn_close(ep, conns, fd)
         }
     }
@@ -143,7 +203,7 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
                     tcp_close(c)
                     continue
                 }
-                conns[c] = Conn { buf: "", out: "", off: 0, last: now_ms(), writing: false }
+                conns[c] = Conn { buf: "", out: "", off: 0, last: now_ms(), writing: false, keep: false }
                 ev_add(ep, c, EV_IN)
             }
             continue
@@ -151,7 +211,7 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
         if has(conns, fd) {
             let cn = conns[fd]
             if cn.writing {
-                conn_flush(ep, conns, fd, cn)
+                conn_flush(ep, conns, fd, cn, h)
             } else {
                 conn_readable(ep, conns, fd, cn, h)
             }

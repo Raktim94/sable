@@ -122,7 +122,7 @@ fn http_reason(code: Int) -> String {
 
 // http_response builds a response with conservative security headers by default.
 fn http_response(code: Int, ctype: String, body: String) -> String {
-    "HTTP/1.1 ${code} ${http_reason(code)}\r\nContent-Type: ${ctype}\r\nContent-Length: ${len(body)}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n${body}"
+    "HTTP/1.1 ${code} ${http_reason(code)}\r\nContent-Type: ${ctype}\r\nContent-Length: ${len(body)}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n\r\n${body}"
 }
 
 fn http_html(code: Int, body: String) -> String = http_response(code, "text/html; charset=utf-8", body)
@@ -134,7 +134,7 @@ fn http_redirect(location: String) -> String {
     if index_of(location, "\r") >= 0 || index_of(location, "\n") >= 0 {
         return http_text(400, "bad redirect")
     }
-    "HTTP/1.1 302 Found\r\nLocation: ${location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    "HTTP/1.1 302 Found\r\nLocation: ${location}\r\nContent-Length: 0\r\n\r\n"
 }
 
 // path_seg returns the i-th '/'-separated segment of a path ("/a/b" -> 0:"a", 1:"b"), or "".
