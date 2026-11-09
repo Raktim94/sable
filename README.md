@@ -95,6 +95,7 @@ The full ordered plan (about 100 items) is in [docs/TODO.md](docs/TODO.md); deta
 
 ## Documentation
 
+- **[Handoff: architecture, conventions, pitfalls, numbers, next-round plan](docs/HANDOFF.md)**
 - [Language spec (implemented subset)](docs/language-spec.md) and [diagnostic codes](docs/diagnostics.md)
 - [Design goals: AI-token efficiency, memory, CPU/GPU](docs/design-goals.md)
 - [GC specification](docs/gc-spec.md), [concurrency design](docs/concurrency-memory-model.md), [security notes](docs/security-threat-model.md)
