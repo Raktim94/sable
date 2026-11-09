@@ -437,7 +437,12 @@ func (f *fgen) okUnit() {
 func (f *fgen) genRaw(e Expr) {
 	switch x := e.(type) {
 	case *InterpExpr:
-		acc := f.newSlot(true)
+		// Evaluate every part into consecutive rooted slots, then join them with ONE allocation.
+		n := len(x.Parts)
+		parts := make([]slot, n)
+		for i := range parts {
+			parts[i] = f.newSlot(true)
+		}
 		for i, p := range x.Parts {
 			f.genExpr(p)
 			switch p.ty().Kind {
@@ -448,20 +453,14 @@ func (f *fgen) genRaw(e Expr) {
 				f.emit("mov rdi, rax")
 				f.rtcall("sable_str_from_bool")
 			}
-			if i == 0 {
-				f.store(acc)
-				continue
-			}
-			part := f.newSlot(true)
-			f.store(part)
-			f.load(acc, "rdi")
-			f.load(part, "rsi")
-			f.rtcall("sable_str_concat")
-			f.store(acc)
-			f.release(part)
+			f.store(parts[i])
 		}
-		f.load(acc, "rax")
-		f.release(acc)
+		f.emit("lea rdi, [rbp + (%d - .Lf%d_ro)]", 8*parts[0].idx, f.id)
+		f.emit("mov rsi, %d", n)
+		f.rtcall("sable_str_join")
+		for _, p := range parts {
+			f.release(p)
+		}
 	case *TryExpr:
 		res := f.newSlot(true)
 		okL := f.newLabel()
