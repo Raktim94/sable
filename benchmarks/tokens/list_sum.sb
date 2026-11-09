@@ -1,0 +1,13 @@
+struct Node {
+    var value: Int
+    var next: Node?
+}
+fn sum(head: Node?) -> Int {
+    var total = 0
+    var cur = head
+    while let n = cur {
+        total += n.value
+        cur = n.next
+    }
+    return total
+}

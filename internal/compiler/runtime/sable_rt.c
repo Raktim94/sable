@@ -18,7 +18,12 @@ typedef struct Obj {
     uint64_t refmask;
 } Obj;
 #define HDR 32
-enum { K_STRUCT = 0, K_STRING = 1, K_STATIC = 2 };
+enum { K_STRUCT = 0, K_STRING = 1, K_STATIC = 2, K_ARRAY = 3 };
+
+/* Array payload (kind K_ARRAY, header refmask bit 0 = elements are GC pointers):
+   [len][cap][data*]; data is a separate malloc block, so push never moves the object. */
+typedef struct ArrP { uint64_t len, cap; uint64_t *data; } ArrP;
+#define ARR(o) ((ArrP *)((char *)(o) + HDR))
 
 typedef struct Frame {
     struct Frame *prev;
@@ -59,6 +64,7 @@ static void push(Obj *o) {
     if (!o || o->kind == K_STATIC || o->mark) return;
     o->mark = 1;
     if (o->kind == K_STRING) return; /* no children */
+    if (o->kind == K_ARRAY && !(o->refmask & 1)) return;
     if (msp == mcap) {
         mcap = mcap ? mcap * 2 : 1024;
         mstack = realloc(mstack, mcap * sizeof *mstack);
@@ -73,6 +79,11 @@ void sable_gc_collect(void) {
         for (uint64_t i = 0; i < f->n; i++) push(f->slots[i]);
     while (msp) { /* iterative: deep structures cannot overflow the C stack */
         Obj *o = mstack[--msp];
+        if (o->kind == K_ARRAY) {
+            ArrP *a = ARR(o);
+            for (uint64_t i = 0; i < a->len; i++) push((Obj *)a->data[i]);
+            continue;
+        }
         Obj **fields = (Obj **)((char *)o + HDR);
         for (uint64_t i = 0; i < o->n; i++)
             if (o->refmask >> i & 1) push(fields[i]);
@@ -82,7 +93,12 @@ void sable_gc_collect(void) {
         Obj *o = *pp;
         if (o->mark) { o->mark = 0; pp = &o->next; continue; }
         *pp = o->next;
-        live_bytes -= HDR + (o->kind == K_STRUCT ? 8 * o->n : o->n + 1);
+        if (o->kind == K_ARRAY) {
+            live_bytes -= HDR + sizeof(ArrP) + 8 * ARR(o)->cap;
+            free(ARR(o)->data);
+        } else {
+            live_bytes -= HDR + (o->kind == K_STRUCT ? 8 * o->n : o->n + 1);
+        }
         live_objs--; freed_objs++;
         free(o);
     }
@@ -105,6 +121,36 @@ static Obj *alloc(uint32_t kind, uint64_t n, uint64_t payload, uint64_t mask) {
 void *sable_alloc_struct(int64_t nfields, uint64_t refmask) {
     return alloc(K_STRUCT, (uint64_t)nfields, 8 * (uint64_t)nfields, refmask);
 }
+
+void *sable_arr_new(void) { return alloc(K_ARRAY, 3, sizeof(ArrP), 0); }
+static void oob(int64_t i, uint64_t len) {
+    char m[96];
+    snprintf(m, sizeof m, "index out of bounds: index %" PRId64 ", length %" PRIu64, i, len);
+    die(101, m);
+}
+void sable_arr_push(Obj *a, int64_t v, int64_t isref) {
+    ArrP *p = ARR(a);
+    if (isref) a->refmask = 1;
+    if (p->len == p->cap) {
+        uint64_t nc = p->cap ? p->cap * 2 : 4;
+        uint64_t *nd = realloc(p->data, nc * 8);
+        if (!nd) die(102, "out of memory");
+        live_bytes += 8 * (nc - p->cap); since_gc += 8 * (nc - p->cap); total_alloc += 8 * (nc - p->cap);
+        p->data = nd; p->cap = nc;
+    }
+    p->data[p->len++] = (uint64_t)v;
+}
+int64_t sable_arr_get(Obj *a, int64_t i) {
+    ArrP *p = ARR(a);
+    if (i < 0 || (uint64_t)i >= p->len) oob(i, p->len);
+    return (int64_t)p->data[i];
+}
+void sable_arr_set(Obj *a, int64_t i, int64_t v) {
+    ArrP *p = ARR(a);
+    if (i < 0 || (uint64_t)i >= p->len) oob(i, p->len);
+    p->data[i] = (uint64_t)v;
+}
+int64_t sable_arr_len(Obj *a) { return (int64_t)ARR(a)->len; }
 
 static Obj *new_str(const char *p, uint64_t n) {
     Obj *o = alloc(K_STRING, n, n + 1, 0);

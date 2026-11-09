@@ -12,6 +12,8 @@ const (
 	TStruct
 	TNone // type of the literal `none`
 	TEnum
+	TArray    // growable, bounds-checked; Name = canonical element type
+	TEmptyArr // the literal []
 )
 
 // Type is a value-comparable type. Optional (T?) is only legal on reference
@@ -46,6 +48,10 @@ func (t Type) String() string {
 		s = "Unit"
 	case TStruct, TEnum:
 		s = t.Name
+	case TArray:
+		s = "[" + t.Name + "]"
+	case TEmptyArr:
+		return "[]"
 	case TNone:
 		return "none"
 	}
@@ -57,8 +63,13 @@ func (t Type) String() string {
 
 // IsRef reports whether values of the type are GC-managed pointers.
 func (t Type) IsRef() bool {
-	return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum
+	return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr
 }
+
+// arrElems maps an array type's canonical name to its element type.
+var arrElems = map[string]Type{}
+
+func (t Type) elem() Type { return arrElems[t.Name] }
 
 func (t Type) nonOpt() Type { t.Opt = false; return t }
 
@@ -66,6 +77,7 @@ func (t Type) nonOpt() Type { t.Opt = false; return t }
 
 type TypeRef struct {
 	Name       string
+	Elem       *TypeRef // non-nil for [T]
 	Opt        bool
 	Start, End Pos
 }
@@ -205,6 +217,9 @@ type IfStmt struct {
 
 type WhileStmt struct {
 	Cond       Expr
+	BindName   string // `while let name = Cond`
+	BindStart  Pos
+	BindSym    *Symbol
 	Body       *Block
 	Start, End Pos
 }
@@ -278,6 +293,14 @@ type Call struct {
 	Fn        *FuncDecl // nil for builtins
 	Variant   *Variant  // enum constructor call
 	Builtin   string
+}
+type IndexExpr struct {
+	exprBase
+	X, Index Expr
+}
+type ArrayLit struct {
+	exprBase
+	Elems []Expr
 }
 type FieldInit struct {
 	Name       string

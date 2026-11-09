@@ -60,6 +60,7 @@ go test ./...                            # full test suite
 | Feature | Details |
 |---|---|
 | Types | `Int` (64-bit), `Bool`, `String`, user `struct`s, `enum`s with payloads, `T?` optionals (for reference types) |
+| Sugar | `while let`, `+=` `-=` `*=`, growable bounds-checked arrays `[T]` with `push`/`len`/indexing |
 | Matching | exhaustive statement-form `match` on enums, checked at compile time |
 | Safety | No nulls outside `T?`; `if let` to unwrap; immutable `let` by default, `var` to mutate; fields immutable unless `var` |
 | Arithmetic | Overflow and division by zero **panic** (exit 101) rather than wrapping silently |
@@ -106,6 +107,7 @@ Full table, limitations and the ordered to-do list: [docs/STATUS.md](docs/STATUS
 
 ## Design documents
 
+- [Design goals: AI-token efficiency, memory, CPU/GPU](docs/design-goals.md) (with measurements and what is still a plan)
 - [Language spec (implemented subset)](docs/language-spec.md)
 - [Garbage collector specification](docs/gc-spec.md)
 - [Concurrency and memory model (design only)](docs/concurrency-memory-model.md)

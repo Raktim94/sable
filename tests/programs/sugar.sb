@@ -1,0 +1,35 @@
+struct Node {
+    var value: Int
+    var next: Node?
+}
+
+struct Counter {
+    var n: Int
+}
+
+fn sum(head: Node?) -> Int {
+    var total = 0
+    var cur = head
+    while let n = cur {
+        total += n.value
+        cur = n.next
+    }
+    return total
+}
+
+fn main() {
+    var head: Node? = none
+    var i = 1
+    while i <= 100 {
+        head = Node { value: i, next: head }
+        i += 1
+    }
+    println(sum(head))
+    let c = Counter { n: 10 }
+    c.n *= 3
+    c.n -= 5
+    println(c.n)
+    let xs = [1, 2, 3]
+    xs[1] += 40
+    println(xs[1])
+}

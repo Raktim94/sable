@@ -1,0 +1,4 @@
+fn main() {
+    let a = [1, 2]
+    push(a, "x") // expect-error: E0210
+}

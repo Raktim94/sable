@@ -193,6 +193,19 @@ func (f *fgen) genStmt(st Stmt) {
 		case *Ident:
 			f.genExpr(s.Value)
 			f.store(f.slots[t.Sym])
+		case *IndexExpr:
+			arr := f.newSlot(true)
+			idx := f.newSlot(false)
+			f.genExpr(t.X)
+			f.store(arr)
+			f.genExpr(t.Index)
+			f.store(idx)
+			f.genExpr(s.Value)
+			f.emit("mov rdx, rax")
+			f.load(arr, "rdi")
+			f.load(idx, "rsi")
+			f.rtcall("sable_arr_set")
+			f.release(arr)
 		case *FieldExpr:
 			f.genExpr(t.X)
 			obj := f.newSlot(true)
@@ -232,6 +245,9 @@ func (f *fgen) genStmt(st Stmt) {
 		f.genExpr(s.Cond)
 		f.emit("test rax, rax")
 		f.emit("jz %s", end)
+		if s.BindSym != nil {
+			f.store(f.slotFor(s.BindSym))
+		}
 		f.loops = append(f.loops, loopLabels{top, end})
 		f.genBlock(s.Body)
 		f.loops = f.loops[:len(f.loops)-1]
@@ -310,6 +326,17 @@ func (f *fgen) genExpr(e Expr) {
 	case *FieldExpr:
 		f.genExpr(x.X)
 		f.emit("mov rax, QWORD PTR [rax + %d]", objHeader+8*x.Field.Index)
+	case *ArrayLit:
+		f.genArrayLit(x)
+	case *IndexExpr:
+		arr := f.newSlot(true)
+		f.genExpr(x.X)
+		f.store(arr)
+		f.genExpr(x.Index)
+		f.emit("mov rsi, rax")
+		f.load(arr, "rdi")
+		f.rtcall("sable_arr_get")
+		f.release(arr)
 	}
 }
 
@@ -449,8 +476,17 @@ func (f *fgen) genBuiltin(x *Call) {
 		f.rtcall("sable_print" + nl + "_" + suffix)
 		return
 	}
+	if x.Builtin == "len_arr" {
+		done := f.passArgs(x.Args)
+		f.rtcall("sable_arr_len")
+		done()
+		return
+	}
 	b := builtins[x.Builtin]
 	done := f.passArgs(x.Args)
+	if x.Builtin == "push" {
+		f.emit("mov rdx, %d", b2i(x.Args[1].ty().IsRef()))
+	}
 	f.rtcall(b.rt)
 	done()
 }
@@ -537,4 +573,26 @@ func (f *fgen) genMatch(s *MatchStmt) {
 	}
 	f.label(end)
 	f.release(scrut)
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (f *fgen) genArrayLit(x *ArrayLit) {
+	f.rtcall("sable_arr_new")
+	arr := f.newSlot(true)
+	f.store(arr)
+	for _, e := range x.Elems {
+		f.genExpr(e)
+		f.emit("mov rsi, rax")
+		f.emit("mov rdx, %d", b2i(e.ty().IsRef()))
+		f.load(arr, "rdi")
+		f.rtcall("sable_arr_push")
+	}
+	f.load(arr, "rax")
+	f.release(arr)
 }

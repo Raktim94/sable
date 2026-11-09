@@ -25,6 +25,7 @@ var builtins = map[string]*builtin{
 	"heap_bytes":   {"heap_bytes", nil, tyInt, "sable_heap_bytes"},
 	"gc_cycles":    {"gc_cycles", nil, tyInt, "sable_gc_cycles"},
 	"assert":       {"assert", []Type{tyBool}, tyUnit, "sable_assert"},
+	"push":         {"push", []Type{tyErr, tyErr}, tyUnit, "sable_arr_push"},
 }
 
 type Checker struct {
@@ -138,6 +139,16 @@ func Check(f *File, ds *Diagnostics) {
 
 func (c *Checker) resolveType(tr TypeRef) Type {
 	var t Type
+	if tr.Elem != nil {
+		et := c.resolveType(*tr.Elem)
+		if et.Kind == TErr {
+			return tyErr
+		}
+		t = Type{Kind: TArray, Name: et.String()}
+		arrElems[t.Name] = et
+		t.Opt = tr.Opt
+		return t
+	}
 	switch tr.Name {
 	case "Int":
 		t = tyInt
@@ -263,6 +274,9 @@ func assignable(to, from Type) bool {
 	if from.Kind == TNone {
 		return to.Opt
 	}
+	if from.Kind == TEmptyArr {
+		return to.Kind == TArray
+	}
 	if to.Kind != from.Kind || to.Name != from.Name {
 		return false
 	}
@@ -294,6 +308,10 @@ func (c *Checker) checkStmt(st Stmt) {
 			want := c.resolveType(*s.TypeAnn)
 			c.expectAssignable(s.Init, want, "in variable initialiser")
 			ty = want
+		} else if ty.Kind == TEmptyArr {
+			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the element type of an empty array literal")
+			d.Help = "add a type annotation, e.g. `let xs: [Int] = []`"
+			ty = tyErr
 		} else if ty.Kind == TNone {
 			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the type of a variable initialised with `none`")
 			d.Help = fmt.Sprintf("add a type annotation, e.g. `%s %s: Node? = none`", map[bool]string{true: "var", false: "let"}[s.Mutable], s.Name)
@@ -313,6 +331,8 @@ func (c *Checker) checkStmt(st Stmt) {
 				d := c.ds.add("E0220", "mutability", t.Start, t.End, fmt.Sprintf("cannot assign to `%s`: it was declared with `let`", t.Name))
 				d.Help = "declare it with `var` to allow reassignment"
 			}
+		case *IndexExpr:
+			// array elements are mutable
 		case *FieldExpr:
 			if t.Field != nil && !t.Field.Mutable {
 				d := c.ds.add("E0220", "mutability", t.Start, t.End, fmt.Sprintf("cannot assign to field `%s`: it was not declared `var`", t.Name))
@@ -365,9 +385,24 @@ func (c *Checker) checkStmt(st Stmt) {
 		}
 	case *WhileStmt:
 		c.checkExpr(s.Cond)
-		c.expectType(s.Cond, tyBool, "in `while` condition")
 		c.loops++
-		c.checkBlock(s.Body)
+		if s.BindName != "" {
+			ct := s.Cond.ty()
+			c.push()
+			if ct.Kind != TErr && !ct.Opt {
+				a, b := s.Cond.span()
+				d := c.ds.add("E0212", "type", a, b, fmt.Sprintf("`while let` needs an optional value, found %s", ct))
+				d.Expected, d.Actual = "T?", ct.String()
+				c.declare(s.BindName, tyErr, false, s.BindStart, s.BindStart)
+			} else {
+				s.BindSym = c.declare(s.BindName, ct.nonOpt(), false, s.BindStart, s.BindStart)
+			}
+			c.checkBlock(s.Body)
+			c.pop()
+		} else {
+			c.expectType(s.Cond, tyBool, "in `while` condition")
+			c.checkBlock(s.Body)
+		}
 		c.loops--
 	case *MatchStmt:
 		c.checkMatch(s)
@@ -435,6 +470,24 @@ func (c *Checker) checkExpr(e Expr) {
 		c.checkCall(x)
 	case *StructLit:
 		c.checkStructLit(x)
+	case *ArrayLit:
+		c.checkArrayLit(x)
+	case *IndexExpr:
+		c.checkExpr(x.X)
+		c.checkExpr(x.Index)
+		x.T = tyErr
+		c.expectType(x.Index, tyInt, "as array index")
+		xt := x.X.ty()
+		if xt.Kind == TErr {
+			return
+		}
+		if xt.Kind != TArray || xt.Opt {
+			a, b := x.X.span()
+			d := c.ds.add("E0270", "type", a, b, fmt.Sprintf("cannot index into %s", xt))
+			d.Help = "only non-optional arrays `[T]` can be indexed"
+			return
+		}
+		x.T = xt.elem()
 	case *FieldExpr:
 		c.checkExpr(x.X)
 		x.T = tyErr
@@ -512,7 +565,7 @@ func (c *Checker) checkBinary(x *Binary) {
 			a, b := x.span()
 			d := c.ds.add("E0214", "type", a, b, fmt.Sprintf("cannot compare %s with %s using `%s`", lt, rt, opText(x.Op)))
 			d.Expected, d.Actual = lt.String(), rt.String()
-		case lt.Kind == TStruct || lt.Kind == TEnum:
+		case lt.Kind == TStruct || lt.Kind == TEnum || lt.Kind == TArray:
 			a, b := x.span()
 			d := c.ds.add("E0214", "type", a, b, "struct and enum values cannot be compared with `==` in v0.1 (identity vs. structural equality is undecided)")
 			d.Help = "compare individual fields, or use `match` for enums"
@@ -550,6 +603,9 @@ func (c *Checker) checkCall(x *Call) {
 	if b, ok := builtins[x.Name]; ok {
 		x.Builtin = b.name
 		x.T = b.ret
+		if c.checkArrayBuiltin(x) {
+			return
+		}
 		if len(x.Args) != len(b.params) {
 			d := c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("`%s` takes %d argument(s), found %d", x.Name, len(b.params), len(x.Args)))
 			d.Expected, d.Actual = fmt.Sprint(len(b.params)), fmt.Sprint(len(x.Args))
@@ -704,5 +760,67 @@ func (c *Checker) checkMatch(s *MatchStmt) {
 			d := c.ds.add("E0263", "type", s.Start, s.End, fmt.Sprintf("non-exhaustive `match`: missing %v", missing))
 			d.Help = "add arms for the missing variants or a `_` arm"
 		}
+	}
+}
+
+// checkArrayBuiltin handles len/push when their first argument is an array.
+// It reports true when the call has been fully checked.
+func (c *Checker) checkArrayBuiltin(x *Call) bool {
+	isLen, isPush := x.Name == "len", x.Name == "push"
+	if !isLen && !isPush {
+		return false
+	}
+	want := 1
+	if isPush {
+		want = 2
+	}
+	if len(x.Args) != want {
+		d := c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("`%s` takes %d argument(s), found %d", x.Name, want, len(x.Args)))
+		d.Expected, d.Actual = fmt.Sprint(want), fmt.Sprint(len(x.Args))
+		return true
+	}
+	at := x.Args[0].ty()
+	if at.Kind == TErr {
+		return true
+	}
+	if at.Kind != TArray || at.Opt {
+		if isLen && at.Kind == TString && !at.Opt {
+			return false // normal String len
+		}
+		a, b := x.Args[0].span()
+		d := c.ds.add("E0210", "type", a, b, fmt.Sprintf("`%s` expects an array%s, found %s", x.Name, map[bool]string{true: " or String", false: ""}[isLen], at))
+		d.Actual = at.String()
+		return true
+	}
+	if isLen {
+		x.Builtin = "len_arr"
+		return true
+	}
+	c.expectAssignable(x.Args[1], at.elem(), "as array element")
+	return true
+}
+
+func (c *Checker) checkArrayLit(x *ArrayLit) {
+	for _, e := range x.Elems {
+		c.checkExpr(e)
+	}
+	if len(x.Elems) == 0 {
+		x.T = Type{Kind: TEmptyArr}
+		return
+	}
+	first := x.Elems[0].ty()
+	x.T = tyErr
+	if first.Kind == TErr {
+		return
+	}
+	if first.Kind == TNone || first.Kind == TUnit || first.Kind == TEmptyArr {
+		a, b := x.Elems[0].span()
+		c.ds.add("E0221", "type", a, b, "cannot infer the element type of this array literal")
+		return
+	}
+	x.T = Type{Kind: TArray, Name: first.String()}
+	arrElems[x.T.Name] = first
+	for _, e := range x.Elems[1:] {
+		c.expectAssignable(e, first, "in array literal")
 	}
 }

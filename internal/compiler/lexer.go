@@ -53,6 +53,11 @@ const (
 	KW_BREAK
 	KW_CONTINUE
 	KW_ENUM
+	PLUSEQ
+	MINUSEQ
+	STAREQ
+	LBRACKET
+	RBRACKET
 	KW_MATCH
 	FATARROW
 )
@@ -101,7 +106,7 @@ func isDigit(c byte) bool  { return c >= '0' && c <= '9' }
 // (same rule as Go's automatic semicolon insertion).
 func needsSemi(k TokKind) bool {
 	switch k {
-	case IDENT, INT, STRING, RPAREN, RBRACE, QUESTION, BANG, KW_TRUE, KW_FALSE, KW_NONE,
+	case IDENT, INT, STRING, RPAREN, RBRACKET, RBRACE, QUESTION, BANG, KW_TRUE, KW_FALSE, KW_NONE,
 		KW_RETURN, KW_BREAK, KW_CONTINUE:
 		return true
 	}
@@ -204,14 +209,14 @@ func (l *lexer) lexPunct() {
 	if l.i+1 < len(l.src) {
 		two = l.src[l.i : l.i+2]
 	}
-	twoMap := map[string]TokKind{"->": ARROW, "=>": FATARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR}
+	twoMap := map[string]TokKind{"->": ARROW, "+=": PLUSEQ, "-=": MINUSEQ, "*=": STAREQ, "=>": FATARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR}
 	if k, ok := twoMap[two]; ok {
 		l.adv()
 		l.adv()
 		l.toks = append(l.toks, Token{Kind: k, Text: two, Start: s, End: l.pos()})
 		return
 	}
-	oneMap := map[byte]TokKind{'(': LPAREN, ')': RPAREN, '{': LBRACE, '}': RBRACE, ',': COMMA, ':': COLON,
+	oneMap := map[byte]TokKind{'[': LBRACKET, ']': RBRACKET, '(': LPAREN, ')': RPAREN, '{': LBRACE, '}': RBRACE, ',': COMMA, ':': COLON,
 		'.': DOT, '?': QUESTION, '=': ASSIGN, '+': PLUS, '-': MINUS, '*': STAR, '/': SLASH, '%': PERCENT,
 		'<': LT, '>': GT, '!': BANG, ';': SEMI}
 	c := l.src[l.i]

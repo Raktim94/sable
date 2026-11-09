@@ -1,0 +1,4 @@
+fn main() {
+    let x = 5
+    println(x[0]) // expect-error: E0270
+}

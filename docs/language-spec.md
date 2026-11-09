@@ -16,3 +16,7 @@ Statements: `let`/`var`, assignment, `if`/`else`/`else if`, `while`, `break`, `c
 Built-ins: `print println str len gc heap_objects heap_bytes gc_cycles assert`. Newline ends a statement (Go rule).
 Limits: <=6 params, <=64 fields, no generics/traits/arrays/maps/closures/modules/errors-as-values/async.
 Struct `==` is rejected (identity vs structural undecided). Diagnostics: docs/diagnostics.md.
+
+Arrays: type `[T]`, literal `[1, 2]`, `let xs: [Int] = []`, `xs[i]` (bounds-checked, panic exit 101), `xs[i] = v`, `push(xs, v)`, `len(xs)`.
+Arrays are reference values (aliasing) and always mutable. Sugar: `while let n = opt { }`, `x += e` (target must be a variable, field or simple index).
+`push` and other built-in names are reserved.

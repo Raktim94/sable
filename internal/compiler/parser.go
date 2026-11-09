@@ -110,11 +110,25 @@ func (ps *parser) syncTop() {
 }
 
 func (ps *parser) parseType() (TypeRef, bool) {
-	t, ok := ps.expect(IDENT, "a type name")
-	if !ok {
-		return TypeRef{}, false
+	var tr TypeRef
+	if ps.cur().Kind == LBRACKET {
+		lb := ps.next()
+		el, ok := ps.parseType()
+		if !ok {
+			return TypeRef{}, false
+		}
+		rb, ok := ps.expect(RBRACKET, "`]`")
+		if !ok {
+			return TypeRef{}, false
+		}
+		tr = TypeRef{Name: "[]", Elem: &el, Start: lb.Start, End: rb.End}
+	} else {
+		t, ok := ps.expect(IDENT, "a type name")
+		if !ok {
+			return TypeRef{}, false
+		}
+		tr = TypeRef{Name: t.Text, Start: t.Start, End: t.End}
 	}
-	tr := TypeRef{Name: t.Text, Start: t.Start, End: t.End}
 	if ps.cur().Kind == QUESTION {
 		tr.Opt = true
 		tr.End = ps.next().End
@@ -309,6 +323,18 @@ func (ps *parser) parseStmt() Stmt {
 		return ps.parseIf()
 	case KW_WHILE:
 		ps.next()
+		bindName, bindStart := "", Pos{}
+		if ps.cur().Kind == KW_LET {
+			ps.next()
+			n, ok := ps.expect(IDENT, "a binding name")
+			if !ok {
+				return nil
+			}
+			bindName, bindStart = n.Text, n.Start
+			if _, ok := ps.expect(ASSIGN, "`=`"); !ok {
+				return nil
+			}
+		}
 		ps.noStructLit = true
 		cond := ps.parseExpr()
 		ps.noStructLit = false
@@ -316,7 +342,7 @@ func (ps *parser) parseStmt() Stmt {
 		if cond == nil || body == nil {
 			return nil
 		}
-		return &WhileStmt{Cond: cond, Body: body, Start: t.Start, End: body.End}
+		return &WhileStmt{Cond: cond, Body: body, BindName: bindName, BindStart: bindStart, Start: t.Start, End: body.End}
 	case KW_BREAK, KW_CONTINUE:
 		ps.next()
 		return &BranchStmt{Break: t.Kind == KW_BREAK, Start: t.Start, End: t.End}
@@ -331,6 +357,21 @@ func (ps *parser) parseStmt() Stmt {
 		return nil
 	}
 	s, e := x.span()
+	if op, ok := map[TokKind]TokKind{PLUSEQ: PLUS, MINUSEQ: MINUS, STAREQ: STAR}[ps.cur().Kind]; ok {
+		opTok := ps.next()
+		v := ps.parseExpr()
+		if v == nil {
+			return nil
+		}
+		if !pureTarget(x) {
+			ps.errTok("E0223", "left side of a compound assignment must be a variable, field or simple index (it is evaluated once)", opTok)
+			return nil
+		}
+		_, e = v.span()
+		vs, _ := v.span()
+		bin := &Binary{exprBase: exprBase{Start: vs, End: e}, Op: op, L: x, R: v}
+		return &AssignStmt{Target: x, Value: bin, Start: s, End: e}
+	}
 	if ps.cur().Kind == ASSIGN {
 		ps.next()
 		v := ps.parseExpr()
@@ -463,7 +504,24 @@ func (ps *parser) parsePostfix() Expr {
 	if x == nil {
 		return nil
 	}
-	for ps.cur().Kind == DOT {
+	for ps.cur().Kind == DOT || ps.cur().Kind == LBRACKET {
+		if ps.cur().Kind == LBRACKET {
+			ps.next()
+			saved := ps.noStructLit
+			ps.noStructLit = false
+			idx := ps.parseExpr()
+			ps.noStructLit = saved
+			if idx == nil {
+				return nil
+			}
+			rb, ok := ps.expect(RBRACKET, "`]`")
+			if !ok {
+				return nil
+			}
+			s, _ := x.span()
+			x = &IndexExpr{exprBase: exprBase{Start: s, End: rb.End}, X: x, Index: idx}
+			continue
+		}
 		ps.next()
 		n, ok := ps.expect(IDENT, "a field name")
 		if !ok {
@@ -491,6 +549,31 @@ func (ps *parser) parsePrimary() Expr {
 	case KW_NONE:
 		ps.next()
 		return &NoneLit{exprBase: b}
+	case LBRACKET:
+		ps.next()
+		al := &ArrayLit{}
+		saved := ps.noStructLit
+		ps.noStructLit = false
+		for ps.cur().Kind != RBRACKET && ps.cur().Kind != EOF {
+			el := ps.parseExpr()
+			if el == nil {
+				ps.noStructLit = saved
+				return nil
+			}
+			al.Elems = append(al.Elems, el)
+			if ps.cur().Kind == COMMA {
+				ps.next()
+			} else {
+				break
+			}
+		}
+		ps.noStructLit = saved
+		rb, ok := ps.expect(RBRACKET, "`]`")
+		if !ok {
+			return nil
+		}
+		al.Start, al.End = t.Start, rb.End
+		return al
 	case LPAREN:
 		ps.next()
 		saved := ps.noStructLit
@@ -693,4 +776,20 @@ func (ps *parser) parseMatch() Stmt {
 	}
 	ms.End = rb.End
 	return ms
+}
+
+// pureTarget reports whether evaluating x twice has no side effects.
+func pureTarget(x Expr) bool {
+	switch t := x.(type) {
+	case *Ident:
+		return true
+	case *FieldExpr:
+		return pureTarget(t.X)
+	case *IndexExpr:
+		switch t.Index.(type) {
+		case *Ident, *IntLit:
+			return pureTarget(t.X)
+		}
+	}
+	return false
 }
