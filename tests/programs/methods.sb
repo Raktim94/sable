@@ -1,0 +1,29 @@
+import "std/list"
+
+struct Counter {
+    var n: Int
+}
+
+fn bump(c: Counter, by: Int) {
+    c.n += by
+}
+
+fn double(x: Int) -> Int = x * 2
+fn shout(s: String) -> String = s + "!"
+fn total(xs: [Int]) -> Int = xs.fold(0, fn(a, x) = a + x)
+
+fn main() {
+    let c = Counter { n: 1 }
+    c.bump(4)
+    println(c.n)
+    println(21.double())
+    println("hey".shout().shout())
+    let xs = [1, 2, 3, 4]
+    println(xs.map(fn(x) = x * x).total())
+    println(xs.filter(fn(x) = x > 2).len())
+    let ys: [Int] = []
+    ys.push(7)
+    ys.push(8)
+    println(ys.len())
+    println("hello".len())
+}

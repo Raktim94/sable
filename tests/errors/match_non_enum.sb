@@ -1,5 +1,5 @@
 fn main() {
-    let x = 5
+    let x = 5.0
     match x { // expect-error: E0262
         _ => { println(1) }
     }

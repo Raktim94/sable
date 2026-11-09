@@ -23,7 +23,10 @@ No automatic fix is emitted yet (`help` is advice, not a patch).
 | E0244 | name | missing field in struct literal |
 | E0260 / E0264 | name/resolution | variant name clash / enum with no variants |
 | E0261 | type | variant that needs arguments used bare |
-| E0262-E0263 | type | `match` on non-enum or optional / non-exhaustive match |
+| E0262-E0263 | type | `match` on a type other than enum/Int/String/Bool, or an optional / non-exhaustive match |
+| E0269 | type | literal pattern on an enum, or variant pattern on Int/String/Bool |
+| E0109 / E0110 | syntax | `if` used as a value without `else` / bad literal pattern after `\|` |
+| E0315 | type | an if/match branch used as a value does not end in an expression |
 | E0265-E0268 | syntax/name/type | unreachable or duplicate arm, `_` with bindings, unknown variant, wrong binding count |
 | E0250 | syntax | `break`/`continue` outside loop |
 | E0296 | type | operator not defined for Float (`%`, bit operators) |

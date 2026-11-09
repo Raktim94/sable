@@ -1,0 +1,6 @@
+fn main() {
+    let ok = true
+    // expect-error: E0109
+    let x = if ok { 1 }
+    println(x)
+}

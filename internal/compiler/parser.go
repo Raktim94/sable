@@ -500,7 +500,7 @@ func (ps *parser) parseStmt() Stmt {
 		return nil
 	}
 	s, e := x.span()
-	if op, ok := map[TokKind]TokKind{PLUSEQ: PLUS, MINUSEQ: MINUS, STAREQ: STAR}[ps.cur().Kind]; ok {
+	if op, ok := map[TokKind]TokKind{PLUSEQ: PLUS, MINUSEQ: MINUS, STAREQ: STAR, SLASHEQ: SLASH, PERCENTEQ: PERCENT}[ps.cur().Kind]; ok {
 		opTok := ps.next()
 		v := ps.parseExpr()
 		if v == nil {
@@ -713,6 +713,43 @@ func (ps *parser) parsePostfix() Expr {
 	return x
 }
 
+// parseIfExpr parses `if c { a } else { b }` in expression position (else is required).
+func (ps *parser) parseIfExpr() Expr {
+	t := ps.next()
+	saved := ps.noStructLit
+	ps.noStructLit = true
+	cond := ps.parseExpr()
+	ps.noStructLit = saved
+	if cond == nil {
+		return nil
+	}
+	then := ps.parseBlock()
+	if then == nil {
+		return nil
+	}
+	if ps.cur().Kind != KW_ELSE {
+		ps.errTok("E0109", "an `if` used as a value needs an `else` branch", ps.cur())
+		return nil
+	}
+	ps.next()
+	x := &IfExpr{exprBase: exprBase{Start: t.Start}, Cond: cond, Then: then}
+	if ps.cur().Kind == KW_IF {
+		inner := ps.parseIfExpr()
+		if inner == nil {
+			return nil
+		}
+		a, b := inner.span()
+		x.Else = &Block{Start: a, End: b, Stmts: []Stmt{&ExprStmt{X: inner, Start: a, End: b}}}
+	} else {
+		x.Else = ps.parseBlock()
+		if x.Else == nil {
+			return nil
+		}
+	}
+	x.End = x.Else.End
+	return x
+}
+
 // parseLambda parses `fn(a: A, b) -> R { ... }` or `fn(a) = expr` in expression position.
 func (ps *parser) parseLambda() Expr {
 	ft := ps.next()
@@ -780,6 +817,15 @@ func (ps *parser) parsePrimary() Expr {
 	switch t.Kind {
 	case KW_FN:
 		return ps.parseLambda()
+	case KW_IF:
+		return ps.parseIfExpr()
+	case KW_MATCH:
+		m := ps.parseMatch()
+		if m == nil {
+			return nil
+		}
+		ms := m.(*MatchStmt)
+		return &MatchExpr{exprBase: exprBase{Start: ms.Start, End: ms.End}, M: ms}
 	case INT:
 		ps.next()
 		return &IntLit{exprBase: b, Val: t.Int}
@@ -1006,6 +1052,30 @@ func (ps *parser) parseEnum() *EnumDecl {
 	return ed
 }
 
+// parsePatLit parses an Int, String or Bool literal pattern (negative ints allowed); nil if the token is not one.
+func (ps *parser) parsePatLit() Expr {
+	t := ps.cur()
+	b := exprBase{Start: t.Start, End: t.End}
+	switch t.Kind {
+	case INT:
+		ps.next()
+		return &IntLit{exprBase: b, Val: t.Int}
+	case MINUS:
+		if ps.toks[ps.p+1].Kind == INT {
+			ps.next()
+			n := ps.next()
+			return &IntLit{exprBase: exprBase{Start: t.Start, End: n.End}, Val: -n.Int}
+		}
+	case STRING:
+		ps.next()
+		return &StringLit{exprBase: b, Val: t.Text}
+	case KW_TRUE, KW_FALSE:
+		ps.next()
+		return &BoolLit{exprBase: b, Val: t.Kind == KW_TRUE}
+	}
+	return nil
+}
+
 func (ps *parser) parseMatch() Stmt {
 	t := ps.next()
 	ps.noStructLit = true
@@ -1023,36 +1093,69 @@ func (ps *parser) parseMatch() Stmt {
 		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
 			break
 		}
-		pn, ok := ps.expect(IDENT, "a variant name or `_`")
+		arm := &MatchArm{Start: ps.cur().Start}
+		if lit := ps.parsePatLit(); lit != nil {
+			arm.Lits = append(arm.Lits, lit)
+			for ps.cur().Kind == PIPE {
+				ps.next()
+				l2 := ps.parsePatLit()
+				if l2 == nil {
+					ps.errTok("E0110", "expected a literal pattern after `|`", ps.cur())
+					return nil
+				}
+				arm.Lits = append(arm.Lits, l2)
+			}
+		} else {
+			pn, ok := ps.expect(IDENT, "a variant name, a literal or `_`")
+			if !ok {
+				return nil
+			}
+			arm.Variant, arm.Wildcard = pn.Text, pn.Text == "_"
+			if ps.cur().Kind == LPAREN {
+				ps.next()
+				for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+					b, ok := ps.expect(IDENT, "a binding name")
+					if !ok {
+						return nil
+					}
+					arm.Binds = append(arm.Binds, b.Text)
+					arm.BindStarts = append(arm.BindStarts, b.Start)
+					if ps.cur().Kind == COMMA {
+						ps.next()
+					} else {
+						break
+					}
+				}
+				if _, ok := ps.expect(RPAREN, "`)`"); !ok {
+					return nil
+				}
+			}
+		}
+		fat, ok := ps.expect(FATARROW, "`=>`")
 		if !ok {
 			return nil
 		}
-		arm := &MatchArm{Variant: pn.Text, Wildcard: pn.Text == "_", Start: pn.Start}
-		if ps.cur().Kind == LPAREN {
-			ps.next()
-			for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
-				b, ok := ps.expect(IDENT, "a binding name")
-				if !ok {
-					return nil
-				}
-				arm.Binds = append(arm.Binds, b.Text)
-				arm.BindStarts = append(arm.BindStarts, b.Start)
-				if ps.cur().Kind == COMMA {
-					ps.next()
-				} else {
-					break
-				}
+		switch ps.cur().Kind {
+		case LBRACE:
+			arm.Body = ps.parseBlock()
+		case KW_RETURN, KW_BREAK, KW_CONTINUE:
+			st := ps.parseStmt()
+			if st != nil {
+				a, b := st.pos()
+				arm.Body = &Block{Start: a, End: b, Stmts: []Stmt{st}}
 			}
-			if _, ok := ps.expect(RPAREN, "`)`"); !ok {
-				return nil
+		default: // `Pattern => expr`
+			x := ps.parseExpr()
+			if x != nil {
+				a, b := x.span()
+				arm.Body = &Block{Start: fat.Start, End: b, Stmts: []Stmt{&ExprStmt{X: x, Start: a, End: b}}}
 			}
 		}
-		if _, ok := ps.expect(FATARROW, "`=>`"); !ok {
-			return nil
-		}
-		arm.Body = ps.parseBlock()
 		if arm.Body == nil {
 			return nil
+		}
+		if ps.cur().Kind == COMMA {
+			ps.next()
 		}
 		arm.End = arm.Body.End
 		ms.Arms = append(ms.Arms, arm)

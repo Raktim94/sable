@@ -520,6 +520,9 @@ func (c *Checker) checkLambda(x *Lambda, wp []Type, wr *Type) {
 			x.Body.Stmts[0] = &ReturnStmt{Value: e, Start: x.Body.Start, End: x.Body.End}
 		}
 	} else {
+		if decl.RetTy.Kind != TUnit && decl.RetTy.Kind != TErr && !isUnitResult(decl.RetTy) {
+			c.tailConvert(x.Body)
+		}
 		if n := len(x.Body.Stmts); n > 0 && decl.RetTy.Kind != TUnit {
 			c.tail = x.Body.Stmts[n-1]
 		}
@@ -574,6 +577,16 @@ func isOpenLambda(e Expr) (*Lambda, bool) {
 // (a function type, or an array / struct literal containing such lambdas).
 func (c *Checker) preLambda(e Expr, want Type) {
 	switch x := e.(type) {
+	case *IfExpr:
+		if want.Kind != TErr && x.Want == nil {
+			w := want
+			x.Want = &w
+		}
+	case *MatchExpr:
+		if want.Kind != TErr && x.Want == nil {
+			w := want
+			x.Want = &w
+		}
 	case *Lambda:
 		if lam, open := isOpenLambda(x); open {
 			wp, wr := lamWantOf(want)
@@ -685,6 +698,9 @@ func (c *Checker) declare(name string, ty Type, mut bool, s, e Pos) *Symbol {
 func (c *Checker) checkFunc(fn *FuncDecl) {
 	c.cur = fn
 	c.tail = nil
+	if fn.RetTy.Kind != TUnit && fn.RetTy.Kind != TErr && !isUnitResult(fn.RetTy) {
+		c.tailConvert(fn.Body)
+	}
 	if n := len(fn.Body.Stmts); n > 0 && fn.RetTy.Kind != TUnit {
 		c.tail = fn.Body.Stmts[n-1]
 	}
@@ -1008,6 +1024,10 @@ func (c *Checker) expectAssignable(e Expr, want Type, ctx string) {
 }
 
 func (c *Checker) checkExpr(e Expr) {
+	if e.isChecked() {
+		return
+	}
+	e.markChecked()
 	switch x := e.(type) {
 	case *FloatLit:
 		x.T = tyFloat
@@ -1146,7 +1166,19 @@ func (c *Checker) checkExpr(e Expr) {
 		if !x.done {
 			c.checkLambda(x, nil, nil)
 		}
+	case *IfExpr:
+		c.checkExpr(x.Cond)
+		c.expectType(x.Cond, tyBool, "in `if` condition")
+		v1 := c.checkValueBlock(x.Then, x.Want)
+		v2 := c.checkValueBlock(x.Else, x.Want)
+		x.T = c.joinBranches([]Expr{v1, v2}, x.Want, x.Start, x.End)
+	case *MatchExpr:
+		vals := c.matchCore(x.M, true, x.Want)
+		x.T = c.joinBranches(vals, x.Want, x.Start, x.End)
 	case *CallValue:
+		if fe, ok := x.Fn.(*FieldExpr); ok && c.checkMethodCall(x, fe) {
+			return
+		}
 		c.checkExpr(x.Fn)
 		for _, a := range x.Args {
 			if _, open := isOpenLambda(a); !open {
@@ -1293,6 +1325,34 @@ func opText(k TokKind) string {
 		return "!="
 	}
 	return "?"
+}
+
+// checkMethodCall rewrites `x.f(args)` to `f(x, args)` when x has no field `f` but a function `f` exists.
+func (c *Checker) checkMethodCall(x *CallValue, fe *FieldExpr) bool {
+	c.checkExpr(fe.X)
+	xt := fe.X.ty()
+	if xt.Kind == TErr {
+		x.T = tyErr
+		return true
+	}
+	if xt.Kind == TStruct {
+		if sd := c.structs[xt.Name]; sd != nil && sd.field(fe.Name) != nil {
+			return false
+		}
+	}
+	_, isFn := c.funcs[fe.Name]
+	_, isGen := c.genFuncs[fe.Name]
+	_, isBuiltin := builtins[fe.Name]
+	if !isFn && !isGen && !isBuiltin {
+		return false
+	}
+	call := &Call{exprBase: exprBase{Start: fe.Start, End: x.End}, Name: fe.Name, NameStart: fe.NameStart,
+		NameEnd: Pos{fe.NameStart.Off + len(fe.Name), fe.NameStart.Line, fe.NameStart.Col + len(fe.Name)}}
+	call.Args = append([]Expr{fe.X}, x.Args...)
+	c.checkCall(call)
+	call.markChecked()
+	x.UFCS, x.T = call, call.T
+	return true
 }
 
 func (c *Checker) checkCall(x *Call) {
@@ -1455,35 +1515,63 @@ func (c *Checker) checkStructLit(x *StructLit) {
 	}
 }
 
-func (c *Checker) checkMatch(s *MatchStmt) {
+func (c *Checker) checkMatch(s *MatchStmt) { c.matchCore(s, false, nil) }
+
+// matchCore checks a match. In value mode the arm blocks' last expressions are collected and returned.
+func (c *Checker) matchCore(s *MatchStmt, value bool, want *Type) []Expr {
 	c.checkExpr(s.X)
 	xt := s.X.ty()
 	var enum *EnumDecl
+	litMode := false
 	if xt.Kind != TErr {
-		if xt.Kind != TEnum || xt.Opt {
+		switch {
+		case !xt.Opt && (xt.Kind == TInt || xt.Kind == TString || xt.Kind == TBool):
+			litMode = true
+		case xt.Kind != TEnum || xt.Opt:
 			a, b := s.X.span()
-			d := c.ds.add("E0262", "type", a, b, fmt.Sprintf("`match` needs a non-optional enum value, found %s", xt))
-			d.Expected, d.Actual = "enum", xt.String()
+			d := c.ds.add("E0262", "type", a, b, fmt.Sprintf("`match` needs an enum, Int, String or Bool value, found %s", xt))
+			d.Expected, d.Actual = "enum | Int | String | Bool", xt.String()
 			if xt.Opt {
 				d.Help = "unwrap the optional first with `if let`"
 			}
-		} else {
+		default:
 			enum = c.enums[xt.Name]
 		}
 	}
 	covered := map[string]bool{}
+	seenLit := map[string]bool{}
 	wild := false
+	var vals []Expr
 	for _, a := range s.Arms {
 		c.push()
 		if wild {
 			c.ds.add("E0265", "syntax", a.Start, a.Start, "unreachable arm after `_`")
 		}
-		if a.Wildcard {
+		switch {
+		case len(a.Lits) > 0:
+			if !litMode && xt.Kind != TErr {
+				c.ds.add("E0269", "type", a.Start, a.End, fmt.Sprintf("a literal pattern cannot match a value of type %s", xt))
+			}
+			for _, l := range a.Lits {
+				c.checkExpr(l)
+				if litMode {
+					c.expectType(l, xt, "in match pattern")
+				}
+				key := fmt.Sprintf("%T:%v", l, litVal(l))
+				if seenLit[key] {
+					ls, le := l.span()
+					c.ds.add("E0265", "syntax", ls, le, "this pattern is matched twice")
+				}
+				seenLit[key] = true
+			}
+		case a.Wildcard:
 			wild = true
 			if len(a.Binds) > 0 {
 				c.ds.add("E0266", "syntax", a.Start, a.End, "`_` takes no bindings")
 			}
-		} else if enum != nil {
+		case litMode:
+			c.ds.add("E0269", "type", a.Start, a.End, fmt.Sprintf("`%s` is not a literal: matching on %s needs literal patterns or `_`", a.Variant, xt))
+		case enum != nil:
 			var v *Variant
 			for _, cand := range enum.Variants {
 				if cand.Name == a.Variant {
@@ -1525,7 +1613,11 @@ func (c *Checker) checkMatch(s *MatchStmt) {
 				}
 			}
 		}
-		c.checkBlock(a.Body)
+		if value {
+			vals = append(vals, c.checkValueBlock(a.Body, want))
+		} else {
+			c.checkBlock(a.Body)
+		}
 		c.pop()
 	}
 	if enum != nil && !wild {
@@ -1540,6 +1632,160 @@ func (c *Checker) checkMatch(s *MatchStmt) {
 			d.Help = "add arms for the missing variants or a `_` arm"
 		}
 	}
+	if litMode && !wild {
+		boolDone := xt.Kind == TBool && seenLit[fmt.Sprintf("%T:%v", &BoolLit{}, true)] && seenLit[fmt.Sprintf("%T:%v", &BoolLit{}, false)]
+		if !boolDone {
+			d := c.ds.add("E0263", "type", s.Start, s.End, fmt.Sprintf("non-exhaustive `match` on %s", xt))
+			d.Help = "add a `_` arm"
+		}
+	}
+	return vals
+}
+
+func litVal(e Expr) any {
+	switch l := e.(type) {
+	case *IntLit:
+		return l.Val
+	case *StringLit:
+		return l.Val
+	case *BoolLit:
+		return l.Val
+	}
+	return nil
+}
+
+// ---- if / match as values ----
+
+// stmtEndsValue reports whether some branch of st ends in a value expression (so st can serve as a value).
+func stmtEndsValue(st Stmt) bool {
+	switch s := st.(type) {
+	case *ExprStmt:
+		call, isCall := s.X.(*Call)
+		return !(isCall && call.Name == "panic")
+	case *Block:
+		return len(s.Stmts) > 0 && stmtEndsValue(s.Stmts[len(s.Stmts)-1])
+	case *IfStmt:
+		return s.Else != nil && (stmtEndsValue(s.Then) || stmtEndsValue(s.Else))
+	case *MatchStmt:
+		for _, a := range s.Arms {
+			if stmtEndsValue(a.Body) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func toIfExpr(s *IfStmt) *IfExpr {
+	if s.BindName != "" || s.ElseBind != "" || s.Else == nil {
+		return nil
+	}
+	x := &IfExpr{exprBase: exprBase{Start: s.Start, End: s.End}, Cond: s.Cond, Then: s.Then}
+	switch e := s.Else.(type) {
+	case *Block:
+		x.Else = e
+	case *IfStmt:
+		inner := toIfExpr(e)
+		if inner == nil {
+			return nil
+		}
+		x.Else = &Block{Start: e.Start, End: e.End, Stmts: []Stmt{&ExprStmt{X: inner, Start: e.Start, End: e.End}}}
+	}
+	return x
+}
+
+// tailConvert turns a trailing `if`/`match` statement whose branches end in expressions into a value expression.
+func (c *Checker) tailConvert(b *Block) {
+	n := len(b.Stmts)
+	if n == 0 || !stmtEndsValue(b.Stmts[n-1]) {
+		return
+	}
+	switch s := b.Stmts[n-1].(type) {
+	case *IfStmt:
+		if x := toIfExpr(s); x != nil {
+			b.Stmts[n-1] = &ExprStmt{X: x, Start: s.Start, End: s.End}
+		}
+	case *MatchStmt:
+		b.Stmts[n-1] = &ExprStmt{X: &MatchExpr{exprBase: exprBase{Start: s.Start, End: s.End}, M: s}, Start: s.Start, End: s.End}
+	}
+}
+
+// checkValueBlock checks a branch block and returns its value expression (nil if the block never produces one).
+func (c *Checker) checkValueBlock(b *Block, want *Type) Expr {
+	c.tailConvert(b)
+	c.push()
+	defer c.pop()
+	n := len(b.Stmts)
+	for i, st := range b.Stmts {
+		if i < n-1 {
+			c.checkStmt(st)
+			continue
+		}
+		if es, ok := st.(*ExprStmt); ok {
+			if want != nil {
+				c.preLambda(es.X, *want)
+			}
+			c.checkExpr(es.X)
+			if call, isCall := es.X.(*Call); isCall && call.Builtin == "panic" {
+				return nil
+			}
+			return es.X
+		}
+		c.checkStmt(st)
+		if !blockReturns(&Block{Stmts: []Stmt{st}}) {
+			c.ds.add("E0315", "type", b.End, b.End, "this branch does not produce a value")
+		}
+		return nil
+	}
+	c.ds.add("E0315", "type", b.Start, b.End, "this branch does not produce a value")
+	return nil
+}
+
+// joinBranches gives all branch values one type (the context's, or the first concrete branch's).
+func (c *Checker) joinBranches(vals []Expr, want *Type, s, e Pos) Type {
+	var T Type
+	any := false
+	for _, v := range vals {
+		if v != nil {
+			any = true
+		}
+	}
+	if !any {
+		return tyUnit
+	}
+	if want != nil {
+		T = *want
+	} else {
+		found := false
+		for _, v := range vals {
+			if v == nil {
+				continue
+			}
+			k := v.ty()
+			if k.Kind == TErr {
+				return tyErr
+			}
+			if k.Kind == TFail || k.Kind == TNone || k.Kind == TEmptyArr || k.Kind == TEmptyMap || k.Kind == TUnit {
+				continue
+			}
+			if k.Kind == TEnum && instInfos[k.Name].hole {
+				continue
+			}
+			T, found = k, true
+			break
+		}
+		if !found {
+			d := c.ds.add("E0221", "type", s, e, "cannot infer the type of this value")
+			d.Help = "give the branches a concrete type, or annotate the variable receiving it"
+			return tyErr
+		}
+	}
+	for _, v := range vals {
+		if v != nil {
+			c.expectAssignable(v, T, "in a branch (all branches of an if/match value must have the same type)")
+		}
+	}
+	return T
 }
 
 // checkArrayBuiltin handles len/push when their first argument is an array.

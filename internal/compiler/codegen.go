@@ -428,7 +428,7 @@ func (f *fgen) genStmt(st Stmt) {
 	case *ForStmt:
 		f.genFor(s)
 	case *MatchStmt:
-		f.genMatch(s)
+		f.genMatch(s, false)
 	case *BranchStmt:
 		l := f.loops[len(f.loops)-1]
 		if s.Break {
@@ -595,6 +595,16 @@ func (f *fgen) genRaw(e Expr) {
 		f.emit("mov rax, QWORD PTR [rax + %d]", objHeader+8*x.Field.Index)
 	case *ArrayLit:
 		f.genArrayLit(x)
+	case *IfExpr:
+		elseL, endL := f.newLabel(), f.newLabel()
+		f.genCond(x.Cond, elseL, false)
+		f.genValueBlock(x.Then)
+		f.emit("jmp %s", endL)
+		f.label(elseL)
+		f.genValueBlock(x.Else)
+		f.label(endL)
+	case *MatchExpr:
+		f.genMatch(x.M, true)
 	case *Lambda:
 		var mask uint64
 		for i, cp := range x.Caps {
@@ -612,6 +622,10 @@ func (f *fgen) genRaw(e Expr) {
 			f.emit("mov QWORD PTR [rax + %d], rcx", objHeader+8*(i+1))
 		}
 	case *CallValue:
+		if x.UFCS != nil {
+			f.genRaw(x.UFCS)
+			return
+		}
 		fp := f.newSlot(true)
 		f.genExpr(x.Fn)
 		f.store(fp)
@@ -972,14 +986,52 @@ func (f *fgen) genEnumLit(v *Variant, args []Expr) {
 	}
 }
 
-func (f *fgen) genMatch(s *MatchStmt) {
+// genValueBlock generates a branch block whose last expression is its value (left in rax).
+func (f *fgen) genValueBlock(b *Block) {
+	n := len(b.Stmts)
+	for i, st := range b.Stmts {
+		if i == n-1 {
+			if es, ok := st.(*ExprStmt); ok {
+				f.genExpr(es.X)
+				return
+			}
+		}
+		f.genStmt(st)
+	}
+}
+
+func (f *fgen) genMatch(s *MatchStmt, value bool) {
 	end := f.newLabel()
 	f.genExpr(s.X)
-	scrut := f.newSlot(true)
+	xt := s.X.ty()
+	scrut := f.newSlot(xt.IsRef())
 	f.store(scrut)
 	for _, a := range s.Arms {
 		next := f.newLabel()
-		if !a.Wildcard {
+		switch {
+		case len(a.Lits) > 0:
+			body := f.newLabel()
+			for _, l := range a.Lits {
+				f.load(scrut, "rax")
+				if sl, ok := l.(*StringLit); ok {
+					f.emit("mov rdi, rax")
+					f.emit("lea rsi, [rip + %s]", f.g.strLabel(sl.Val))
+					f.rtcall("sable_str_eq")
+					f.emit("test rax, rax")
+					f.emit("jnz %s", body)
+				} else {
+					v, _ := f.immOf(l)
+					if il, ok := l.(*IntLit); ok {
+						v = il.Val
+					}
+					f.emit("mov rcx, %d", v)
+					f.emit("cmp rax, rcx")
+					f.emit("je %s", body)
+				}
+			}
+			f.emit("jmp %s", next)
+			f.label(body)
+		case !a.Wildcard:
 			f.load(scrut, "rax")
 			f.emit("mov rax, QWORD PTR [rax + %d]", objHeader)
 			f.emit("cmp rax, %d", a.V.Tag)
@@ -993,7 +1045,11 @@ func (f *fgen) genMatch(s *MatchStmt) {
 				f.store(f.slotFor(sym))
 			}
 		}
-		f.genBlock(a.Body)
+		if value {
+			f.genValueBlock(a.Body)
+		} else {
+			f.genBlock(a.Body)
+		}
 		f.emit("jmp %s", end)
 		f.label(next)
 	}

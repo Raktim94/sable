@@ -92,7 +92,7 @@ func cloneStmt(st Stmt, sb map[string]Type) Stmt {
 	case *MatchStmt:
 		n := &MatchStmt{X: cloneExpr(s.X, sb), Start: s.Start, End: s.End}
 		for _, a := range s.Arms {
-			n.Arms = append(n.Arms, &MatchArm{Variant: a.Variant, Wildcard: a.Wildcard, Binds: append([]string(nil), a.Binds...),
+			n.Arms = append(n.Arms, &MatchArm{Variant: a.Variant, Wildcard: a.Wildcard, Lits: cloneExprs(a.Lits, sb), Binds: append([]string(nil), a.Binds...),
 				BindStarts: append([]Pos(nil), a.BindStarts...), Body: cloneBlock(a.Body, sb), Start: a.Start, End: a.End})
 		}
 		return n
@@ -158,6 +158,10 @@ func cloneExpr(e Expr, sb map[string]Type) Expr {
 		return &CallValue{exprBase: base(x), Fn: cloneExpr(x.Fn, sb), Args: cloneExprs(x.Args, sb)}
 	case *TryExpr:
 		return &TryExpr{exprBase: base(x), X: cloneExpr(x.X, sb)}
+	case *IfExpr:
+		return &IfExpr{exprBase: base(x), Cond: cloneExpr(x.Cond, sb), Then: cloneBlock(x.Then, sb), Else: cloneBlock(x.Else, sb)}
+	case *MatchExpr:
+		return &MatchExpr{exprBase: base(x), M: cloneStmt(x.M, sb).(*MatchStmt)}
 	case *Lambda:
 		n := &Lambda{exprBase: base(x), Ret: substRefPtr(x.Ret, sb), Body: cloneBlock(x.Body, sb), ExprBody: x.ExprBody}
 		for _, p := range x.Params {

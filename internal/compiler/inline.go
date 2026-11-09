@@ -248,9 +248,28 @@ func (in *inliner) expr(e Expr) Expr {
 	case *IndexExpr:
 		x.X, x.Index = in.expr(x.X), in.expr(x.Index)
 	case *CallValue:
+		if x.UFCS != nil {
+			wrap := x.Wrap
+			x.UFCS.Wrap = wrap // a wrapped call is never replaced by its body
+			r := in.expr(x.UFCS)
+			x.UFCS.Wrap = false
+			if wrap {
+				return x
+			}
+			return r
+		}
 		x.Fn = in.expr(x.Fn)
 		for i := range x.Args {
 			x.Args[i] = in.expr(x.Args[i])
+		}
+	case *IfExpr:
+		x.Cond = in.expr(x.Cond)
+		in.block(x.Then)
+		in.block(x.Else)
+	case *MatchExpr:
+		x.M.X = in.expr(x.M.X)
+		for _, a := range x.M.Arms {
+			in.block(a.Body)
 		}
 	case *TryExpr:
 		x.X = in.expr(x.X)

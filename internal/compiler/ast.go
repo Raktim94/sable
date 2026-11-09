@@ -234,6 +234,7 @@ type MatchArm struct {
 	Body       *Block
 	V          *Variant
 	Syms       []*Symbol
+	Lits       []Expr // literal patterns (Int, String, Bool): `1 | 2 =>`
 	Start, End Pos
 }
 
@@ -337,13 +338,19 @@ type Expr interface {
 	setTy(Type)
 	wrapped() bool
 	setWrap()
+	isChecked() bool
+	markChecked()
 }
 
 type exprBase struct {
 	Start, End Pos
 	T          Type
 	Wrap       bool // checker: wrap this T value into a T! success result
+	checked    bool // checker has already annotated this node (checking is idempotent)
 }
+
+func (e *exprBase) isChecked() bool { return e.checked }
+func (e *exprBase) markChecked()    { e.checked = true }
 
 func (e *exprBase) wrapped() bool { return e.Wrap }
 func (e *exprBase) setWrap()      { e.Wrap = true }
@@ -418,6 +425,7 @@ type CallValue struct {
 	exprBase
 	Fn   Expr
 	Args []Expr
+	UFCS *Call // `x.f(a)` rewritten by the checker to `f(x, a)` when `f` is a function, not a field
 }
 type IndexExpr struct {
 	exprBase
@@ -448,6 +456,21 @@ type FieldExpr struct {
 	Name      string
 	NameStart Pos
 	Field     *Field
+}
+
+// IfExpr is `if c { a } else { b }` used as a value: each block's last expression is its value.
+type IfExpr struct {
+	exprBase
+	Cond       Expr
+	Then, Else *Block
+	Want       *Type // result type demanded by the context, if any
+}
+
+// MatchExpr is a `match` used as a value; the arm blocks' last expressions are the values.
+type MatchExpr struct {
+	exprBase
+	M    *MatchStmt
+	Want *Type
 }
 
 // Symbol is a resolved local variable or parameter.
