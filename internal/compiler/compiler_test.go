@@ -955,6 +955,37 @@ func TestTrickledRequests(t *testing.T) {
 	}
 }
 
+// TestBigBodyBudget: only a bounded number of connections may be mid-upload with a body over 64 KiB; the rest get 503,
+// and the budget is released when those connections finish or close.
+func TestBigBodyBudget(t *testing.T) {
+	port, stop := startServer(t, "../../examples/epoll_server.sb", "WORKERS=1", "SABLE_GC_STRESS=0")
+	defer stop()
+	httpGet(t, port, "GET /healthz HTTP/1.1\r\n\r\n")
+	var held []net.Conn
+	for i := 0; i < 64; i++ { // announce a 500 KB body and never send it
+		c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(c, "POST /healthz HTTP/1.1\r\nContent-Length: 500000\r\n\r\n")
+		held = append(held, c)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if r := httpGet(t, port, "POST /healthz HTTP/1.1\r\nContent-Length: 500000\r\n\r\n"); !strings.HasPrefix(r, "HTTP/1.1 503") {
+		t.Fatalf("65th big upload should be refused, got %q", r)
+	}
+	if r := httpGet(t, port, "GET /healthz HTTP/1.1\r\n\r\n"); !strings.HasPrefix(r, "HTTP/1.1 200") {
+		t.Fatalf("small requests must still work: %q", r)
+	}
+	for _, c := range held {
+		c.Close()
+	}
+	time.Sleep(300 * time.Millisecond)
+	if r := httpGet(t, port, "POST /healthz HTTP/1.1\r\nContent-Length: 70000\r\n\r\n"+strings.Repeat("x", 70000)); !strings.HasPrefix(r, "HTTP/1.1 200") {
+		t.Fatalf("budget not released after close: %q", r)
+	}
+}
+
 // TestWorkerRestarted: a request that crashes a worker (panic in the handler) must not take the service down;
 // the supervisor starts a replacement worker.
 func TestWorkerRestarted(t *testing.T) {

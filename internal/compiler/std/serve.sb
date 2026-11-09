@@ -14,6 +14,9 @@ import "std/http"
 
 const SRV_MAX_CONNS = 10000
 const SRV_MAX_REQ = 1048576
+// at most this many connections per worker may be receiving a request body larger than 64 KiB at once, which bounds
+// request-buffer memory to about 64 MiB + 10,000 small buffers
+const SRV_MAX_BIG = 64
 const SRV_IDLE_MS = 15000
 const SRV_KEEPALIVE_MS = 120000
 const EV_IN = 1
@@ -30,6 +33,7 @@ struct Conn {
     var plen: Int
     var tail: String
     var want: Int
+    var big: Bool
 }
 
 // request_complete: n > 0 = a full request of n bytes is buffered, 0 = need more bytes,
@@ -98,7 +102,24 @@ fn last3(s: String) -> String {
     substr(s, len(s) - 3, 3)
 }
 
+// The count of connections holding a big pending body lives in conns[-1].plen (a bookkeeping entry, never a socket).
+fn big_adjust(conns: {Int: Conn}, d: Int) {
+    if has(conns, -1) {
+        conns[-1].plen += d
+    }
+}
+
+fn conn_release_big(conns: {Int: Conn}, cn: Conn) {
+    if cn.big {
+        cn.big = false
+        big_adjust(conns, -1)
+    }
+}
+
 fn conn_close(ep: Int, conns: {Int: Conn}, fd: Int) {
+    if has(conns, fd) {
+        conn_release_big(conns, conns[fd])
+    }
     ev_del(ep, fd)
     tcp_close(fd)
     remove(conns, fd)
@@ -164,9 +185,21 @@ fn conn_process(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) ->
     let need = request_complete(cn.buf)
     if need == 0 {
         cn.want = pending_need(cn.buf)
+        if cn.want > 65536 && !cn.big {
+            if has(conns, -1) && conns[-1].plen >= SRV_MAX_BIG {
+                cn.keep = false
+                cn.buf = ""
+                cn.want = 0
+                conn_respond(ep, conns, fd, cn, http_text(503, "server busy"), h)
+                return
+            }
+            cn.big = true
+            big_adjust(conns, 1)
+        }
         return
     }
     cn.want = 0
+    conn_release_big(conns, cn)
     if need < 0 {
         cn.keep = false
         cn.buf = ""
@@ -238,7 +271,7 @@ fn conn_limit(cn: Conn) -> Int {
 fn sweep_idle(ep: Int, conns: {Int: Conn}) {
     let now = now_ms()
     for fd in keys(conns) {
-        if has(conns, fd) && now - conns[fd].last > conn_limit(conns[fd]) {
+        if fd >= 0 && has(conns, fd) && now - conns[fd].last > conn_limit(conns[fd]) {
             conn_close(ep, conns, fd)
         }
     }
@@ -257,6 +290,7 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
     let ep = ev_new()
     ev_add(ep, srv, EV_IN)
     let conns: {Int: Conn} = {}
+    conns[-1] = Conn { buf: "", out: "", off: 0, last: 0, writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0, big: false }
     var ticks = 0
     while true {
         let fd = ev_wait(ep, 1000)
@@ -273,12 +307,12 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
                 if c < 0 {
                     break
                 }
-                if len(conns) >= SRV_MAX_CONNS {
+                if len(conns) > SRV_MAX_CONNS {
                     tcp_write_nb(c, http_text(503, "server busy"), 0)
                     tcp_close(c)
                     continue
                 }
-                conns[c] = Conn { buf: "", out: "", off: 0, last: now_ms(), writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0 }
+                conns[c] = Conn { buf: "", out: "", off: 0, last: now_ms(), writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0, big: false }
                 ev_add(ep, c, EV_IN)
             }
             continue

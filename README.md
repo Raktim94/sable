@@ -2,7 +2,12 @@
   <img src="assets/sable-logo.png" alt="Sable" width="520">
 </p>
 
-<h3 align="center">A native, self-contained language for fast, memory-lean, secure servers and web apps.</h3>
+<h1 align="center">Sable: a native programming language and compiler for fast, memory-lean, secure web servers</h1>
+
+<p align="center">
+  Statically typed &middot; garbage-collected &middot; compiles to a tiny static x86-64 Linux binary &middot; <b>no gcc, no libc, no linker</b> &middot;
+  runtime and standard library written in Sable itself
+</p>
 
 
 Statically typed, garbage-collected, non-null by default, with errors as values. The compiler turns `.sb` source directly into a
@@ -13,6 +18,18 @@ static x86-64 Linux executable. **No gcc, no linker, no libc, no C runtime**: th
 > including HTTP/JSON servers with keep-alive, and is tested against a reference interpreter on thousands of random programs.
 > Linux x86-64 only; no TLS, threads or database drivers yet. "Sable" is a working name and is not legally cleared.
 > See [Status](#status) and [Honest caveats](#honest-caveats) for what works and what does not.
+
+**Keywords:** Sable programming language, native compiler, self-contained compiler, no libc, static ELF binary, x86-64 assembler written from scratch,
+garbage collector, memory-safe web server language, HTTP server, JSON API, epoll, errors as values, generics, closures, self-hosting compiler.
+
+## Why Sable?
+
+- **Tiny, dependency-free binaries.** `hello world` is a 13 KB static executable. The compiler contains its own x86-64 assembler and ELF writer, so there is no gcc, no linker and no libc to install, patch or audit.
+- **Memory-lean.** A precise mark-sweep garbage collector with 16-byte object headers and size-class heaps: a 1M-object linked list takes 31 MB.
+- **Secure by default.** Non-null types, bounds-checked arrays and strings, overflow and divide-by-zero panics, results you cannot ignore, HTML escaping in server-side rendering, seeded hash maps, and a web stack built with request-smuggling, slow-client and injection defences ([threat model](docs/security-threat-model.md)).
+- **Batteries for web services.** HTTP/1.1 keep-alive server on epoll (about 299k requests/s on the test machine), JSON, HTTP client, sessions and signed cookies, SHA-256/HMAC, logging, a test runner, formatter and language server.
+- **Small and readable.** Errors are values (`T!` with `?`), enums with exhaustive `match`, generics, closures, string interpolation. See the [15-minute tour](docs/tour.md).
+- **Becoming self-hosted.** The lexer and parser are already written in Sable and produce exactly the same tokens and syntax trees as the Go bootstrap compiler on every source file in this repository ([progress](docs/selfhost.md)).
 
 ```text
 import "std/http"
@@ -94,15 +111,30 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 
 | Area | State |
 |---|---|
-| Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run) |
+| Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run); lexer + parser also exist in Sable |
 | x86-64 backend + runtime | working, unoptimised (stack-slot code, no register allocation) |
 | Traits / `impl` blocks, sized ints, tuples, modules/visibility | not started (functions + method-call syntax cover most uses) |
 | Threads, TLS, streaming/SSE, database drivers | not started (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |
-| Language server, package manager, editor plugins | not started (a TextMate grammar is in `editors/`) |
+| Language server, editor plugins | basic LSP (diagnostics) and a VS Code grammar; no hover/completion yet. No package manager |
+| Self-hosting (compiler written in Sable) | lexer and parser done and verified against the Go ones; checker, code generator, assembler next ([plan](docs/selfhost.md)) |
 
 The full ordered plan (about 100 items) is in [docs/TODO.md](docs/TODO.md); detailed status in [docs/STATUS.md](docs/STATUS.md).
+
+## FAQ
+
+**What is Sable?** A statically typed, garbage-collected programming language with its own compiler that produces static x86-64 Linux executables without gcc, libc or a linker. It targets web servers, JSON APIs, CLIs and server-rendered sites.
+
+**How is it different from Go, Rust or Zig?** Sable's whole toolchain (assembler, ELF writer, runtime, GC, HTTP stack) is in this repository and the runtime is written in Sable. It is much younger and smaller: no threads, TLS or database drivers yet, and slower generated code than Go or C (no register allocation).
+
+**Is it production-ready?** Not yet. It is usable for small services, tools and static sites, has a large automated test suite and differential tests against reference models, but has had no external security audit. See [Honest caveats](#honest-caveats).
+
+**Can I use HTTPS?** Terminate TLS at a reverse proxy or tunnel (Caddy, nginx, Cloudflare Tunnel). Sable has no TLS implementation yet.
+
+**Which platforms?** Linux x86-64 only today.
+
+**Is the compiler written in Sable?** Partly, on the way to fully: the lexer and parser are, and are tested against the Go versions. The rest of the compiler is still Go ([plan](docs/selfhost.md)).
 
 ## Documentation
 

@@ -307,6 +307,9 @@ the proxy closes first and never reuses a connection this server already dropped
 
     const SRV_MAX_CONNS = 10000
     const SRV_MAX_REQ = 1048576
+    const SRV_MAX_BIG = 64
+        at most this many connections per worker may be receiving a request body larger than 64 KiB at once, which bounds
+        request-buffer memory to about 64 MiB + 10,000 small buffers
     const SRV_IDLE_MS = 15000
     const SRV_KEEPALIVE_MS = 120000
     const EV_IN = 1
@@ -315,6 +318,8 @@ the proxy closes first and never reuses a connection this server already dropped
     fn pending_need(buf: String) -> Int
         pending_need: total bytes of the request being received once its headers are complete, else 0.
     fn last3(s: String) -> String
+    fn big_adjust(conns:
+        The count of connections holding a big pending body lives in conns[-1].plen (a bookkeeping entry, never a socket).
     fn serve(port: Int, workers: Int, h: fn(String) -> String)
 
 ## std/session

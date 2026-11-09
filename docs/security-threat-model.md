@@ -23,3 +23,6 @@ A client sending a request one byte at a time made the server re-join and re-sca
 
 ## HTTP client (std/httpc) hardening
 Chunked decoding copied the remaining body once per chunk (a malicious server sending many tiny chunks made it quadratic) - now linear via `index_from`. The response buffer is joined once instead of re-concatenated per read. A body shorter than its `Content-Length` now fails instead of being silently accepted (truncation), and an empty chunk-size line is an error.
+
+## Request-buffer memory bound (std/serve)
+At most 64 connections per worker may be receiving a body larger than 64 KiB at once (further ones get 503), so request buffers are bounded by about 64 MiB plus small per-connection buffers instead of 10,000 x 1 MiB. Test: `TestBigBodyBudget`.
