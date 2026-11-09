@@ -20,3 +20,6 @@ Still true: no TLS, no external audit, no stack canaries, `s = s + x` loops are 
 
 ## Slow-client CPU amplification (fixed)
 A client sending a request one byte at a time made the server re-join and re-scan the whole buffer on every read (quadratic CPU: 20 trickling connections cost ~2.4 s of worker CPU for 1.2 MB). `std/serve` now keeps arriving chunks in a list and checks only the last 3 bytes for the header terminator, joining once the request is complete (user CPU down about 6x in the same probe). Slow clients are still cut off after 15 s. Test: `TestTrickledRequests`.
+
+## HTTP client (std/httpc) hardening
+Chunked decoding copied the remaining body once per chunk (a malicious server sending many tiny chunks made it quadratic) - now linear via `index_from`. The response buffer is joined once instead of re-concatenated per read. A body shorter than its `Content-Length` now fails instead of being silently accepted (truncation), and an empty chunk-size line is an error.

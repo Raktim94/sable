@@ -2,4 +2,6 @@ https is not supported (Sable has no TLS client); use http:// to a local proxy t
 ftp refused
 malformed HTTP response
 bad chunk size
+truncated response: got 3 of 10 bytes
+bad chunk size
 httpc ok

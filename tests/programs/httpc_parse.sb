@@ -21,5 +21,13 @@ fn main() -> Unit! {
     assert_eq(c.body, "hello world")
     if let x = parse_response("garbage") { println(x.status) } else e { println(err_msg(e)) }
     if let x = http_decode_chunked("zz\r\nabc") { println(x) } else e { println(err_msg(e)) }
+    if let x = parse_response("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc") { println(x.body) } else e { println(err_msg(e)) }
+    if let x = http_decode_chunked("\r\nabc") { println(x) } else e { println(err_msg(e)) }
+    let many: [String] = []
+    for i in 0..3000 {
+        many.push("1\r\nx\r\n")
+    }
+    let big = http_decode_chunked(join_strings(many, "") + "0\r\n\r\n")?
+    assert_eq(len(big), 3000)
     println("httpc ok")
 }

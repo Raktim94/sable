@@ -66,14 +66,17 @@ fn http_decode_chunked(raw: String) -> String! {
     let out: [String] = []
     var i = 0
     while true {
-        let e = index_of(substr(raw, i, len(raw) - i), "\r\n")
+        let e = index_from(raw, "\r\n", i)
         if e < 0 {
             return fail("bad chunked body")
         }
-        var sizeText = substr(raw, i, e)
+        var sizeText = substr(raw, i, e - i)
         let semi = index_of(sizeText, ";")
         if semi >= 0 {
             sizeText = substr(sizeText, 0, semi)
+        }
+        if len(sizeText) == 0 {
+            return fail("bad chunk size")
         }
         var size = 0
         for k in 0..len(sizeText) {
@@ -84,7 +87,7 @@ fn http_decode_chunked(raw: String) -> String! {
             }
             size = size * 16 + d
         }
-        i += e + 2
+        i = e + 2
         if size == 0 {
             return join_strings(out, "")
         }
@@ -118,7 +121,10 @@ fn parse_response(raw: String) -> Response! {
         body = http_decode_chunked(body)?
     } else {
         let cl = http_header(probe, "content-length")
-        if is_int(cl) && parse_int(cl) >= 0 && parse_int(cl) < len(body) {
+        if is_int(cl) && parse_int(cl) >= 0 {
+            if parse_int(cl) > len(body) {
+                return fail("truncated response: got ${len(body)} of ${cl} bytes")
+            }
             body = substr(body, 0, parse_int(cl))
         }
     }
@@ -142,15 +148,18 @@ fn http_request(method: String, url: String, headers: String, body: String) -> R
         req = req + headers + "\r\n"
     }
     tcp_write(fd, req + "\r\n" + body)
-    var raw = ""
-    while len(raw) < HTTPC_MAX_BODY {
+    let chunks: [String] = []
+    var got = 0
+    while got < HTTPC_MAX_BODY {
         let part = tcp_read(fd)
         if len(part) == 0 {
             break
         }
-        raw = raw + part
+        chunks.push(part)
+        got += len(part)
     }
     tcp_close(fd)
+    let raw = join_strings(chunks, "")
     if len(raw) == 0 {
         return fail("no response from ${u.host}:${u.port}")
     }
