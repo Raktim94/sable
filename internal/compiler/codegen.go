@@ -5,6 +5,23 @@ import (
 	"strings"
 )
 
+// State block (see rt/core.sb): word 0 = shadow-stack top, word 1 = debug frame top.
+const (
+	stTop = "[rip + sable_rt_state]"
+	stDbg = "[rip + sable_rt_state + 8]"
+)
+
+func isRT(file string) bool { return strings.HasPrefix(file, "rt/") }
+
+// symName is the assembler symbol of a function. Runtime functions named rt_x
+// are exported as sable_x so generated code can call them by fixed names.
+func symName(fn *FuncDecl) string {
+	if isRT(fn.File) && strings.HasPrefix(fn.Name, "rt_") {
+		return "sable_" + strings.TrimPrefix(fn.Name, "rt_")
+	}
+	return "sable_fn_" + fn.Name
+}
+
 // Object layout (must match runtime/sable_rt.c):
 //
 //	[0]  next   (all-objects list)
@@ -12,7 +29,7 @@ import (
 //	[16] n      (field count or string byte length)
 //	[24] refmask (bit i set => field i is a GC pointer)
 //	[32] payload (fields: 8 bytes each, or string bytes)
-const objHeader = 32
+const objHeader = 16 // struct-like objects: word0 (kind|mark|n), word1 (pointer mask), fields from +16
 
 var argRegs = []string{"rdi", "rsi", "rdx", "rcx", "r8", "r9"}
 
@@ -71,25 +88,28 @@ func GenerateOpts(f *File, o Options) string {
 	}
 	mf := 0
 	for _, fn := range f.Funcs {
-		if fn.Name == "main" && fn.RetTy.Kind == TResult {
+		if fn.Name == "main" && !isRT(fn.File) && fn.RetTy.Kind == TResult {
 			mf = 1
 		}
 	}
-	fmt.Fprintf(&g.out, "\t.data\n\t.balign 8\n\t.globl sable_main_fallible\nsable_main_fallible:\n\t.quad %d\n\t.text\n", mf)
 	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n\t.globl sable_divzero_trap\nsable_divzero_trap:\n\tcall sable_panic_divzero\n")
+	// Process entry: no libc. rt_start(argc, argv) never returns (it exits via syscall).
+	fmt.Fprintf(&g.out, "\t.globl _start\n_start:\n\txor ebp, ebp\n\tmov rdi, QWORD PTR [rsp]\n\tlea rsi, [rsp + 8]\n\tand rsp, -16\n"+
+		"\tlea rax, [rip + .Ldbgfile]\n\tmov QWORD PTR [rip + sable_rt_state + 16], rax\n\tmov QWORD PTR [rip + sable_rt_state + 32], %d\n\tcall sable_start\n\tud2\n", mf)
 	g.out.WriteString("\t.section .rodata\n\t.balign 8\n")
 	for i, n := range g.dbgNames {
 		fmt.Fprintf(&g.out, ".Ldbgname%d:\n\t.asciz %q\n", i, n)
 	}
-	fmt.Fprintf(&g.out, ".Ldbgfile:\n\t.asciz %q\n\t.data\n\t.balign 8\n\t.globl sable_dbg_file\nsable_dbg_file:\n\t.quad .Ldbgfile\n\t.section .rodata\n\t.balign 8\n", g.opts.File)
+	fmt.Fprintf(&g.out, ".Ldbgfile:\n\t.asciz %q\n\t.balign 8\n", g.opts.File)
 	for i, s := range g.strList {
-		fmt.Fprintf(&g.out, ".Lstr%d:\n\t.quad 0\n\t.long 1\n\t.long 2\n\t.quad %d\n\t.quad 0\n", i, len(s))
+		// static string: word0 = kind 3 | length << 8, bytes follow at +8
+		fmt.Fprintf(&g.out, ".Lstr%d:\n\t.quad %d\n", i, len(s)<<8|3)
 		if len(s) > 0 {
 			fmt.Fprintf(&g.out, "\t.byte %s\n", byteList(s))
 		}
 		g.out.WriteString("\t.balign 8\n")
 	}
-	g.out.WriteString("\t.section .note.GNU-stack,\"\",@progbits\n")
+	g.out.WriteString("\t.bss\n\t.balign 4096\n\t.globl sable_rt_state\nsable_rt_state:\n\t.zero 8192\n")
 	return g.out.String()
 }
 
@@ -152,7 +172,7 @@ func (f *fgen) load(s slot, reg string) {
 func (g *gen) genFunc(fn *FuncDecl) {
 	g.nfunc++
 	f := &fgen{g: g, fn: fn, id: g.nfunc, slots: map[*Symbol]slot{}, dbg: -1}
-	if g.opts.Debug {
+	if g.opts.Debug && !isRT(fn.File) {
 		f.dbg = f.newSlot(false).idx
 		f.newSlot(false)
 		f.newSlot(false)
@@ -171,21 +191,21 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	retL := fmt.Sprintf(".Lf%d_ret", f.id)
 
 	var o strings.Builder
-	fmt.Fprintf(&o, "\t.globl sable_fn_%s\nsable_fn_%s:\n", fn.Name, fn.Name)
+	fmt.Fprintf(&o, "\t.globl %s\n%s:\n", symName(fn), symName(fn))
 	fmt.Fprintf(&o, "\tpush rbp\n\tmov rbp, rsp\n\tsub rsp, .Lf%d_sz\n", f.id)
 	if f.dbg >= 0 {
 		k := f.dbg
-		fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_dbg_top]\n\tmov QWORD PTR [rbp - %d], rax\n", 8*(k+3))
+		fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_rt_state + 8]\n\tmov QWORD PTR [rbp - %d], rax\n", 8*(k+3))
 		fmt.Fprintf(&o, "\tlea rax, [rip + .Ldbgname%d]\n\tmov QWORD PTR [rbp - %d], rax\n", len(g.dbgNames)-1, 8*(k+2))
-		fmt.Fprintf(&o, "\tmov QWORD PTR [rbp - %d], 0\n\tlea rax, [rbp - %d]\n\tmov QWORD PTR [rip + sable_dbg_top], rax\n", 8*(k+1), 8*(k+3))
+		fmt.Fprintf(&o, "\tmov QWORD PTR [rbp - %d], 0\n\tlea rax, [rbp - %d]\n\tmov QWORD PTR [rip + sable_rt_state + 8], rax\n", 8*(k+1), 8*(k+3))
 	}
 	if f.nr > 0 { // only functions that hold GC pointers need a shadow-stack frame
-		fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_top]\n\tmov QWORD PTR [rbp - .Lf%d_b], rax\n", f.id)
+		fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_rt_state]\n\tmov QWORD PTR [rbp - .Lf%d_b], rax\n", f.id)
 		fmt.Fprintf(&o, "\tmov QWORD PTR [rbp - .Lf%d_b + 8], %d\n", f.id, f.nr)
 		for i := 0; i < f.nr; i++ {
 			fmt.Fprintf(&o, "\tmov QWORD PTR [rbp + (%d - .Lf%d_ro)], 0\n", 8*i, f.id)
 		}
-		fmt.Fprintf(&o, "\tlea rax, [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rax\n", f.id)
+		fmt.Fprintf(&o, "\tlea rax, [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_rt_state], rax\n", f.id)
 	}
 	for i, s := range paramSlots {
 		fmt.Fprintf(&o, "\tmov %s, %s\n", f.mem(s), argRegs[i])
@@ -195,10 +215,10 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	// proven to return by the checker, so rax is unspecified here.
 	fmt.Fprintf(&o, "%s:\n", retL)
 	if f.nr > 0 {
-		fmt.Fprintf(&o, "\tmov rcx, QWORD PTR [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rcx\n", f.id)
+		fmt.Fprintf(&o, "\tmov rcx, QWORD PTR [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_rt_state], rcx\n", f.id)
 	}
 	if f.dbg >= 0 {
-		fmt.Fprintf(&o, "\tmov rcx, QWORD PTR [rbp - %d]\n\tmov QWORD PTR [rip + sable_dbg_top], rcx\n", 8*(f.dbg+3))
+		fmt.Fprintf(&o, "\tmov rcx, QWORD PTR [rbp - %d]\n\tmov QWORD PTR [rip + sable_rt_state + 8], rcx\n", 8*(f.dbg+3))
 	}
 	o.WriteString("\tleave\n\tret\n")
 	ro := 8*f.np + 8*f.nr
@@ -610,7 +630,7 @@ func (f *fgen) genCall(x *Call) {
 		return
 	}
 	done := f.passArgs(x.Args)
-	f.emit("call sable_fn_%s", x.Name)
+	f.emit("call %s", symName(x.Fn))
 	done()
 }
 
@@ -643,6 +663,10 @@ func (f *fgen) passArgs(args []Expr) (done func()) {
 }
 
 func (f *fgen) genBuiltin(x *Call) {
+	if _, ok := intrinsics[x.Builtin]; ok && x.Fn == nil {
+		f.genIntrinsic(x)
+		return
+	}
 	switch x.Builtin {
 	case "print", "println":
 		a := x.Args[0]
@@ -845,4 +869,45 @@ func peephole(text string) string {
 		out = append(out, ln)
 	}
 	return strings.Join(out, "\n")
+}
+
+// genIntrinsic emits the few instructions behind a runtime-only intrinsic.
+func (f *fgen) genIntrinsic(x *Call) {
+	if len(x.Args) > 0 {
+		done := f.passArgs(x.Args)
+		defer done()
+	}
+	switch x.Builtin {
+	case "peek":
+		f.emit("mov rax, QWORD PTR [rdi]")
+	case "poke":
+		f.emit("mov QWORD PTR [rdi], rsi")
+	case "peek8":
+		f.emit("movzx eax, BYTE PTR [rdi]")
+	case "poke8":
+		f.emit("mov BYTE PTR [rdi], sil")
+	case "sys": // (n, a1..a5): Linux x86-64 syscall ABI
+		f.emit("mov rax, rdi")
+		f.emit("mov rdi, rsi")
+		f.emit("mov rsi, rdx")
+		f.emit("mov rdx, rcx")
+		f.emit("mov r10, r8")
+		f.emit("mov r8, r9")
+		f.emit("syscall")
+	case "mmap_anon":
+		f.emit("mov rsi, rdi")
+		f.emit("xor edi, edi")
+		f.emit("mov edx, 3")
+		f.emit("mov r10d, 34")
+		f.emit("mov r8, -1")
+		f.emit("xor r9d, r9d")
+		f.emit("mov eax, 9")
+		f.emit("syscall")
+	case "state_addr":
+		f.emit("lea rax, [rip + sable_rt_state]")
+	case "call_main":
+		f.emit("call sable_fn_main")
+	case "str_addr", "to_str":
+		f.emit("mov rax, rdi")
+	}
 }

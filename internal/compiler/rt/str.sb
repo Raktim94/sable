@@ -1,0 +1,276 @@
+// Strings, results/errors and printing. A string object is word0 (kind|n<<8) followed by n bytes.
+
+fn new_str_raw(n: Int) -> Int {
+    let p = alloc_cell(8 + n)
+    poke(p, K_STRING | (n << 8))
+    p
+}
+
+fn new_str_from(src: Int, n: Int) -> Int {
+    let p = new_str_raw(n)
+    memcpy(p + 8, src, n)
+    p
+}
+
+fn slen(s: Int) -> Int = peek(s) >> 8
+
+fn rt_str_len(s: Int) -> Int = peek(s) >> 8
+
+fn rt_str_concat(a: Int, b: Int) -> Int {
+    let na = slen(a)
+    let nb = slen(b)
+    let p = new_str_raw(na + nb)
+    memcpy(p + 8, a + 8, na)
+    memcpy(p + 8 + na, b + 8, nb)
+    p
+}
+
+fn rt_str_eq(a: Int, b: Int) -> Int {
+    if slen(a) != slen(b) {
+        return 0
+    }
+    if memeq(a + 8, b + 8, slen(a)) {
+        return 1
+    }
+    0
+}
+
+fn rt_str_from_int(v: Int) -> Int {
+    let b = state_addr() + ST_SCRATCH + SC_NUM
+    let n = itoa(v, b)
+    new_str_from(b, n)
+}
+
+fn rt_str_from_bool(v: Int) -> Int {
+    if v != 0 {
+        return new_str_from(str_addr("true") + 8, 4)
+    }
+    new_str_from(str_addr("false") + 8, 5)
+}
+
+fn rt_chr(c: Int) -> Int {
+    let p = new_str_raw(1)
+    poke8(p + 8, c & 255)
+    p
+}
+
+fn rt_to_lower(s: Int) -> Int {
+    let n = slen(s)
+    let p = new_str_raw(n)
+    var i = 0
+    while i < n {
+        var c = peek8(s + 8 + i)
+        if c >= 65 && c <= 90 {
+            c += 32
+        }
+        poke8(p + 8 + i, c)
+        i += 1
+    }
+    p
+}
+
+fn rt_substr(s: Int, start: Int, n: Int) -> Int {
+    let sn = slen(s)
+    if start < 0 || n < 0 || start > sn || n > sn - start {
+        rt_die(101, "substr out of range")
+    }
+    new_str_from(s + 8 + start, n)
+}
+
+fn rt_index_of(s: Int, sub: Int) -> Int {
+    let n = slen(s)
+    let m = slen(sub)
+    if m == 0 {
+        return 0
+    }
+    var i = 0
+    while i + m <= n {
+        if memeq(s + 8 + i, sub + 8, m) {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+fn rt_starts_with(s: Int, p: Int) -> Int {
+    if slen(p) <= slen(s) && memeq(s + 8, p + 8, slen(p)) {
+        return 1
+    }
+    0
+}
+
+fn rt_char_at(s: Int, i: Int) -> Int {
+    if i < 0 || i >= slen(s) {
+        rt_oob(i, slen(s))
+    }
+    peek8(s + 8 + i)
+}
+
+fn rt_is_int(s: Int) -> Int {
+    let n = slen(s)
+    var i = 0
+    if n > 0 && peek8(s + 8) == 45 {
+        i = 1
+    }
+    if i == n || n - i > 18 {
+        return 0
+    }
+    while i < n {
+        let c = peek8(s + 8 + i)
+        if c < 48 || c > 57 {
+            return 0
+        }
+        i += 1
+    }
+    1
+}
+
+fn rt_parse_int(s: Int) -> Int {
+    if rt_is_int(s) == 0 {
+        return 0
+    }
+    let n = slen(s)
+    var neg = 0
+    var i = 0
+    if peek8(s + 8) == 45 {
+        neg = 1
+        i = 1
+    }
+    var v = 0
+    while i < n {
+        v = v * 10 + (peek8(s + 8 + i) - 48)
+        i += 1
+    }
+    if neg == 1 {
+        return -v
+    }
+    v
+}
+
+// html_escape: & < > " ' become entities; the SSR/SSG defence against HTML injection.
+fn rt_html_escape(s: Int) -> Int {
+    let n = slen(s)
+    var extra = 0
+    var i = 0
+    while i < n {
+        let c = peek8(s + 8 + i)
+        if c == 38 {
+            extra += 4
+        } else if c == 60 || c == 62 {
+            extra += 3
+        } else if c == 34 {
+            extra += 5
+        } else if c == 39 {
+            extra += 4
+        }
+        i += 1
+    }
+    let p = new_str_raw(n + extra)
+    var d = p + 8
+    i = 0
+    while i < n {
+        let c = peek8(s + 8 + i)
+        if c == 38 {
+            d = put(d, "&amp;")
+        } else if c == 60 {
+            d = put(d, "&lt;")
+        } else if c == 62 {
+            d = put(d, "&gt;")
+        } else if c == 34 {
+            d = put(d, "&quot;")
+        } else if c == 39 {
+            d = put(d, "&#39;")
+        } else {
+            poke8(d, c)
+            d += 1
+        }
+        i += 1
+    }
+    p
+}
+
+fn put(d: Int, lit: String) -> Int {
+    let n = slen(str_addr(lit))
+    memcpy(d, str_addr(lit) + 8, n)
+    d + n
+}
+
+// ---- printing (buffered; flushed at exit, on panic, and before blocking on the network) ----
+fn rt_print_int(v: Int) {
+    let b = state_addr() + ST_SCRATCH + SC_NUM
+    out_write(b, itoa(v, b))
+}
+
+fn rt_println_int(v: Int) {
+    rt_print_int(v)
+    out_str("\n")
+}
+
+fn rt_print_bool(v: Int) {
+    if v != 0 {
+        out_str("true")
+    } else {
+        out_str("false")
+    }
+}
+
+fn rt_println_bool(v: Int) {
+    rt_print_bool(v)
+    out_str("\n")
+}
+
+fn rt_print_str(s: Int) {
+    out_write(s + 8, slen(s))
+}
+
+fn rt_println_str(s: Int) {
+    out_write(s + 8, slen(s))
+    out_str("\n")
+}
+
+// ---- errors / results ----
+// Result object: struct fields [ok, value, error]; Error object: [message, trace, code].
+fn rt_result_alloc(mask: Int) -> Int {
+    let p = rt_alloc_struct(3, mask)
+    poke(p + 16, 1)
+    p
+}
+
+fn rt_fail_code(code: Int, msg: Int) -> Int {
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1)
+    let e = rt_alloc_struct(3, 3)
+    poke(e + 16, msg)
+    poke(e + 24, new_str_raw(0))
+    poke(e + 32, code)
+    let r = rt_alloc_struct(3, 4)
+    poke(r + 32, e)
+    gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+    r
+}
+
+fn rt_fail(msg: Int, unused: Int) -> Int = rt_fail_code(0, msg)
+
+fn rt_fail_err(e: Int) -> Int {
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1)
+    let r = rt_alloc_struct(3, 4)
+    poke(r + 32, e)
+    gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+    r
+}
+
+fn rt_err_msg(e: Int) -> Int = peek(e + 16)
+fn rt_err_trace_of(e: Int) -> Int = peek(e + 24)
+fn rt_err_code(e: Int) -> Int = peek(e + 32)
+
+// rt_err_add_trace appends "\n  at <loc>" to the error's trace (err and loc are rooted by the caller).
+fn rt_err_add_trace(err: Int, loc: Int) {
+    let old = peek(err + 24)
+    let on = slen(old)
+    let ln = slen(loc)
+    let s = new_str_raw(on + 6 + ln)
+    memcpy(s + 8, old + 8, on)
+    memcpy(s + 8 + on, str_addr("\n  at ") + 8, 6)
+    memcpy(s + 8 + on + 6, loc + 8, ln)
+    poke(err + 24, s)
+}

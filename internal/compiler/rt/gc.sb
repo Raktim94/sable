@@ -1,0 +1,316 @@
+// Heap and garbage collector. Precise, stop-the-world, non-moving mark-sweep.
+//
+// Layout v2 (all objects 16-byte aligned cells; no per-object malloc, no `next` pointer):
+//   word0: kind (3 bits) | mark (bit 3) | n << 8      kind 0 = free cell
+//   struct : word1 = pointer mask, fields at +16 (8 bytes each)
+//   string : bytes at +8 (n = length), no NUL
+//   array  : word1 = elements-are-pointers, word2 = len, word3 = buffer object (raw)
+//   raw    : bytes at +8 (n = byte size), used for array buffers
+// Small objects (<= 256 B) live in 256 KiB mmap'd blocks, one block family per 16-byte size class,
+// bump-allocated and recycled through per-class free lists rebuilt by each sweep. Larger objects
+// get their own mmap region, tracked in a table. Roots: shadow-stack frames linked from ST_TOP.
+
+fn class_of(total: Int) -> Int = (total + 15) / 16
+
+fn grow_table(tab_off: Int, cap_off: Int, count: Int, rec: Int) {
+    var cap = gget(cap_off)
+    if count == cap {
+        var ncap = cap * 2
+        if ncap == 0 {
+            ncap = 64
+        }
+        let nt = os_map(ncap * rec)
+        let old = gget(tab_off)
+        if old != 0 {
+            memcpy(nt, old, count * rec)
+            sys(11, old, cap * rec, 0, 0, 0)
+        }
+        gset(tab_off, nt)
+        gset(cap_off, ncap)
+    }
+}
+
+fn new_block(cls: Int) -> Int {
+    let nb = gget(ST_NBLK)
+    grow_table(ST_BLKTAB, ST_BLKCAP, nb, 32)
+    let rec = gget(ST_BLKTAB) + nb * 32
+    let size = cls * 16
+    poke(rec, os_map(BLOCK_BYTES))
+    poke(rec + 8, size)
+    poke(rec + 16, BLOCK_BYTES / size)
+    poke(rec + 24, 0)
+    gset(ST_NBLK, nb + 1)
+    gset(ST_CURBLK + 8 * cls, nb + 1)
+    rec
+}
+
+fn alloc_large(size: Int) -> Int {
+    let n = gget(ST_NLARGE)
+    grow_table(ST_LARGE, ST_LARGECAP, n, 16)
+    let p = os_map(size)
+    let ent = gget(ST_LARGE) + n * 16
+    poke(ent, p)
+    poke(ent + 8, size)
+    gset(ST_NLARGE, n + 1)
+    p
+}
+
+// alloc_cell returns zeroed memory for an object of `total` bytes (header included). The caller
+// must write word0 before the next allocation. May run a collection first.
+fn alloc_cell(total: Int) -> Int {
+    if gget(ST_INHIBIT) == 0 {
+        if gget(ST_STRESS) != 0 || gget(ST_SINCE) >= gget(ST_THRESH) {
+            rt_gc_collect()
+        }
+    }
+    let cls = class_of(total)
+    var size = 0
+    var p = 0
+    if cls <= 16 {
+        size = cls * 16
+        let head = gget(ST_FREELIST + 8 * cls)
+        if head != 0 {
+            gset(ST_FREELIST + 8 * cls, peek(head + 8))
+            zero(head, size)
+            p = head
+        } else {
+            let bi = gget(ST_CURBLK + 8 * cls)
+            var rec = 0
+            if bi != 0 {
+                rec = gget(ST_BLKTAB) + (bi - 1) * 32
+            }
+            if rec == 0 || peek(rec + 24) == peek(rec + 16) {
+                rec = new_block(cls)
+            }
+            let used = peek(rec + 24)
+            p = peek(rec) + used * size
+            poke(rec + 24, used + 1)
+        }
+    } else {
+        size = (total + 4095) & -4096
+        p = alloc_large(size)
+    }
+    gset(ST_LIVE_BYTES, gget(ST_LIVE_BYTES) + size)
+    gset(ST_SINCE, gget(ST_SINCE) + size)
+    gset(ST_TOTAL, gget(ST_TOTAL) + size)
+    gset(ST_LIVE_OBJS, gget(ST_LIVE_OBJS) + 1)
+    p
+}
+
+fn mpush(o: Int) {
+    let sp = gget(ST_MSP)
+    if sp == gget(ST_MCAP) {
+        var ncap = sp * 2
+        if ncap == 0 {
+            ncap = 4096
+        }
+        let nt = os_map(ncap * 8)
+        let old = gget(ST_MSTACK)
+        if old != 0 {
+            memcpy(nt, old, sp * 8)
+            sys(11, old, sp * 8, 0, 0, 0)
+        }
+        gset(ST_MSTACK, nt)
+        gset(ST_MCAP, ncap)
+    }
+    poke(gget(ST_MSTACK) + sp * 8, o)
+    gset(ST_MSP, sp + 1)
+}
+
+fn mark(o: Int) {
+    if o == 0 {
+        return
+    }
+    let w = peek(o)
+    let k = w & 7
+    if k == K_STATIC || (w & 8) != 0 {
+        return
+    }
+    poke(o, w | 8)
+    if k == K_STRUCT || k == K_ARRAY {
+        mpush(o)
+    }
+}
+
+fn drain() {
+    while gget(ST_MSP) > 0 {
+        let sp = gget(ST_MSP) - 1
+        gset(ST_MSP, sp)
+        let o = peek(gget(ST_MSTACK) + sp * 8)
+        let w = peek(o)
+        if (w & 7) == K_STRUCT {
+            let n = w >> 8
+            let mask = peek(o + 8)
+            var i = 0
+            while i < n {
+                if ((mask >> i) & 1) != 0 {
+                    mark(peek(o + 16 + 8 * i))
+                }
+                i += 1
+            }
+        } else {
+            let buf = peek(o + 24)
+            if buf != 0 {
+                mark(buf)
+                if peek(o + 8) != 0 {
+                    let n = peek(o + 16)
+                    var i = 0
+                    while i < n {
+                        mark(peek(buf + 8 + 8 * i))
+                        i += 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn push_free(cls: Int, p: Int) {
+    poke(p + 8, gget(ST_FREELIST + 8 * cls))
+    gset(ST_FREELIST + 8 * cls, p)
+}
+
+fn sweep() {
+    var c = 1
+    while c <= 16 {
+        gset(ST_FREELIST + 8 * c, 0)
+        c += 1
+    }
+    let nb = gget(ST_NBLK)
+    var b = 0
+    while b < nb {
+        let rec = gget(ST_BLKTAB) + b * 32
+        let base = peek(rec)
+        let size = peek(rec + 8)
+        let used = peek(rec + 24)
+        let cls = size / 16
+        var i = used - 1 // descending, so low addresses end up at the head of each free list
+        while i >= 0 {
+            let p = base + i * size
+            let w = peek(p)
+            if w == 0 {
+                push_free(cls, p)
+            } else if (w & 8) != 0 {
+                poke(p, w & -9)
+            } else {
+                poke(p, 0)
+                gset(ST_LIVE_BYTES, gget(ST_LIVE_BYTES) - size)
+                gset(ST_LIVE_OBJS, gget(ST_LIVE_OBJS) - 1)
+                gset(ST_FREED, gget(ST_FREED) + 1)
+                push_free(cls, p)
+            }
+            i -= 1
+        }
+        b += 1
+    }
+    // large objects: unmark survivors, unmap the rest, compact the table
+    let nl = gget(ST_NLARGE)
+    var keep = 0
+    var j = 0
+    while j < nl {
+        let ent = gget(ST_LARGE) + j * 16
+        let p = peek(ent)
+        let size = peek(ent + 8)
+        let w = peek(p)
+        if (w & 8) != 0 {
+            poke(p, w & -9)
+            let dst = gget(ST_LARGE) + keep * 16
+            poke(dst, p)
+            poke(dst + 8, size)
+            keep += 1
+        } else {
+            gset(ST_LIVE_BYTES, gget(ST_LIVE_BYTES) - size)
+            gset(ST_LIVE_OBJS, gget(ST_LIVE_OBJS) - 1)
+            gset(ST_FREED, gget(ST_FREED) + 1)
+            sys(11, p, size, 0, 0, 0)
+        }
+        j += 1
+    }
+    gset(ST_NLARGE, keep)
+}
+
+fn rt_gc_collect() {
+    gset(ST_CYCLES, gget(ST_CYCLES) + 1)
+    var f = gget(ST_TOP)
+    while f != 0 {
+        let n = peek(f + 8)
+        var i = 0
+        while i < n {
+            mark(peek(f + 16 + 8 * i))
+            i += 1
+        }
+        f = peek(f)
+    }
+    drain()
+    sweep()
+    gset(ST_SINCE, 0)
+    var t = gget(ST_LIVE_BYTES) * 2
+    if t < MIN_THRESH {
+        t = MIN_THRESH
+    }
+    gset(ST_THRESH, t)
+}
+
+fn rt_heap_objects() -> Int = gget(ST_LIVE_OBJS)
+fn rt_heap_bytes() -> Int = gget(ST_LIVE_BYTES)
+fn rt_gc_cycles() -> Int = gget(ST_CYCLES)
+
+fn rt_alloc_struct(n: Int, mask: Int) -> Int {
+    let p = alloc_cell(16 + 8 * n)
+    poke(p, K_STRUCT | (n << 8))
+    poke(p + 8, mask)
+    p
+}
+
+// ---- arrays: header cell + separate raw buffer so push never moves the array ----
+fn rt_arr_new() -> Int {
+    let p = alloc_cell(32)
+    poke(p, K_ARRAY)
+    p
+}
+
+fn rt_arr_push(a: Int, v: Int, isref: Int) {
+    if isref != 0 {
+        poke(a + 8, 1)
+    }
+    let n = peek(a + 16)
+    let buf = peek(a + 24)
+    var cap = 0
+    if buf != 0 {
+        cap = (peek(buf) >> 8) / 8
+    }
+    if n == cap {
+        var ncap = cap * 2
+        if ncap == 0 {
+            ncap = 4
+        }
+        gset(ST_INHIBIT, gget(ST_INHIBIT) + 1) // `a` and its old buffer stay reachable; no GC mid-grow
+        let nb = alloc_cell(8 + ncap * 8)
+        gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+        poke(nb, K_RAW | ((ncap * 8) << 8))
+        if buf != 0 {
+            memcpy(nb + 8, buf + 8, n * 8)
+        }
+        poke(a + 24, nb)
+    }
+    poke(peek(a + 24) + 8 + n * 8, v)
+    poke(a + 16, n + 1)
+}
+
+fn rt_arr_get(a: Int, i: Int) -> Int {
+    let n = peek(a + 16)
+    if i < 0 || i >= n {
+        rt_oob(i, n)
+    }
+    peek(peek(a + 24) + 8 + i * 8)
+}
+
+fn rt_arr_set(a: Int, i: Int, v: Int) {
+    let n = peek(a + 16)
+    if i < 0 || i >= n {
+        rt_oob(i, n)
+    }
+    poke(peek(a + 24) + 8 + i * 8, v)
+}
+
+fn rt_arr_len(a: Int) -> Int = peek(a + 16)

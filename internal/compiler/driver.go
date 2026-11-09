@@ -10,11 +10,11 @@ import (
 	"strings"
 )
 
-//go:embed runtime/sable_rt.c
-var runtimeC string
-
 //go:embed std/*.sb
 var stdFS embed.FS
+
+//go:embed rt/*.sb
+var rtFS embed.FS
 
 // loadAll parses file and, recursively, everything it imports. Imports named
 // "std/x" come from the embedded standard library; others are paths relative
@@ -75,6 +75,12 @@ func Frontend(file, src string) (*File, *Diagnostics) {
 	ds := &Diagnostics{File: file}
 	ast := &File{}
 	loadAll(file, src, map[string]bool{file: true}, ds, ast, true)
+	if ents, err := rtFS.ReadDir("rt"); err == nil { // the runtime is part of every program
+		for _, e := range ents {
+			b, _ := rtFS.ReadFile("rt/" + e.Name())
+			loadAll("rt/"+e.Name(), string(b), map[string]bool{}, ds, ast, false)
+		}
+	}
 	if !ds.HasErrors() {
 		Check(ast, ds)
 	}
@@ -112,20 +118,12 @@ func BuildOpts(file, src, out string, opt string, o Options) (*Diagnostics, erro
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	sPath, cPath := filepath.Join(dir, "prog.s"), filepath.Join(dir, "sable_rt.c")
+	sPath := filepath.Join(dir, "prog.s")
 	if err := os.WriteFile(sPath, []byte(asm), 0o600); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(cPath, []byte(runtimeC), 0o600); err != nil {
-		return nil, err
-	}
-	if opt == "" {
-		opt = "-O2"
-	}
-	// Hardened by default: stack protector, fortified libc calls, PIE with full
-	// RELRO and immediate binding, non-executable stack.
-	cmd := exec.Command("gcc", opt, "-Wall", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2",
-		"-fPIE", "-pie", "-Wl,-z,relro,-z,now,-z,noexecstack", "-o", out, sPath, cPath)
+	// Step 1 of ADR 0005: no libc and no C runtime; gcc is still the assembler/linker driver.
+	cmd := exec.Command("gcc", "-nostdlib", "-static", "-Wl,-z,noexecstack", "-o", out, sPath)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("native toolchain failed (this is a compiler bug, please report):\n%s", b)
 	}

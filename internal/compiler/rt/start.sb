@@ -1,0 +1,74 @@
+// Process start-up and shutdown (called from the generated `_start`).
+
+fn rt_start(argc: Int, argv: Int) {
+    gset(ST_ENV, argv + 8 * (argc + 1))
+    gset(ST_OUTBUF, os_map(OUTBUF_LEN))
+    gset(ST_RDBUF, os_map(RDBUF_LEN))
+    gset(ST_THRESH, MIN_THRESH)
+    gset(ST_STRESS, env_flag("SABLE_GC_STRESS"))
+    gset(ST_STATS, env_flag("SABLE_GC_STATS"))
+    let t = env_lookup(str_addr("SABLE_GC_THRESHOLD") + 8, 18)
+    if t != 0 {
+        let v = cstr_to_int(t)
+        if v > 0 {
+            gset(ST_THRESH, v)
+        }
+    }
+    let mr = call_main()
+    flush_out()
+    if gget(ST_FALLIBLE) != 0 && mr != 0 && peek(mr + 16) == 0 {
+        report_error(peek(mr + 32))
+        sys(231, 1, 0, 0, 0, 0)
+    }
+    if gget(ST_STATS) != 0 {
+        print_stats()
+    }
+    sys(231, 0, 0, 0, 0, 0)
+}
+
+// cstr_to_int parses a non-negative decimal C string; -1 if malformed.
+fn cstr_to_int(p: Int) -> Int {
+    var v = 0
+    var i = 0
+    let n = cstr_len(p)
+    if n == 0 || n > 18 {
+        return -1
+    }
+    while i < n {
+        let c = peek8(p + i)
+        if c < 48 || c > 57 {
+            return -1
+        }
+        v = v * 10 + (c - 48)
+        i += 1
+    }
+    v
+}
+
+fn report_error(e: Int) {
+    let m = peek(e + 16)
+    let tr = peek(e + 24)
+    err_str("error: ")
+    write_all(2, m + 8, slen(m))
+    if peek(e + 32) != 0 {
+        err_str(" (code ")
+        err_int(peek(e + 32))
+        err_str(")")
+    }
+    write_all(2, tr + 8, slen(tr))
+    err_str("\n")
+}
+
+fn print_stats() {
+    err_str("[sable gc] cycles=")
+    err_int(gget(ST_CYCLES))
+    err_str(" live_objs=")
+    err_int(gget(ST_LIVE_OBJS))
+    err_str(" live_bytes=")
+    err_int(gget(ST_LIVE_BYTES))
+    err_str(" total_alloc=")
+    err_int(gget(ST_TOTAL))
+    err_str(" freed_objs=")
+    err_int(gget(ST_FREED))
+    err_str("\n")
+}

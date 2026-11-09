@@ -2,6 +2,7 @@ package compiler_test
 
 import (
 	"bytes"
+	"debug/elf"
 	"fmt"
 	"io"
 	"net"
@@ -180,21 +181,32 @@ func TestHTTPServer(t *testing.T) {
 	cmd.Wait()
 }
 
-// TestHardenedBinary checks the produced executable carries the security flags.
+// TestHardenedBinary checks the produced executable is fully static (no dynamic loader,
+// no shared libraries, so no LD_PRELOAD/loader attack surface) with a non-executable stack.
 func TestHardenedBinary(t *testing.T) {
 	exe := build(t, "../../examples/hello.sb")
-	out, err := exec.Command("readelf", "-lW", "-d", exe).CombinedOutput()
+	f, err := elf.Open(exe)
 	if err != nil {
-		t.Skip("readelf unavailable")
+		t.Fatal(err)
 	}
-	s := string(out)
-	for _, want := range []string{"GNU_RELRO", "BIND_NOW", "DYNAMIC"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %s in readelf output", want)
+	defer f.Close()
+	sawStack := false
+	for _, p := range f.Progs {
+		switch p.Type {
+		case elf.PT_INTERP, elf.PT_DYNAMIC:
+			t.Errorf("binary is dynamically linked (%v)", p.Type)
+		case elf.PT_GNU_STACK:
+			sawStack = true
+			if p.Flags&elf.PF_X != 0 {
+				t.Errorf("executable stack")
+			}
 		}
 	}
-	if m := regexp.MustCompile(`GNU_STACK.*\s(RWE?)\s`).FindString(s); strings.Contains(m, "RWE") {
-		t.Errorf("executable stack: %s", m)
+	if !sawStack {
+		t.Errorf("missing PT_GNU_STACK: stack executability is unspecified")
+	}
+	if libs, _ := f.ImportedLibraries(); len(libs) != 0 {
+		t.Errorf("links shared libraries: %v", libs)
 	}
 }
 

@@ -1,0 +1,241 @@
+// Files, environment, sockets and processes via raw Linux syscalls.
+
+fn scratch() -> Int = state_addr() + ST_SCRATCH
+
+// path_cstr copies a Sable string into scratch as a NUL-terminated path; 0 if too long.
+fn path_cstr(s: Int) -> Int {
+    let n = slen(s)
+    if n >= PATH_MAX_LEN {
+        return 0
+    }
+    memcpy(scratch(), s + 8, n)
+    poke8(scratch() + n, 0)
+    scratch()
+}
+
+fn io_fail(what: String, path: Int, code: Int) -> Int {
+    let wn = slen(str_addr(what))
+    let pn = slen(path)
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1)
+    let m = new_str_raw(wn + 2 + pn)
+    gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+    memcpy(m + 8, str_addr(what) + 8, wn)
+    poke8(m + 8 + wn, 58)
+    poke8(m + 9 + wn, 32)
+    memcpy(m + 10 + wn, path + 8, pn)
+    rt_fail_code(code, m)
+}
+
+fn rt_read_file(path: Int) -> Int {
+    let pc = path_cstr(path)
+    if pc == 0 {
+        return new_str_raw(0)
+    }
+    let fd = sys(2, pc, 0, 0, 0, 0)
+    if fd < 0 {
+        return new_str_raw(0)
+    }
+    let cap = 67108864
+    let buf = os_map(cap)
+    var n = 0
+    while n < cap {
+        let r = sys(0, fd, buf + n, cap - n, 0, 0)
+        if r == -4 {
+            continue
+        }
+        if r <= 0 {
+            break
+        }
+        n += r
+    }
+    sys(3, fd, 0, 0, 0, 0)
+    let s = new_str_from(buf, n)
+    sys(11, buf, cap, 0, 0, 0)
+    s
+}
+
+fn rt_write_file(path: Int, content: Int) -> Int {
+    let pc = path_cstr(path)
+    if pc == 0 {
+        return io_fail("path too long", path, 36)
+    }
+    let fd = sys(2, pc, 577, 420, 0, 0)
+    if fd < 0 {
+        return io_fail("cannot write", path, -fd)
+    }
+    write_all(fd, content + 8, slen(content))
+    sys(3, fd, 0, 0, 0, 0)
+    rt_result_alloc(4)
+}
+
+fn rt_mkdir_p(path: Int) -> Int {
+    let pc = path_cstr(path)
+    if pc == 0 {
+        return io_fail("path too long", path, 36)
+    }
+    let n = slen(path)
+    var i = 1
+    while i < n {
+        if peek8(pc + i) == 47 {
+            poke8(pc + i, 0)
+            sys(83, pc, 493, 0, 0, 0)
+            poke8(pc + i, 47)
+        }
+        i += 1
+    }
+    let r = sys(83, pc, 493, 0, 0, 0)
+    if r < 0 && r != -17 {
+        return io_fail("cannot create directory", path, -r)
+    }
+    rt_result_alloc(4)
+}
+
+// env_lookup returns the address of NAME's value (a C string) or 0.
+fn env_lookup(name: Int, n: Int) -> Int {
+    var e = gget(ST_ENV)
+    while peek(e) != 0 {
+        let p = peek(e)
+        if memeq(p, name, n) && peek8(p + n) == 61 {
+            return p + n + 1
+        }
+        e += 8
+    }
+    0
+}
+
+fn rt_env(name: Int) -> Int {
+    let v = env_lookup(name + 8, slen(name))
+    if v == 0 {
+        return new_str_raw(0)
+    }
+    new_str_from(v, cstr_len(v))
+}
+
+fn env_flag(name: String) -> Int {
+    let v = env_lookup(str_addr(name) + 8, slen(str_addr(name)))
+    if v != 0 && peek8(v) == 49 {
+        return 1
+    }
+    0
+}
+
+// ---- sockets ----
+fn htons(p: Int) -> Int = ((p & 255) << 8) | ((p >> 8) & 255)
+
+fn rt_tcp_listen(port: Int) -> Int {
+    let sig = scratch() + SC_SIGACT
+    poke(sig, 1) // SIG_IGN for SIGPIPE
+    poke(sig + 8, 0)
+    poke(sig + 16, 0)
+    poke(sig + 24, 0)
+    sys(13, 13, sig, 0, 8, 0)
+    let fd = sys(41, 2, 1, 0, 0, 0)
+    if fd < 0 {
+        return -1
+    }
+    let one = scratch() + SC_TIMEVAL
+    poke(one, 1)
+    sys(54, fd, 1, 2, one, 4)
+    let sa = scratch() + SC_SOCKADDR
+    poke(sa, 2 | (htons(port) << 16))
+    poke(sa + 8, 0)
+    if sys(49, fd, sa, 16, 0, 0) < 0 || sys(50, fd, 128, 0, 0, 0) < 0 {
+        sys(3, fd, 0, 0, 0, 0)
+        return -1
+    }
+    fd
+}
+
+fn rt_tcp_accept(fd: Int) -> Int {
+    flush_out()
+    while true {
+        let c = sys(43, fd, 0, 0, 0, 0)
+        if c != -4 {
+            return c
+        }
+    }
+    -1
+}
+
+fn rt_tcp_read(fd: Int) -> Int {
+    var n = 0
+    while true {
+        n = sys(0, fd, gget(ST_RDBUF), RDBUF_LEN, 0, 0)
+        if n != -4 {
+            break
+        }
+    }
+    if n < 0 {
+        n = 0
+    }
+    new_str_from(gget(ST_RDBUF), n)
+}
+
+fn rt_tcp_write(fd: Int, s: Int) {
+    write_all(fd, s + 8, slen(s))
+}
+
+fn rt_tcp_close(fd: Int) {
+    sys(3, fd, 0, 0, 0, 0)
+}
+
+// rt_tcp_timeout sets read/write timeouts (ms) so slow clients cannot pin a worker.
+fn rt_tcp_timeout(fd: Int, ms: Int) {
+    let tv = scratch() + SC_TIMEVAL
+    poke(tv, ms / 1000)
+    poke(tv + 8, (ms % 1000) * 1000)
+    sys(54, fd, 1, 20, tv, 16)
+    sys(54, fd, 1, 21, tv, 16)
+}
+
+// rt_fork_workers: returns 0 in the parent and 1..n-1 in children (killed if the parent dies).
+fn rt_fork_workers(n: Int) -> Int {
+    var count = n
+    if count < 1 {
+        count = 1
+    }
+    if count > 256 {
+        count = 256
+    }
+    flush_out()
+    let sig = scratch() + SC_SIGACT
+    poke(sig, 1) // ignore SIGCHLD: children are reaped automatically
+    poke(sig + 8, 0)
+    poke(sig + 16, 0)
+    poke(sig + 24, 0)
+    sys(13, 17, sig, 0, 8, 0)
+    var i = 1
+    while i < count {
+        let pid = sys(57, 0, 0, 0, 0, 0)
+        if pid < 0 {
+            break
+        }
+        if pid == 0 {
+            sys(157, 1, 9, 0, 0, 0)
+            return i
+        }
+        i += 1
+    }
+    0
+}
+
+fn rt_cpu_count() -> Int {
+    let r = sys(204, 0, 128, scratch(), 0, 0)
+    if r <= 0 {
+        return 1
+    }
+    var c = 0
+    var i = 0
+    while i < r {
+        var b = peek8(scratch() + i)
+        while b != 0 {
+            c += b & 1
+            b = b >> 1
+        }
+        i += 1
+    }
+    if c < 1 {
+        return 1
+    }
+    c
+}

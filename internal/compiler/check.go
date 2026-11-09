@@ -66,6 +66,21 @@ var builtins = map[string]*builtin{
 	"tcp_close":    {"tcp_close", []Type{tyInt}, tyUnit, "sable_tcp_close"},
 }
 
+// intrinsics are unsafe, runtime-only operations (raw memory, syscalls). They are
+// usable only in files under rt/ (E0290) and compile to a few instructions.
+var intrinsics = map[string]*builtin{
+	"peek":       {"peek", []Type{tyInt}, tyInt, ""},
+	"poke":       {"poke", []Type{tyInt, tyInt}, tyUnit, ""},
+	"peek8":      {"peek8", []Type{tyInt}, tyInt, ""},
+	"poke8":      {"poke8", []Type{tyInt, tyInt}, tyUnit, ""},
+	"sys":        {"sys", []Type{tyInt, tyInt, tyInt, tyInt, tyInt, tyInt}, tyInt, ""},
+	"mmap_anon":  {"mmap_anon", []Type{tyInt}, tyInt, ""},
+	"state_addr": {"state_addr", nil, tyInt, ""},
+	"call_main":  {"call_main", nil, tyInt, ""},
+	"str_addr":   {"str_addr", []Type{tyString}, tyInt, ""},
+	"to_str":     {"to_str", []Type{tyInt}, tyString, ""},
+}
+
 type Checker struct {
 	ds       *Diagnostics
 	structs  map[string]*StructDecl
@@ -776,6 +791,22 @@ func (c *Checker) checkCall(x *Call) {
 		c.checkExpr(a)
 	}
 	x.T = tyErr
+	if b, ok := intrinsics[x.Name]; ok {
+		if !isRT(c.cur.File) {
+			d := c.ds.add("E0290", "resolution", x.Start, x.End, fmt.Sprintf("`%s` is an unsafe runtime intrinsic and cannot be used outside the runtime", x.Name))
+			d.Help = "unsafe memory and syscall access is reserved for the Sable runtime (files under rt/)"
+			return
+		}
+		x.Builtin, x.T = b.name, b.ret
+		if len(x.Args) != len(b.params) {
+			c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("`%s` takes %d argument(s), found %d", x.Name, len(b.params), len(x.Args)))
+			return
+		}
+		for i, p := range b.params {
+			c.expectAssignable(x.Args[i], p, "in call to `"+x.Name+"`")
+		}
+		return
+	}
 	if v, ok := c.variants[x.Name]; ok {
 		x.Variant, x.T = v, Type{Kind: TEnum, Name: v.Enum.Name}
 		if len(x.Args) != len(v.Fields) {

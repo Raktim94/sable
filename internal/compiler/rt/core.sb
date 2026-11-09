@@ -1,0 +1,243 @@
+// Sable runtime, written in Sable. No libc: only Linux syscalls via the `sys` intrinsic.
+// Files under rt/ may use the unsafe intrinsics peek poke peek8 poke8 sys mmap_anon state_addr call_main str_addr to_str.
+// All runtime functions take/return Int (raw addresses); compiled code calls rt_x as the symbol sable_x.
+
+// ---- state block word offsets (the block is `sable_rt_state`, 8 KiB, zero-initialised .bss) ----
+const ST_TOP = 0          // shadow-stack top (GC roots)
+const ST_DBG = 8          // debug call-stack top (-g builds)
+const ST_DBGFILE = 16     // address of the source file name (C string)
+const ST_ENV = 24         // envp
+const ST_FALLIBLE = 32    // main returns Unit!
+const ST_OUTLEN = 40
+const ST_OUTBUF = 48
+const ST_LIVE_BYTES = 56
+const ST_LIVE_OBJS = 64
+const ST_SINCE = 72
+const ST_THRESH = 80
+const ST_CYCLES = 88
+const ST_TOTAL = 96
+const ST_FREED = 104
+const ST_STRESS = 112
+const ST_STATS = 120
+const ST_INHIBIT = 128
+const ST_NBLK = 136
+const ST_BLKTAB = 144
+const ST_BLKCAP = 152
+const ST_LARGE = 160
+const ST_NLARGE = 168
+const ST_LARGECAP = 176
+const ST_MSTACK = 184
+const ST_MSP = 192
+const ST_MCAP = 200
+const ST_RDBUF = 208
+const ST_FREELIST = 256   // + 8*class (1..16): head of the free-cell list
+const ST_CURBLK = 400     // + 8*class: current bump block index + 1 (0 = none)
+const ST_SCRATCH = 4096
+const SC_NUM = 3900       // scratch offsets
+const SC_SOCKADDR = 3920
+const SC_TIMEVAL = 3940
+const SC_SIGACT = 3960
+const PATH_MAX_LEN = 3800
+
+const OUTBUF_LEN = 65536
+const RDBUF_LEN = 65536
+const BLOCK_BYTES = 262144
+const MIN_THRESH = 1048576
+
+// object kinds (low 3 bits of word0); bit 3 = GC mark; bits 8.. = n
+const K_FREE = 0
+const K_STRUCT = 1
+const K_STRING = 2
+const K_STATIC = 3
+const K_ARRAY = 4
+const K_RAW = 5
+
+fn gget(off: Int) -> Int = peek(state_addr() + off)
+
+fn gset(off: Int, v: Int) {
+    poke(state_addr() + off, v)
+}
+
+fn os_map(n: Int) -> Int {
+    let p = mmap_anon(n)
+    if p < 0 && p > -4096 {
+        rt_die(102, "out of memory")
+    }
+    p
+}
+
+fn memcpy(d: Int, s: Int, n: Int) {
+    var i = 0
+    while i + 8 <= n {
+        poke(d + i, peek(s + i))
+        i += 8
+    }
+    while i < n {
+        poke8(d + i, peek8(s + i))
+        i += 1
+    }
+}
+
+fn memeq(a: Int, b: Int, n: Int) -> Bool {
+    var i = 0
+    while i < n {
+        if peek8(a + i) != peek8(b + i) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn zero(p: Int, n: Int) {
+    var i = 0
+    while i < n {
+        poke(p + i, 0)
+        i += 8
+    }
+}
+
+fn cstr_len(p: Int) -> Int {
+    var n = 0
+    while peek8(p + n) != 0 {
+        n += 1
+    }
+    n
+}
+
+// ---- output ----
+fn write_all(fd: Int, p: Int, n: Int) {
+    var off = 0
+    while off < n {
+        let w = sys(1, fd, p + off, n - off, 0, 0)
+        if w == -4 {
+            continue
+        }
+        if w <= 0 {
+            return
+        }
+        off += w
+    }
+}
+
+fn flush_out() {
+    let n = gget(ST_OUTLEN)
+    if n > 0 {
+        write_all(1, gget(ST_OUTBUF), n)
+        gset(ST_OUTLEN, 0)
+    }
+}
+
+fn out_write(p: Int, n: Int) {
+    var used = gget(ST_OUTLEN)
+    if used + n > OUTBUF_LEN {
+        flush_out()
+        used = 0
+    }
+    if n >= OUTBUF_LEN {
+        write_all(1, p, n)
+        return
+    }
+    memcpy(gget(ST_OUTBUF) + used, p, n)
+    gset(ST_OUTLEN, used + n)
+}
+
+fn out_str(s: String) {
+    out_write(str_addr(s) + 8, peek(str_addr(s)) >> 8)
+}
+
+fn err_str(s: String) {
+    write_all(2, str_addr(s) + 8, peek(str_addr(s)) >> 8)
+}
+
+fn err_cstr(p: Int) {
+    write_all(2, p, cstr_len(p))
+}
+
+// itoa writes the decimal form of v at buf (>= 24 bytes) and returns its length.
+fn itoa(v: Int, buf: Int) -> Int {
+    if v == 0 {
+        poke8(buf, 48)
+        return 1
+    }
+    var neg = 0
+    if v < 0 {
+        neg = 1
+    }
+    var t = v
+    var n = 0
+    while t != 0 {
+        t = t / 10
+        n += 1
+    }
+    let total = n + neg
+    var i = total - 1
+    t = v
+    while t != 0 {
+        var d = t % 10
+        if d < 0 {
+            d = -d
+        }
+        poke8(buf + i, 48 + d)
+        t = t / 10
+        i -= 1
+    }
+    if neg == 1 {
+        poke8(buf, 45)
+    }
+    total
+}
+
+fn err_int(v: Int) {
+    let b = state_addr() + ST_SCRATCH + SC_NUM
+    write_all(2, b, itoa(v, b))
+}
+
+// ---- panics ----
+fn dbg_trace() {
+    var f = gget(ST_DBG)
+    while f != 0 {
+        err_str("  at ")
+        err_cstr(peek(f + 8))
+        err_str(" (")
+        err_cstr(gget(ST_DBGFILE))
+        err_str(":")
+        err_int(peek(f + 16))
+        err_str(")\n")
+        f = peek(f)
+    }
+}
+
+fn rt_die(code: Int, msg: String) {
+    flush_out()
+    err_str("panic: ")
+    err_str(msg)
+    err_str("\n")
+    dbg_trace()
+    sys(231, code, 0, 0, 0, 0)
+}
+
+fn rt_panic_overflow() {
+    rt_die(101, "integer overflow")
+}
+
+fn rt_panic_divzero() {
+    rt_die(101, "division by zero")
+}
+
+fn rt_assert(c: Int) {
+    if c == 0 {
+        rt_die(101, "assertion failed")
+    }
+}
+
+fn rt_oob(i: Int, n: Int) {
+    flush_out()
+    err_str("panic: index out of bounds: index ")
+    err_int(i)
+    err_str(", length ")
+    err_int(n)
+    err_str("\n")
+    dbg_trace()
+    sys(231, 101, 0, 0, 0, 0)
+}
