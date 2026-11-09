@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +38,25 @@ func TestNewTestFmtFlow(t *testing.T) {
 	}
 	if code := cmdFmt([]string{"--check"}); code != 0 {
 		t.Fatalf("after fmt --check should pass, got %d", code)
+	}
+}
+
+func TestLSPDiagnostics(t *testing.T) {
+	frame := func(v string) string { return fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(v), v) }
+	var in strings.Builder
+	in.WriteString(frame(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	in.WriteString(frame(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/lsp_t.sb","text":"fn main() {\n    let x: Int = \"s\"\n}\n"}}}`))
+	in.WriteString(frame(`{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///tmp/lsp_t.sb"},"contentChanges":[{"text":"fn main() {\n    println(1)\n}\n"}]}}`))
+	in.WriteString(frame(`{"jsonrpc":"2.0","id":2,"method":"shutdown"}`))
+	in.WriteString(frame(`{"jsonrpc":"2.0","method":"exit"}`))
+	var out strings.Builder
+	if code := cmdLSP(strings.NewReader(in.String()), &out); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	o := out.String()
+	for _, want := range []string{`"textDocumentSync"`, `"code":"E0210"`, `"line":1`, `"diagnostics":[]`} {
+		if !strings.Contains(o, want) {
+			t.Errorf("missing %s in:\n%s", want, o)
+		}
 	}
 }

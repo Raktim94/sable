@@ -123,7 +123,7 @@
 ## H. Tooling
 - [x] H1 `sable fmt` (conservative re-indenter; not an AST pretty-printer)
 - [x] H2 `sable test` runner
-- [ ] H3 language server (diagnostics, hover, go-to-def)
+- [~] H3 language server: `sable lsp` publishes diagnostics; hover, completion, go-to-def not yet
 - [ ] H4 package manager + manifest
 - [ ] H5 `sable doc`
 - [x] H6 `sable new` project template

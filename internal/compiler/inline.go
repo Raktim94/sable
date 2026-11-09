@@ -301,6 +301,38 @@ func (in *inliner) expr(e Expr) Expr {
 	return e
 }
 
+// trivial arguments can neither trap nor have effects: dropping or skipping them is unobservable.
+func trivial(e Expr) bool {
+	switch x := e.(type) {
+	case *IntLit, *BoolLit, *StringLit, *NoneLit, *FloatLit:
+		return true
+	case *Ident:
+		return x.Sym != nil || x.Const != nil
+	}
+	return false
+}
+
+// hasShortCircuit reports whether e contains && or ||, which may skip evaluating an operand.
+func hasShortCircuit(e Expr) bool {
+	switch x := e.(type) {
+	case *Unary:
+		return hasShortCircuit(x.X)
+	case *Binary:
+		return x.Op == ANDAND || x.Op == OROR || hasShortCircuit(x.L) || hasShortCircuit(x.R)
+	case *Call:
+		for _, a := range x.Args {
+			if hasShortCircuit(a) {
+				return true
+			}
+		}
+	case *FieldExpr:
+		return hasShortCircuit(x.X)
+	case *IndexExpr:
+		return hasShortCircuit(x.X) || hasShortCircuit(x.Index)
+	}
+	return false
+}
+
 func (in *inliner) canInline(c *inlineInfo, call *Call) bool {
 	if len(call.Args) != len(c.params) {
 		return false
@@ -308,6 +340,10 @@ func (in *inliner) canInline(c *inlineInfo, call *Call) bool {
 	impure := 0
 	for i, a := range call.Args {
 		if a.wrapped() {
+			return false
+		}
+		// An argument that can trap (overflow) must still be evaluated exactly once, unconditionally.
+		if !trivial(a) && (c.uses[c.params[i]] == 0 || hasShortCircuit(c.body)) {
 			return false
 		}
 		if !pure(a) {
