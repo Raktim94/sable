@@ -65,6 +65,7 @@ go test ./...                              # full suite (also builds and runs pr
 | Toolchain | own x86-64 assembler + ELF64 writer, small-function inliner, dead-function elimination, ELF symbols (works with `gdb`, `objdump`, `nm`) |
 | AI foundation | `Float` + `exp`/`ln`/`sqrt`, `std/tensor` (CPU tensors: matmul, transpose, softmax, relu, dense layer) with shape errors as values; no SIMD/GPU yet, so slow |
 | Data | `std/json`: strict JSON parser with depth/size limits and serializer (integers only so far) |
+| Scale | `std/serve`: epoll event loop (thousands of connections per worker process, idle-timeout and size limits) + pre-fork workers; measured 113k req/s at 3000 concurrent clients with 0 errors |
 | Web | `std/http` (request parsing, URL decoding, responses with security headers, path-traversal check), `std/html` (escaping), blocking TCP, per-connection timeouts, pre-fork workers (`fork_workers`) |
 | Examples | HTTP server, server-rendered app ([SSR](examples/ssr_app.sb)), static site generator ([SSG](examples/ssg_site.sb)) |
 | Diagnostics | stable error codes, exact ranges, expected/found types, help text, JSON output ([codes](docs/diagnostics.md)) |
@@ -74,7 +75,7 @@ go test ./...                              # full suite (also builds and runs pr
 
 - 1M-object linked list: 31 MB (was 64 MB with a malloc-based runtime).
 - Recursive `fib(40)`: 0.66 s, versus 0.46 s for Go and 0.21 s for C `-O2`. Our code generator has no register allocation yet.
-- SSR page server: ~49k requests/s with 1 worker, ~121k with 12 workers (load generator on the same machine).
+- SSR page server: ~49k requests/s with 1 worker, ~121k with 12 workers; the epoll server holds 3000 concurrent clients at 113k req/s with 0 errors (the blocking one dropped 3,456). Load generator shares the machine.
 - Allocation-heavy code is currently ~30% slower than the earlier C-runtime version. No comparisons to other web frameworks yet.
 
 ## Status
@@ -84,7 +85,7 @@ go test ./...                              # full suite (also builds and runs pr
 | Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run) |
 | x86-64 backend + runtime | working, unoptimised (stack-slot code, no register allocation) |
 | Generics, traits/methods, closures, maps, floats, sized ints, modules/visibility | not started |
-| Threads, event loop (epoll), TLS, JSON, database drivers | not started (scaling today = separate worker processes) |
+| Threads, TLS, keep-alive, database drivers | not started (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |
 | Formatter, language server, package manager, `sable test` | not started |

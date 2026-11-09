@@ -50,7 +50,7 @@
 - [ ] C7 static file serving (helper `safe_rel_path` exists in std/http; no serve function yet)
 - [ ] C8 cookies, sessions (signed), CSRF token helper
 - [ ] C9 template includes/layouts
-- [ ] C10 keep-alive, chunked/streaming responses, SSE
+- [ ] C10 keep-alive, chunked/streaming responses, SSE (epoll server closes after every response today)
 - [ ] C11 TLS via a vetted library (no custom crypto)
 - [ ] C12 WebSockets
 - [ ] C13 HTTP client
