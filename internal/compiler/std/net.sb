@@ -1,0 +1,160 @@
+// std/net: outbound TCP with name resolution (IPv4 only, no TLS). Addresses are packed in memory byte order
+// (a | b << 8 | c << 16 | d << 24), as `tcp_connect_ip` expects.
+//
+//   let fd = tcp_connect("db.internal", 5432, 3000)?     // host (name or dotted quad), port, timeout in ms
+//   tcp_write(fd, "ping"); let reply = tcp_read(fd); tcp_close(fd)
+//
+// Resolution order: dotted quad, "localhost", /etc/hosts, then a DNS A query (UDP, first nameserver of /etc/resolv.conf).
+import "std/str"
+
+fn parse_ipv4(s: String) -> Int {
+    let parts = split(s, ".")
+    if parts.len() != 4 {
+        return -1
+    }
+    var ip = 0
+    var shift = 0
+    for p in parts {
+        if !is_int(p) || len(p) > 3 || len(p) == 0 {
+            return -1
+        }
+        let v = parse_int(p)
+        if v < 0 || v > 255 {
+            return -1
+        }
+        ip = ip | (v << shift)
+        shift += 8
+    }
+    ip
+}
+
+fn ipv4_text(ip: Int) -> String = "${ip & 255}.${(ip >> 8) & 255}.${(ip >> 16) & 255}.${(ip >> 24) & 255}"
+
+fn hosts_lookup(host: String) -> Int {
+    for line in split(read_file("/etc/hosts"), "\n") {
+        var l = line
+        let hash = index_of(l, "#")
+        if hash >= 0 {
+            l = substr(l, 0, hash)
+        }
+        let cols = split(replace(replace(l, "\t", " "), "  ", " "), " ")
+        if cols.len() >= 2 {
+            let ip = parse_ipv4(cols[0])
+            if ip >= 0 {
+                for i, name in cols {
+                    if i > 0 && name == host {
+                        return ip
+                    }
+                }
+            }
+        }
+    }
+    -1
+}
+
+fn nameserver() -> Int {
+    for line in split(read_file("/etc/resolv.conf"), "\n") {
+        let t = trim(line)
+        if starts_with(t, "nameserver") {
+            let ip = parse_ipv4(trim(substr(t, 10, len(t) - 10)))
+            if ip >= 0 {
+                return ip
+            }
+        }
+    }
+    -1
+}
+
+fn be16(n: Int) -> String = chr((n >> 8) & 255) + chr(n & 255)
+
+// dns_query builds a standard recursive A-record query.
+fn dns_query(id: Int, host: String) -> String {
+    var q = be16(id) + be16(256) + be16(1) + be16(0) + be16(0) + be16(0)
+    for label in split(host, ".") {
+        q = q + chr(len(label)) + label
+    }
+    q + chr(0) + be16(1) + be16(1)
+}
+
+fn rd16(s: String, i: Int) -> Int = (char_at(s, i) << 8) | char_at(s, i + 1)
+
+// dns_skip_name returns the offset just after the (possibly compressed) name starting at i, or -1.
+fn dns_skip_name(s: String, start: Int) -> Int {
+    var i = start
+    while i < len(s) {
+        let c = char_at(s, i)
+        if c == 0 {
+            return i + 1
+        }
+        if c >= 192 {
+            return i + 2
+        }
+        i += c + 1
+    }
+    -1
+}
+
+// dns_parse_a returns the first A record's address in the response, or an error.
+fn dns_parse_a(resp: String, id: Int) -> Int! {
+    if len(resp) < 12 || rd16(resp, 0) != id {
+        return fail("bad DNS response")
+    }
+    let rcode = char_at(resp, 3) & 15
+    if rcode != 0 {
+        return fail("DNS error code ${rcode} (3 = name does not exist)")
+    }
+    var i = 12
+    for q in 0..rd16(resp, 4) {
+        i = dns_skip_name(resp, i)
+        if i < 0 {
+            return fail("bad DNS response")
+        }
+        i += 4
+    }
+    for a in 0..rd16(resp, 6) {
+        i = dns_skip_name(resp, i)
+        if i < 0 || i + 10 > len(resp) {
+            return fail("bad DNS response")
+        }
+        let kind = rd16(resp, i)
+        let rdlen = rd16(resp, i + 8)
+        if kind == 1 && rdlen == 4 && i + 14 <= len(resp) {
+            return char_at(resp, i + 10) | (char_at(resp, i + 11) << 8) | (char_at(resp, i + 12) << 16) | (char_at(resp, i + 13) << 24)
+        }
+        i += 10 + rdlen
+    }
+    fail("no A record in DNS response")
+}
+
+fn resolve(host: String) -> Int! {
+    let direct = parse_ipv4(host)
+    if direct >= 0 {
+        return direct
+    }
+    if host == "localhost" {
+        return 127 | 1 << 24
+    }
+    let h = hosts_lookup(host)
+    if h >= 0 {
+        return h
+    }
+    let ns = nameserver()
+    if ns < 0 {
+        return fail("cannot resolve ${host}: no nameserver configured")
+    }
+    let id = random_int(65536)
+    let resp = udp_exchange(ns, 53, dns_query(id, host), 2000)
+    if len(resp) == 0 {
+        return fail("cannot resolve ${host}: no answer from the nameserver")
+    }
+    dns_parse_a(resp, id)?
+}
+
+fn tcp_connect(host: String, port: Int, timeout_ms: Int) -> Int! {
+    let ip = resolve(host)?
+    let fd = tcp_connect_ip(ip, port, timeout_ms)
+    if fd < 0 {
+        return fail_code(-fd, "cannot connect to ${host}:${port} (${ipv4_text(ip)}): error ${-fd}")
+    }
+    fd
+}

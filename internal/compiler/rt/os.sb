@@ -260,3 +260,60 @@ fn rt_consttime_eq(a: Int, b: Int) -> Int {
     }
     0
 }
+
+// ---- outbound networking (IPv4) ----
+
+fn ignore_sigpipe() {
+    let sig = scratch() + SC_SIGACT
+    poke(sig, 1)
+    poke(sig + 8, 0)
+    poke(sig + 16, 0)
+    poke(sig + 24, 0)
+    sys(13, 13, sig, 0, 8, 0)
+}
+
+// rt_tcp_connect_ip connects to an IPv4 address given in memory byte order (a | b << 8 | c << 16 | d << 24).
+// Returns the socket, or a negative errno. timeout_ms > 0 bounds connect and every later read/write.
+fn rt_tcp_connect_ip(ip: Int, port: Int, timeout_ms: Int) -> Int {
+    ignore_sigpipe()
+    let fd = sys(41, 2, 524289, 0, 0, 0)
+    if fd < 0 {
+        return fd
+    }
+    if timeout_ms > 0 {
+        rt_tcp_timeout(fd, timeout_ms)
+    }
+    let sa = scratch() + SC_SOCKADDR
+    poke(sa, 2 | (htons(port) << 16) | (ip << 32))
+    poke(sa + 8, 0)
+    var r = sys(42, fd, sa, 16, 0, 0)
+    while r == -4 {
+        r = sys(42, fd, sa, 16, 0, 0)
+    }
+    if r < 0 {
+        sys(3, fd, 0, 0, 0, 0)
+        return r
+    }
+    fd
+}
+
+// rt_udp_exchange sends one datagram and returns the first reply ("" on timeout or error); used for DNS.
+fn rt_udp_exchange(ip: Int, port: Int, packet: Int, timeout_ms: Int) -> Int {
+    let fd = sys(41, 2, 524290, 0, 0, 0)
+    if fd < 0 {
+        return new_str_raw(0)
+    }
+    rt_tcp_timeout(fd, timeout_ms)
+    let sa = scratch() + SC_SOCKADDR
+    poke(sa, 2 | (htons(port) << 16) | (ip << 32))
+    poke(sa + 8, 0)
+    var n = 0
+    if sys(42, fd, sa, 16, 0, 0) >= 0 && sys(1, fd, packet + 8, slen(packet), 0, 0) >= 0 {
+        n = sys(0, fd, gget(ST_RDBUF), RDBUF_LEN, 0, 0)
+        if n < 0 {
+            n = 0
+        }
+    }
+    sys(3, fd, 0, 0, 0, 0)
+    new_str_from(gget(ST_RDBUF), n)
+}

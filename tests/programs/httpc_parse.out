@@ -1,0 +1,5 @@
+https is not supported (Sable has no TLS client); use http:// to a local proxy that terminates TLS
+ftp refused
+malformed HTTP response
+bad chunk size
+httpc ok

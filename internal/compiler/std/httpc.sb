@@ -1,0 +1,164 @@
+// std/httpc: a small HTTP/1.1 client over plain TCP (no TLS). Use it to call services on your own network or a local
+// TLS-terminating proxy; "https://" URLs are refused with a clear error rather than silently downgraded.
+//
+//   let r = http_get("http://127.0.0.1:8080/health")?          // Response { status, headers, body }
+//   let r = http_post("http://svc.internal/api", "{\"a\":1}", "application/json")?
+//   println(r.status)  println(r.body)  println(response_header(r, "content-type"))
+//
+// Requests send "Connection: close"; the response is read until the server closes, honouring Content-Length and
+// chunked bodies. Redirects are not followed. Limits: 10 s timeout per read/write, 16 MiB response.
+import "std/net"
+import "std/str"
+import "std/http"
+
+const HTTPC_TIMEOUT_MS = 10000
+const HTTPC_MAX_BODY = 16777216
+
+struct Response {
+    status: Int
+    headers: String
+    body: String
+}
+
+struct Url {
+    host: String
+    port: Int
+    path: String
+}
+
+fn parse_url(url: String) -> Url! {
+    if starts_with(url, "https://") {
+        return fail("https is not supported (Sable has no TLS client); use http:// to a local proxy that terminates TLS")
+    }
+    if !starts_with(url, "http://") {
+        return fail("unsupported URL (expected http://host[:port]/path): ${url}")
+    }
+    let rest = substr(url, 7, len(url) - 7)
+    var slash = index_of(rest, "/")
+    var path = "/"
+    var hostport = rest
+    if slash >= 0 {
+        hostport = substr(rest, 0, slash)
+        path = substr(rest, slash, len(rest) - slash)
+    }
+    if index_of(path, "\r") >= 0 || index_of(path, "\n") >= 0 || index_of(path, " ") >= 0 || index_of(hostport, "\r") >= 0 || index_of(hostport, "\n") >= 0 {
+        return fail("illegal character in URL")
+    }
+    var port = 80
+    var host = hostport
+    let colon = index_of(hostport, ":")
+    if colon >= 0 {
+        host = substr(hostport, 0, colon)
+        let ptext = substr(hostport, colon + 1, len(hostport) - colon - 1)
+        if !is_int(ptext) || parse_int(ptext) < 1 || parse_int(ptext) > 65535 {
+            return fail("bad port in URL")
+        }
+        port = parse_int(ptext)
+    }
+    if len(host) == 0 {
+        return fail("missing host in URL")
+    }
+    Url { host, port, path }
+}
+
+// http_decode_chunked decodes a chunked transfer-encoded body.
+fn http_decode_chunked(raw: String) -> String! {
+    var out = ""
+    var i = 0
+    while true {
+        let e = index_of(substr(raw, i, len(raw) - i), "\r\n")
+        if e < 0 {
+            return fail("bad chunked body")
+        }
+        var sizeText = substr(raw, i, e)
+        let semi = index_of(sizeText, ";")
+        if semi >= 0 {
+            sizeText = substr(sizeText, 0, semi)
+        }
+        var size = 0
+        for k in 0..len(sizeText) {
+            let c = to_lower(substr(sizeText, k, 1))
+            let d = index_of("0123456789abcdef", c)
+            if d < 0 || len(sizeText) > 8 {
+                return fail("bad chunk size")
+            }
+            size = size * 16 + d
+        }
+        i += e + 2
+        if size == 0 {
+            return out
+        }
+        if i + size > len(raw) {
+            return fail("truncated chunked body")
+        }
+        out = out + substr(raw, i, size)
+        i += size + 2
+    }
+    out
+}
+
+fn parse_response(raw: String) -> Response! {
+    let he = index_of(raw, "\r\n\r\n")
+    if he < 0 || !starts_with(raw, "HTTP/") {
+        return fail("malformed HTTP response")
+    }
+    let head = substr(raw, 0, he)
+    let line_end = index_of(head, "\r\n")
+    var status_line = head
+    if line_end >= 0 {
+        status_line = substr(head, 0, line_end)
+    }
+    let parts = split(status_line, " ")
+    if parts.len() < 2 || !is_int(parts[1]) {
+        return fail("malformed HTTP status line")
+    }
+    var body = substr(raw, he + 4, len(raw) - he - 4)
+    let probe = head + "\r\n\r\n"
+    if to_lower(http_header(probe, "transfer-encoding")) == "chunked" {
+        body = http_decode_chunked(body)?
+    } else {
+        let cl = http_header(probe, "content-length")
+        if is_int(cl) && parse_int(cl) >= 0 && parse_int(cl) < len(body) {
+            body = substr(body, 0, parse_int(cl))
+        }
+    }
+    Response { status: parse_int(parts[1]), headers: head, body }
+}
+
+fn response_header(r: Response, name: String) -> String = http_header(r.headers + "\r\n\r\n", name)
+
+// http_request sends one request. `headers` is extra header lines separated by "\r\n" (or "").
+fn http_request(method: String, url: String, headers: String, body: String) -> Response! {
+    let u = parse_url(url)?
+    if index_of(method, " ") >= 0 || index_of(method, "\r") >= 0 || index_of(method, "\n") >= 0 || len(method) == 0 {
+        return fail("bad method")
+    }
+    let fd = tcp_connect(u.host, u.port, HTTPC_TIMEOUT_MS)?
+    var req = "${method} ${u.path} HTTP/1.1\r\nHost: ${u.host}\r\nUser-Agent: sable\r\nConnection: close\r\nAccept: */*\r\n"
+    if len(body) > 0 || method == "POST" || method == "PUT" || method == "PATCH" {
+        req = req + "Content-Length: ${len(body)}\r\n"
+    }
+    if len(headers) > 0 {
+        req = req + headers + "\r\n"
+    }
+    tcp_write(fd, req + "\r\n" + body)
+    var raw = ""
+    while len(raw) < HTTPC_MAX_BODY {
+        let part = tcp_read(fd)
+        if len(part) == 0 {
+            break
+        }
+        raw = raw + part
+    }
+    tcp_close(fd)
+    if len(raw) == 0 {
+        return fail("no response from ${u.host}:${u.port}")
+    }
+    parse_response(raw)?
+}
+
+fn http_get(url: String) -> Response! = http_request("GET", url, "", "")
+
+fn http_post(url: String, body: String, content_type: String) -> Response! {
+    http_request("POST", url, "Content-Type: ${content_type}", body)
+}

@@ -59,7 +59,7 @@
 - [ ] C10 chunked/streaming responses, SSE
 - [ ] C11 TLS via a vetted library (no custom crypto)
 - [ ] C12 WebSockets
-- [ ] C13 HTTP client
+- [x] C13a HTTP client over plain TCP (std/httpc, std/net DNS); [ ] C13 TLS client
 - [ ] C14 OpenAPI generation from route declarations
 - [ ] C15 WebAssembly target + small JS bridge (front end)
 

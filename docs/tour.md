@@ -204,6 +204,8 @@ Import what you need; everything is written in Sable and compiled into your prog
 | `std/serve` | `serve(port, workers, handler)`: epoll event loop plus pre-fork workers |
 | `std/crypto` | `sha256 sha256_hex hmac_sha256 to_hex base64_encode base64_decode base64url_*` (test vectors from NIST/RFC 4231/RFC 4648; no encryption, no TLS) |
 | `std/session` | signed tokens (`issue_token`/`check_token` with expiry), `cookie_get`, `set_cookie`, `csrf_token` |
+| `std/net` | `tcp_connect(host, port, timeout_ms)` with name resolution (dotted quad, /etc/hosts, DNS over UDP; IPv4 only) |
+| `std/httpc` | HTTP/1.1 client over plain TCP: `http_get`, `http_post`, `http_request`; `https://` is refused (no TLS client) |
 | `std/tensor` | CPU tensors (`matmul`, `softmax`, ...) |
 | `std/test` | `assert_eq`, `assert_ne`, `assert_true` for `sable test` |
 

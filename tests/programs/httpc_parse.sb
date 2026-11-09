@@ -1,0 +1,25 @@
+import "std/httpc"
+import "std/test"
+
+fn main() -> Unit! {
+    let u = parse_url("http://example.com:8080/a/b?x=1")?
+    assert_eq(u.host, "example.com")
+    assert_eq(u.port, 8080)
+    assert_eq(u.path, "/a/b?x=1")
+    let d = parse_url("http://localhost")?
+    assert_eq(d.port, 80)
+    assert_eq(d.path, "/")
+    if let x = parse_url("https://example.com/") { println(x.host) } else e { println(err_msg(e)) }
+    if let x = parse_url("ftp://example.com/") { println(x.host) } else e { println("ftp refused") }
+
+    let r = parse_response("HTTP/1.1 201 Created\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhelloEXTRA")?
+    assert_eq(r.status, 201)
+    assert_eq(r.body, "hello")
+    assert_eq(response_header(r, "content-type"), "text/plain")
+
+    let c = parse_response("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\n\r\n")?
+    assert_eq(c.body, "hello world")
+    if let x = parse_response("garbage") { println(x.status) } else e { println(err_msg(e)) }
+    if let x = http_decode_chunked("zz\r\nabc") { println(x) } else e { println(err_msg(e)) }
+    println("httpc ok")
+}

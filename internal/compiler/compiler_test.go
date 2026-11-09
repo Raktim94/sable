@@ -664,3 +664,33 @@ func TestCalcExample(t *testing.T) {
 		}
 	}
 }
+
+// TestHTTPClient: a Sable program uses std/httpc against a Sable server (todo_api): POST, GET, 404, and a refused port.
+func TestHTTPClient(t *testing.T) {
+	port, stop := startServer(t, "../../examples/todo_api.sb", "SABLE_GC_STRESS=0")
+	defer stop()
+	httpGet(t, port, "GET /health HTTP/1.1\r\n\r\n") // wait until up
+	src := fmt.Sprintf(`import "std/httpc"
+import "std/json"
+
+fn main() -> Unit! {
+    let created = http_post("http://127.0.0.1:%[1]d/todos", "{\"title\":\"from sable\"}", "application/json")?
+    println(created.status)
+    let doc = json_parse(created.body)?
+    println(json_str_or(json_get(doc, "title"), "?"))
+    let got = http_get("http://localhost:%[1]d/todos/1")?
+    println("${got.status} ${response_header(got, "content-type")}")
+    let missing = http_get("http://127.0.0.1:%[1]d/todos/99")?
+    println(missing.status)
+    if let r = http_get("http://127.0.0.1:1/") { println(r.status) } else e { println("refused") }
+}
+`, port)
+	p := filepath.Join(t.TempDir(), "client.sb")
+	os.WriteFile(p, []byte(src), 0o644)
+	exe := build(t, p)
+	out, code := run(t, exe)
+	want := "201\nfrom sable\n200 application/json\n404\nrefused\n"
+	if code != 0 || out != want {
+		t.Fatalf("exit=%d out=%q want %q", code, out, want)
+	}
+}
