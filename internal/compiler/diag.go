@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // Pos is a source position (1-based line/column, 0-based byte offset).
@@ -34,8 +35,56 @@ func (d Diagnostic) Error() string {
 
 // Diagnostics collects errors; the checker keeps going after the first error.
 type Diagnostics struct {
-	File string
-	List []Diagnostic
+	File    string
+	List    []Diagnostic
+	Sources map[string]string // file name -> source text, for snippets in text output
+}
+
+// SetSource records a file's text so text diagnostics can show the offending line.
+func (ds *Diagnostics) SetSource(name, src string) {
+	if ds.Sources == nil {
+		ds.Sources = map[string]string{}
+	}
+	ds.Sources[name] = src
+}
+
+// snippet renders the source line of d with a caret underline, or "" if the source is unknown.
+func (ds *Diagnostics) snippet(d Diagnostic) string {
+	src, ok := ds.Sources[d.File]
+	if !ok || d.Start.Line < 1 {
+		return ""
+	}
+	lines := strings.Split(src, "\n")
+	if d.Start.Line > len(lines) {
+		return ""
+	}
+	line := strings.TrimRight(lines[d.Start.Line-1], "\r")
+	col := d.Start.Col - 1
+	if col < 0 || col > len(line) {
+		col = 0
+	}
+	width := 1
+	if d.End.Line == d.Start.Line && d.End.Col > d.Start.Col {
+		width = d.End.Col - d.Start.Col
+	} else if d.End.Line > d.Start.Line {
+		width = len(line) - col
+	}
+	if width < 1 {
+		width = 1
+	}
+	if col+width > len(line) && len(line) > col {
+		width = len(line) - col
+	}
+	pad := make([]byte, col)
+	for i := range pad {
+		pad[i] = ' '
+		if line[i] == '\t' {
+			pad[i] = '\t'
+		}
+	}
+	num := fmt.Sprint(d.Start.Line)
+	gutter := strings.Repeat(" ", len(num))
+	return fmt.Sprintf(" %s | %s\n %s | %s%s\n", num, line, gutter, pad, strings.Repeat("^", width))
 }
 
 func (ds *Diagnostics) add(code, cat string, s, e Pos, msg string) *Diagnostic {
@@ -49,6 +98,7 @@ func (ds *Diagnostics) HasErrors() bool { return len(ds.List) > 0 }
 func (ds *Diagnostics) WriteText(w io.Writer) {
 	for _, d := range ds.List {
 		fmt.Fprintln(w, d.Error())
+		io.WriteString(w, ds.snippet(d))
 		if d.Expected != "" || d.Actual != "" {
 			fmt.Fprintf(w, "    expected: %s, found: %s\n", d.Expected, d.Actual)
 		}

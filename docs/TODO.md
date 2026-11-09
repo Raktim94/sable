@@ -36,7 +36,7 @@
 - [ ] B1 error kinds / typed errors, `match` on error code
 - [ ] B2 `err_wrap(e, "context")`
 - [ ] B3 DWARF line info so gdb works
-- [ ] B4 source-line snippet + caret in text diagnostics
+- [x] B4 source-line snippet + caret in text diagnostics
 - [ ] B5 `sable check --json` fix suggestions (safe ones only)
 - [ ] B6 warnings: unused variable, unreachable code, shadowing
 - [ ] B7 `sable explain E0210` long-form docs

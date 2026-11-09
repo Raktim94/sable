@@ -542,3 +542,16 @@ func TestStdinAndArgs(t *testing.T) {
 		t.Fatalf("read_stdin: got %q", out)
 	}
 }
+
+// TestDiagnosticSnippet: text diagnostics show the source line with a caret range under the error.
+func TestDiagnosticSnippet(t *testing.T) {
+	_, ds := compiler.Frontend("snip.sb", "fn main() {\n    let x: Int = \"hello\"\n}\n")
+	var sb strings.Builder
+	ds.WriteText(&sb)
+	out := sb.String()
+	for _, want := range []string{"snip.sb:2:18", " 2 |     let x: Int = \"hello\"", "^^^^^^^"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}

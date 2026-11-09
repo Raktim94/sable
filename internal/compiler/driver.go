@@ -19,6 +19,7 @@ var rtFS embed.FS
 // "std/x" come from the embedded standard library; others are paths relative
 // to the importing file. Each file is parsed once.
 func loadAll(name, src string, visited map[string]bool, all *Diagnostics, out *File, isMain bool) {
+	all.SetSource(name, src)
 	fd := &Diagnostics{File: name}
 	toks := Lex(src, fd)
 	ast := Parse(toks, fd)
