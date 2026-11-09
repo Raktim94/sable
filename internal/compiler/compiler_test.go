@@ -830,3 +830,41 @@ func TestHashSeedRandomised(t *testing.T) {
 		t.Fatal("iteration order never varied across runs: the hash seed is not random")
 	}
 }
+
+// TestSelfHostedLexer: the lexer written in Sable (selfhost/lexer.sb) must produce exactly the same tokens,
+// positions and automatic semicolons as the Go lexer on every Sable source file in the repository.
+func TestSelfHostedLexer(t *testing.T) {
+	exe := build(t, "../../selfhost/lexer.sb")
+	var files []string
+	for _, pat := range []string{"../../tests/programs/*.sb", "../../examples/*.sb", "std/*.sb", "rt/*.sb", "../../selfhost/*.sb", "../../tests/errors/*.sb"} {
+		m, _ := filepath.Glob(pat)
+		files = append(files, m...)
+	}
+	checked := 0
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		want, ok := compiler.DumpTokens(string(b))
+		if !ok {
+			continue // files with lexical errors are the Go lexer's business
+		}
+		cmd := exec.Command(exe, f)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if string(out) != want {
+			wl, gl := strings.Split(want, "\n"), strings.Split(string(out), "\n")
+			for i := 0; i < len(wl) && i < len(gl); i++ {
+				if wl[i] != gl[i] {
+					t.Fatalf("%s: token %d differs\n  go:   %q\n  sable: %q", f, i, wl[i], gl[i])
+				}
+			}
+			t.Fatalf("%s: token counts differ (go %d, sable %d)", f, len(wl), len(gl))
+		}
+		checked++
+	}
+	if checked < 80 {
+		t.Fatalf("only %d files compared", checked)
+	}
+	t.Logf("%d files lexed identically by the Go and the Sable lexer", checked)
+}

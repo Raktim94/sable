@@ -163,3 +163,24 @@ func BuiltinSignatures() []string {
 	sort.Strings(out)
 	return out
 }
+
+// DumpTokens renders the token stream as "KIND line:col raw" lines (the format the self-hosted lexer in
+// selfhost/lexer.sb prints). ok is false if the lexer reported errors.
+func DumpTokens(src string) (string, bool) {
+	ds := &Diagnostics{}
+	toks := Lex(src, ds)
+	names := map[TokKind]string{EOF: "EOF", IDENT: "IDENT", INT: "INT", FLOAT: "FLOAT", STRING: "STRING", INTERP: "INTERP", SEMI: "SEMI",
+		LPAREN: "LPAREN", RPAREN: "RPAREN", LBRACE: "LBRACE", RBRACE: "RBRACE", COMMA: "COMMA", COLON: "COLON", DOT: "DOT", ARROW: "ARROW",
+		QUESTION: "QUESTION", ASSIGN: "ASSIGN", PLUS: "PLUS", MINUS: "MINUS", STAR: "STAR", SLASH: "SLASH", PERCENT: "PERCENT", EQ: "EQ", NE: "NE",
+		LT: "LT", LE: "LE", GT: "GT", GE: "GE", ANDAND: "ANDAND", OROR: "OROR", BANG: "BANG", KW_FN: "KW_FN", KW_LET: "KW_LET", KW_VAR: "KW_VAR",
+		KW_IF: "KW_IF", KW_ELSE: "KW_ELSE", KW_WHILE: "KW_WHILE", KW_RETURN: "KW_RETURN", KW_STRUCT: "KW_STRUCT", KW_TRUE: "KW_TRUE",
+		KW_FALSE: "KW_FALSE", KW_NONE: "KW_NONE", KW_BREAK: "KW_BREAK", KW_CONTINUE: "KW_CONTINUE", KW_ENUM: "KW_ENUM", KW_CONST: "KW_CONST",
+		AMP: "AMP", PIPE: "PIPE", CARET: "CARET", SHL: "SHL", SHR: "SHR", KW_IMPORT: "KW_IMPORT", KW_FOR: "KW_FOR", KW_IN: "KW_IN",
+		DOTDOT: "DOTDOT", PLUSEQ: "PLUSEQ", MINUSEQ: "MINUSEQ", STAREQ: "STAREQ", SLASHEQ: "SLASHEQ", PERCENTEQ: "PERCENTEQ",
+		LBRACKET: "LBRACKET", RBRACKET: "RBRACKET", KW_MATCH: "KW_MATCH", FATARROW: "FATARROW"}
+	var b strings.Builder
+	for _, t := range toks {
+		fmt.Fprintf(&b, "%s %d:%d %s\n", names[t.Kind], t.Start.Line, t.Start.Col, src[t.Start.Off:t.End.Off])
+	}
+	return b.String(), !ds.HasErrors()
+}
