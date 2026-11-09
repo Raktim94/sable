@@ -8,7 +8,9 @@ import (
 
 // Pos is a source position (1-based line/column, 0-based byte offset).
 type Pos struct {
-	Off, Line, Col int
+	Off  int `json:"off"`
+	Line int `json:"line"`
+	Col  int `json:"col"`
 }
 
 // Diagnostic is a machine-readable compiler message. Every diagnostic has a
