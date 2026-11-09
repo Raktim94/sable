@@ -310,6 +310,19 @@ func (f *fgen) genStmt(st Stmt) {
 		f.emit("jmp .Lf%d_ret", f.id)
 	case *IfStmt:
 		elseL, endL := f.newLabel(), f.newLabel()
+		if s.BindName == "" && s.Cond.ty().Kind == TBool {
+			f.genCond(s.Cond, elseL, false) // fused compare-and-branch
+			f.genBlock(s.Then)
+			if s.Else != nil {
+				f.emit("jmp %s", endL)
+			}
+			f.label(elseL)
+			if s.Else != nil {
+				f.genStmt(s.Else)
+				f.label(endL)
+			}
+			return
+		}
 		f.genExpr(s.Cond)
 		isRes := s.Cond.ty().Kind == TResult
 		var res slot
@@ -347,9 +360,13 @@ func (f *fgen) genStmt(st Stmt) {
 	case *WhileStmt:
 		top, end := f.newLabel(), f.newLabel()
 		f.label(top)
-		f.genExpr(s.Cond)
-		f.emit("test rax, rax")
-		f.emit("jz %s", end)
+		if s.BindSym == nil && s.Cond.ty().Kind == TBool {
+			f.genCond(s.Cond, end, false)
+		} else {
+			f.genExpr(s.Cond)
+			f.emit("test rax, rax")
+			f.emit("jz %s", end)
+		}
 		if s.BindSym != nil {
 			f.store(f.slotFor(s.BindSym))
 		}
@@ -541,6 +558,25 @@ func (f *fgen) genBinary(x *Binary) {
 	}
 	lt, rt := x.L.ty(), x.R.ty()
 	isStr := lt.Kind == TString && !lt.Opt && rt.Kind == TString && !rt.Opt
+	if imm, ok := f.immOf(x.R); ok && !isStr {
+		switch x.Op {
+		case PLUS, MINUS, AMP, PIPE, CARET:
+			f.genExpr(x.L)
+			f.emit("%s rax, %d", map[TokKind]string{PLUS: "add", MINUS: "sub", AMP: "and", PIPE: "or", CARET: "xor"}[x.Op], imm)
+			if x.Op == PLUS || x.Op == MINUS {
+				f.emit("jo sable_overflow_trap")
+			}
+			return
+		case EQ, NE, LT, LE, GT, GE:
+			if lt.Kind == TInt || lt.Kind == TBool {
+				f.genExpr(x.L)
+				f.emit("cmp rax, %d", imm)
+				f.emit("set%s al", map[TokKind]string{EQ: "e", NE: "ne", LT: "l", LE: "le", GT: "g", GE: "ge"}[x.Op])
+				f.emit("movzx eax, al")
+				return
+			}
+		}
+	}
 	// Evaluate operands: L into a temp (rooted if it is a GC pointer), R into rax.
 	if f.isSimple(x.R) && !isStr {
 		f.genExpr(x.L)
@@ -951,5 +987,103 @@ func (g *gen) emitReachable() {
 		if seen[ft.sym] {
 			g.out.WriteString(ft.text)
 		}
+	}
+}
+
+// immOf reports whether e is a compile-time Int/Bool constant that fits a 32-bit immediate.
+func (f *fgen) immOf(e Expr) (int64, bool) {
+	var v int64
+	switch x := e.(type) {
+	case *IntLit:
+		v = x.Val
+	case *BoolLit:
+		if x.Val {
+			v = 1
+		}
+	case *Ident:
+		if x.Const == nil {
+			return 0, false
+		}
+		v = x.Const.Val
+	default:
+		return 0, false
+	}
+	return v, v >= -1<<31 && v <= 1<<31-1
+}
+
+var invCC = map[string]string{"e": "ne", "ne": "e", "l": "ge", "ge": "l", "le": "g", "g": "le"}
+
+// genCond jumps to target when e evaluates to jumpIf, otherwise falls through. Comparisons
+// become cmp+jcc with no boolean materialised; && and || short-circuit into jumps.
+func (f *fgen) genCond(e Expr, target string, jumpIf bool) {
+	switch x := e.(type) {
+	case *BoolLit:
+		if x.Val == jumpIf {
+			f.emit("jmp %s", target)
+		}
+		return
+	case *Unary:
+		if x.Op == BANG {
+			f.genCond(x.X, target, !jumpIf)
+			return
+		}
+	case *Binary:
+		switch x.Op {
+		case ANDAND:
+			if !jumpIf {
+				f.genCond(x.L, target, false)
+				f.genCond(x.R, target, false)
+			} else {
+				skip := f.newLabel()
+				f.genCond(x.L, skip, false)
+				f.genCond(x.R, target, true)
+				f.label(skip)
+			}
+			return
+		case OROR:
+			if jumpIf {
+				f.genCond(x.L, target, true)
+				f.genCond(x.R, target, true)
+			} else {
+				skip := f.newLabel()
+				f.genCond(x.L, skip, true)
+				f.genCond(x.R, target, false)
+				f.label(skip)
+			}
+			return
+		case EQ, NE, LT, LE, GT, GE:
+			lt, rt := x.L.ty(), x.R.ty()
+			if (lt.Kind == TInt || lt.Kind == TBool) && lt == rt {
+				cc := map[TokKind]string{EQ: "e", NE: "ne", LT: "l", LE: "le", GT: "g", GE: "ge"}[x.Op]
+				if imm, ok := f.immOf(x.R); ok {
+					f.genExpr(x.L)
+					f.emit("cmp rax, %d", imm)
+				} else if f.isSimple(x.R) {
+					f.genExpr(x.L)
+					f.loadSimple(x.R, "rcx")
+					f.emit("cmp rax, rcx")
+				} else {
+					tmp := f.newSlot(false)
+					f.genExpr(x.L)
+					f.store(tmp)
+					f.genExpr(x.R)
+					f.emit("mov rcx, rax")
+					f.load(tmp, "rax")
+					f.emit("cmp rax, rcx")
+				}
+				if !jumpIf {
+					cc = invCC[cc]
+				}
+				f.emit("j%s %s", cc, target)
+				return
+			}
+		}
+	}
+	f.genExpr(e)
+	f.emit("test rax, rax")
+	if jumpIf {
+		f.emit("jnz %s", target)
+	} else {
+		f.emit("jz %s", target)
 	}
 }
