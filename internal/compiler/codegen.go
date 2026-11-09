@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -46,7 +47,13 @@ type Options struct {
 	File  string // source file name shown in traces
 }
 
+type funcText struct {
+	sym  string
+	text string
+}
+
 type gen struct {
+	funcs    []funcText
 	opts     Options
 	dbgNames []string
 	out      strings.Builder
@@ -86,6 +93,7 @@ func GenerateOpts(f *File, o Options) string {
 	for _, fn := range f.Funcs {
 		g.genFunc(fn)
 	}
+	g.emitReachable()
 	mf := 0
 	for _, fn := range f.Funcs {
 		if fn.Name == "main" && !isRT(fn.File) && fn.RetTy.Kind == TResult {
@@ -230,7 +238,7 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	text = strings.ReplaceAll(text, fmt.Sprintf(".Lf%d_sz", f.id), fmt.Sprint((ro+16+15)/16*16))
 	o.Reset()
 	o.WriteString(peephole(text))
-	g.out.WriteString(o.String())
+	g.funcs = append(g.funcs, funcText{symName(fn), o.String()})
 }
 
 func (f *fgen) genBlock(b *Block) {
@@ -909,5 +917,40 @@ func (f *fgen) genIntrinsic(x *Call) {
 		f.emit("call sable_fn_main")
 	case "str_addr", "to_str":
 		f.emit("mov rax, rdi")
+	}
+}
+
+var symRe = regexp.MustCompile(`sable_[A-Za-z0-9_]+`)
+
+// emitReachable writes only functions reachable from the entry points (dead-function
+// elimination): smaller binaries and less code to attack or audit.
+func (g *gen) emitReachable() {
+	text := map[string]string{}
+	for _, ft := range g.funcs {
+		text[ft.sym] = ft.text
+	}
+	seen := map[string]bool{}
+	var visit func(sym string)
+	visit = func(sym string) {
+		if seen[sym] {
+			return
+		}
+		t, ok := text[sym]
+		if !ok {
+			return
+		}
+		seen[sym] = true
+		for _, m := range symRe.FindAllString(t, -1) {
+			visit(m)
+		}
+	}
+	// roots: process entry, the arithmetic trap stubs' targets, and main
+	for _, root := range []string{"sable_start", "sable_fn_main", "sable_panic_overflow", "sable_panic_divzero"} {
+		visit(root)
+	}
+	for _, ft := range g.funcs { // keep source order for deterministic output
+		if seen[ft.sym] {
+			g.out.WriteString(ft.text)
+		}
 	}
 }

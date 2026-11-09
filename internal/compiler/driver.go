@@ -96,6 +96,7 @@ func EmitAsmOpts(file, src string, o Options) (string, *Diagnostics) {
 		return "", ds
 	}
 	o.File = filepath.Base(file)
+	InlineSmall(ast, o.Debug)
 	return GenerateOpts(ast, o), ds
 }
 
