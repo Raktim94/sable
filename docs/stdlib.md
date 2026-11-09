@@ -326,13 +326,16 @@ std/session: signed tokens, cookies and CSRF tokens for logins and sessions. Bui
 Tokens are signed, not encrypted: anyone can read the payload, nobody can change it. Keep the secret long (32+ random
 bytes, e.g. random_hex(32)) and out of source control. Rotating the secret invalidates every token.
 
+    const MIN_SECRET_LEN = 16
     fn sign_token(secret: String, payload: String) -> String
+        A short or empty secret makes tokens forgeable, so signing with one is a programming error (panic), not a runtime condition.
     fn verify_token(secret: String, token: String) -> String!
     fn issue_token(secret: String, payload: String, ttl_seconds: Int) -> String
         issue_token signs "<expiry unix time>:<payload>"; check_token verifies the signature and the expiry.
     fn check_token(secret: String, token: String) -> String!
     fn cookie_get(req: String, name: String) -> String
         cookie_get returns the value of a cookie sent by the client, or "".
+    fn cookie_safe(s: String) -> Bool
     fn set_cookie(name: String, value: String, max_age_seconds: Int) -> String
         set_cookie builds a "Set-Cookie: ..." header line (for with_header) with safe defaults.
         The name and value must not contain ';', ',', spaces or control characters (token values from this module never do).

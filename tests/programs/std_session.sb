@@ -2,10 +2,10 @@ import "std/session"
 import "std/test"
 
 fn main() -> Unit! {
-    let secret = "test-secret-key"
+    let secret = "test-secret-key-0123"
     let t = sign_token(secret, "user:42")
     assert_eq(verify_token(secret, t)?, "user:42")
-    if let x = verify_token("other-secret", t) { println("unexpected ${x}") } else e { println(err_msg(e)) }
+    if let x = verify_token("other-secret-key-9999", t) { println("unexpected ${x}") } else e { println(err_msg(e)) }
     let forged = base64url_encode("user:1") + substr(t, index_of(t, "."), len(t) - index_of(t, "."))
     if let x = verify_token(secret, forged) { println("unexpected ${x}") } else e { println(err_msg(e)) }
     if let x = verify_token(secret, "nodot") { println("unexpected ${x}") } else e { println(err_msg(e)) }

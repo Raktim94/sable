@@ -124,7 +124,7 @@ fn rt_file_exists(path: Int) -> Int {
 fn rt_append_file(path: Int, content: Int) -> Int {
     let pc = path_cstr(path)
     if pc == 0 {
-        return io_fail("path too long", path, 36)
+        return io_fail("invalid path (too long or contains a NUL byte)", path, 36)
     }
     let fd = sys(2, pc, 1089, 420, 0, 0)
     if fd < 0 {
@@ -138,7 +138,7 @@ fn rt_append_file(path: Int, content: Int) -> Int {
 fn rt_remove_file(path: Int) -> Int {
     let pc = path_cstr(path)
     if pc == 0 {
-        return io_fail("path too long", path, 36)
+        return io_fail("invalid path (too long or contains a NUL byte)", path, 36)
     }
     let r = sys(87, pc, 0, 0, 0, 0)
     if r < 0 {
@@ -151,7 +151,7 @@ fn rt_remove_file(path: Int) -> Int {
 fn rt_list_dir(path: Int) -> Int {
     let pc = path_cstr(path)
     if pc == 0 {
-        return io_fail("path too long", path, 36)
+        return io_fail("invalid path (too long or contains a NUL byte)", path, 36)
     }
     let fd = sys(2, pc, 65536, 0, 0, 0)
     if fd < 0 {

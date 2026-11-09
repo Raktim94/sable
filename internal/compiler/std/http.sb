@@ -139,7 +139,7 @@ fn http_response(code: Int, ctype: String, body: String) -> String {
 // with_header inserts one header line ("Name: value") into a response built by http_response and friends.
 // CR and LF in the line are rejected (header injection): the response is returned unchanged.
 fn with_header(resp: String, line: String) -> String {
-    if index_of(line, "\r") >= 0 || index_of(line, "\n") >= 0 {
+    if len(line) == 0 || index_of(line, "\r") >= 0 || index_of(line, "\n") >= 0 || index_of(line, "\0") >= 0 {
         return resp
     }
     let e = index_of(resp, "\r\n")

@@ -868,3 +868,46 @@ func TestSelfHostedLexer(t *testing.T) {
 	}
 	t.Logf("%d files lexed identically by the Go and the Sable lexer", checked)
 }
+
+// TestWorkerRestarted: a request that crashes a worker (panic in the handler) must not take the service down;
+// the supervisor starts a replacement worker.
+func TestWorkerRestarted(t *testing.T) {
+	src := `import "std/http"
+import "std/serve"
+
+fn handle(req: String) -> String {
+    if http_path(req) == "/boom" {
+        let xs: [Int] = []
+        return http_text(200, str(xs[3]))
+    }
+    http_text(200, "alive")
+}
+
+fn main() {
+    var port = 8080
+    if is_int(env("PORT")) {
+        port = parse_int(env("PORT"))
+    }
+    serve(port, 1, handle)
+}
+`
+	p := filepath.Join(t.TempDir(), "boom.sb")
+	os.WriteFile(p, []byte(src), 0o644)
+	port, stop := startServer(t, p, "SABLE_GC_STRESS=0")
+	defer stop()
+	if r := httpGet(t, port, "GET / HTTP/1.1\r\n\r\n"); !strings.Contains(r, "alive") {
+		t.Fatalf("first request: %q", r)
+	}
+	httpGet(t, port, "GET /boom HTTP/1.1\r\n\r\n") // kills the worker
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		r := httpGet(t, port, "GET / HTTP/1.1\r\n\r\n")
+		if strings.Contains(r, "alive") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("service did not come back after a worker crash: %q", r)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}

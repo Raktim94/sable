@@ -1,0 +1,32 @@
+import "std/session"
+import "std/test"
+
+fn main() -> Unit! {
+    // is_int / parse_int are exact at the 64-bit limits
+    assert_true(is_int("9223372036854775807"), "max int")
+    assert_true(!is_int("9223372036854775808"), "max+1")
+    assert_true(is_int("-9223372036854775808"), "min int")
+    assert_true(!is_int("-9223372036854775809"), "min-1")
+    assert_true(!is_int("99999999999999999999"), "20 digits")
+    assert_true(!is_int("+5") && !is_int("5 ") && !is_int("") && !is_int("-"), "malformed")
+    assert_eq(parse_int("9223372036854775807"), 9223372036854775807)
+    assert_eq(parse_int("-9223372036854775808"), -9223372036854775807 - 1)
+    assert_eq(parse_int("-12"), -12)
+
+    // a NUL byte can not truncate a path
+    assert_eq(read_file("/etc/hostname" + chr(0) + "x"), "")
+    if let r = write_file("/tmp/sable_nul_test" + chr(0) + "evil", "x") { println("unexpected") } else e { println("nul path refused") }
+    assert_true(!file_exists("/tmp/sable_nul_test"), "no truncated file")
+
+    // header / cookie injection is dropped
+    assert_eq(set_cookie("sid", "a;b", 10), "")
+    assert_eq(set_cookie("sid", "x\r\nSet-Cookie: evil=1", 10), "")
+    assert_eq(set_cookie("", "x", 10), "")
+    let resp = with_header(http_text(200, "hi"), set_cookie("sid", "a;b", 10))
+    assert_eq(resp, http_text(200, "hi"))
+    assert_eq(with_header(resp, "X: a" + chr(0)), resp)
+
+    // short secrets are refused for verification
+    if let x = verify_token("short", "a.b") { println("unexpected") } else e { println(err_msg(e)) }
+    println("security ok")
+}

@@ -10,12 +10,21 @@
 import "std/crypto"
 import "std/http"
 
+const MIN_SECRET_LEN = 16
+
+// A short or empty secret makes tokens forgeable, so signing with one is a programming error (panic), not a runtime condition.
 fn sign_token(secret: String, payload: String) -> String {
+    if len(secret) < MIN_SECRET_LEN {
+        panic("session secret must be at least 16 bytes (use random_hex(32))")
+    }
     let body = base64url_encode(payload)
     body + "." + base64url_encode(hmac_sha256(secret, body))
 }
 
 fn verify_token(secret: String, token: String) -> String! {
+    if len(secret) < MIN_SECRET_LEN {
+        return fail("session secret must be at least 16 bytes")
+    }
     let dot = index_of(token, ".")
     if dot < 0 {
         return fail("malformed token")
@@ -70,9 +79,22 @@ fn cookie_get(req: String, name: String) -> String {
     ""
 }
 
+fn cookie_safe(s: String) -> Bool {
+    for i in 0..len(s) {
+        let c = char_at(s, i)
+        if c <= 32 || c >= 127 || c == ';' || c == ',' || c == '"' || c == '\\' {
+            return false
+        }
+    }
+    true
+}
+
 // set_cookie builds a "Set-Cookie: ..." header line (for with_header) with safe defaults.
 // The name and value must not contain ';', ',', spaces or control characters (token values from this module never do).
 fn set_cookie(name: String, value: String, max_age_seconds: Int) -> String {
+    if !cookie_safe(name) || !cookie_safe(value) || len(name) == 0 {
+        return "" // with_header ignores an empty line: a bad cookie is dropped rather than injecting headers
+    }
     "Set-Cookie: ${name}=${value}; Path=/; Max-Age=${max_age_seconds}; HttpOnly; Secure; SameSite=Lax"
 }
 

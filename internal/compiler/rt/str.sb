@@ -258,25 +258,51 @@ fn rt_char_at(s: Int, i: Int) -> Int {
     peek8(s + 8 + i)
 }
 
+// rt_is_int: optional '-', 1..19 digits, and the value fits in a 64-bit Int exactly (no '+', no spaces).
 fn rt_is_int(s: Int) -> Int {
     let n = slen(s)
     var i = 0
+    var neg = 0
     if n > 0 && peek8(s + 8) == 45 {
         i = 1
+        neg = 1
     }
-    if i == n || n - i > 18 {
+    let digits = n - i
+    if digits < 1 || digits > 19 {
         return 0
     }
-    while i < n {
-        let c = peek8(s + 8 + i)
+    var k = i
+    while k < n {
+        let c = peek8(s + 8 + k)
         if c < 48 || c > 57 {
             return 0
         }
-        i += 1
+        k += 1
+    }
+    if digits == 19 {
+        // compare with 9223372036854775807 (or ...808 when negative), digit by digit
+        let lim = str_addr("9223372036854775807") + 8
+        k = 0
+        while k < 19 {
+            var d = peek8(lim + k)
+            if neg == 1 && k == 18 {
+                d = 56
+            }
+            let c = peek8(s + 8 + i + k)
+            if c < d {
+                return 1
+            }
+            if c > d {
+                return 0
+            }
+            k += 1
+        }
     }
     1
 }
 
+// rt_parse_int returns the value of an integer string, or 0 if rt_is_int says it is not one. Accumulates negatively
+// so -9223372036854775808 does not overflow.
 fn rt_parse_int(s: Int) -> Int {
     if rt_is_int(s) == 0 {
         return 0
@@ -290,13 +316,13 @@ fn rt_parse_int(s: Int) -> Int {
     }
     var v = 0
     while i < n {
-        v = v * 10 + (peek8(s + 8 + i) - 48)
+        v = v * 10 - (peek8(s + 8 + i) - 48)
         i += 1
     }
     if neg == 1 {
-        return -v
+        return v
     }
-    v
+    -v
 }
 
 // html_escape: & < > " ' become entities; the SSR/SSG defence against HTML injection.

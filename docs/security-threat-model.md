@@ -9,3 +9,11 @@ Not guaranteed: the C runtime and the compiler are unaudited and unfuzzed; the c
 to `gcc` with generated temp files (mode 0600, removed after build). Memory safety would not remove logic/authorization bugs,
 deadlocks, DoS or insecure config. Planned: fuzzing lexer/parser/checker, sanitizer builds of the runtime, input limits,
 dependency lockfile+integrity, vulnerability reporting policy, TLS via audited libraries (no custom crypto).
+
+## Audit round (v0.2.1)
+Fixed: NUL bytes in file paths truncated them at the OS (path-truncation); `is_int`/`parse_int` rejected valid 19-digit values;
+signing with a short/empty secret was allowed (now a panic / error); cookie and header injection (`;`, CR, LF, NUL) now drops
+the header; a handler panic killed the only worker (now a supervisor restarts workers, rate limited); quadratic string building
+(JSON parser, base64, url_decode, headers) made 1 MiB inputs a CPU denial of service; map hashing was predictable (now seeded).
+Still true: no TLS, no external audit, no stack canaries, `s = s + x` loops are quadratic in user code, one process per worker
+(no shared memory), request bodies up to 1 MiB are buffered in memory per connection (10,000 connections per worker maximum).
