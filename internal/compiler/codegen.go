@@ -787,6 +787,29 @@ func (f *fgen) passArgs(args []Expr, base ...int) (done func()) {
 	if len(base) > 0 {
 		b0 = base[0]
 	}
+	// Common case: exactly one argument needs evaluation and the rest are loads. If it is not a GC pointer it goes
+	// straight from rax to its register (no temporary, no store/reload). GC pointers keep the rooted temporary:
+	// runtime functions take raw addresses in Int parameters, which are not roots, so the caller must keep the object alive.
+	nonSimple := -1
+	count := 0
+	for i, a := range args {
+		if !f.isSimple(a) {
+			nonSimple = i
+			count++
+		}
+	}
+	if count == 1 && !args[nonSimple].ty().IsRef() {
+		f.genExpr(args[nonSimple])
+		for i, a := range args {
+			if i != nonSimple {
+				f.loadSimple(a, argRegs[i+b0])
+			}
+		}
+		if argRegs[nonSimple+b0] != "rax" {
+			f.emit("mov %s, rax", argRegs[nonSimple+b0])
+		}
+		return func() {}
+	}
 	tmps := make([]slot, len(args))
 	for i, a := range args {
 		if f.isSimple(a) {
@@ -1183,6 +1206,9 @@ func peephole(text string) string {
 			if prev == strings.TrimPrefix(ln, "\tmov rax, ")+", rax" {
 				continue
 			}
+		}
+		if n := len(out); n > 0 && strings.HasSuffix(ln, ":") && !strings.HasPrefix(ln, "\t") && out[n-1] == "\tjmp "+strings.TrimSuffix(ln, ":") {
+			out = out[:n-1] // a jump to the very next label does nothing
 		}
 		out = append(out, ln)
 	}

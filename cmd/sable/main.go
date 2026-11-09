@@ -6,13 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/raktim94/sable/internal/compiler"
 )
 
 // version is set at release time with -ldflags "-X main.version=...".
-var version = "0.2.0-dev"
+var version = "0.2.0"
 
 const usage = `sable ` + "%s" + ` - a native, self-contained language (no gcc, no libc)
 
@@ -129,6 +130,10 @@ func cmdCompile(cmd string, args []string) int {
 			return 1
 		}
 		if cmd == "run" {
+			if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+				fmt.Fprintf(os.Stderr, "sable run needs Linux x86-64 (this is %s/%s). The program was compiled; use `sable build -o app file.sb` and run it on a Linux x86-64 machine.\n", runtime.GOOS, runtime.GOARCH)
+				return 3
+			}
 			c := exec.Command(target, rest[1:]...)
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			if err := c.Run(); err != nil {

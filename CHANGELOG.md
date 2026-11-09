@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.2.0 (2026-11-09) - "usable" round
+Language: closures (capture `let` by value), `if` / `if let` / `match` as expressions, literal match patterns, method-call syntax
+(`xs.map(f)`), char literals, raw strings, struct shorthand, `for i, x in xs`, string ordering, string constants, `/=` `%=`.
+Standard library: `std/str`, `std/math`, `std/test`, `std/crypto` (SHA-256, HMAC, base64), `std/session` (signed tokens, cookies, CSRF),
+`std/net` + `std/httpc` (outbound TCP, DNS, plain-HTTP client), `std/time`, `std/log`, JSON floats.
+Runtime: command-line arguments, stdin, `exit`, file operations, `list_dir`, kernel CSPRNG, constant-time compare, stack-overflow handler.
+Servers: HTTP/1.1 keep-alive and pipelining (299k req/s on the test machine), request-smuggling-safe framing.
+Tooling: `sable new`, `sable test`, `sable fmt`, source-snippet diagnostics, `install.sh`, release workflow, VS Code grammar.
+Docs: a tour whose code is compiled by the test suite. Known gaps: see README "Honest caveats" and docs/STATUS.md.
+
+## 0.1.0
+Self-contained compiler (own assembler, ELF writer and runtime), structs, enums, generics, results, GC, epoll server.

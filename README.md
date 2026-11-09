@@ -124,9 +124,9 @@ examples/  benchmarks/  docs/
 
 ## Honest caveats
 
-- Performance claims are limited to the numbers above. The code generator is naive; speed work (register allocation) is next.
+- Performance claims are limited to the numbers above. The code generator is naive (no register allocation).
 - The runtime and compiler have had no external audit. See [SECURITY.md](SECURITY.md).
-- Example servers handle one connection at a time per worker process, with no TLS.
+- No TLS (terminate it at a reverse proxy or tunnel such as Caddy, nginx or Cloudflare Tunnel), no threads (scale with worker processes), no database drivers (use files, or a service over HTTP), x86-64 Linux only.
 - No license has been chosen yet; until one is added, all rights are reserved by the author.
 
 ## Contributing

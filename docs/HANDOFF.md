@@ -91,6 +91,7 @@ Examples: `examples/{hello,http_server,ssr_app,ssg_site,epoll_server}.sb`.
   `fmt` (`internal/format`, conservative re-indenter, raw-string/char-literal aware), `version`. Diagnostics print a source snippet with carets (`Diagnostics.Sources`).
   `docs/tour.md` code blocks are compiled by `TestTourCompiles`. `install.sh`, `.github/workflows/release.yml` (untested until a tag is pushed), `editors/vscode`.
 - Small syntax: char literals (`'a'` -> Int), backtick raw strings, `P { x, y }`, `for i, x in xs`, string `< <= > >=`, `/=` `%=`.
+- Pitfall: runtime (`rt_`) functions take GC pointers as `Int` parameters, which are NOT roots. `passArgs` must keep ref-typed argument values in rooted temporaries across the call (a "skip the temp" optimisation broke `GC_STRESS` runs; only non-ref single args take the fast path).
 - Pitfall (again): `pkill -f <pattern>` killed the calling shell. Use `pgrep -x name` / PIDs.
 
 ## 4. Conventions that keep the suite meaningful
