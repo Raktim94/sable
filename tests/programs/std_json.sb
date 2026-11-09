@@ -1,0 +1,25 @@
+import "std/json"
+fn show(src: String) {
+    if let v = json_parse(src) {
+        println("ok " + json_stringify(v))
+    } else e {
+        println("err " + err_msg(e) + " code=" + str(err_code(e)))
+    }
+}
+fn main() {
+    show("{\"name\": \"Ann\", \"age\": 31, \"tags\": [\"a\", \"b\\n\"], \"ok\": true, \"none\": null}")
+    show("[1, -2, 3]")
+    show("[1, 2")
+    show("{\"a\": 01}")
+    show("tru")
+    show("[1] x")
+    var deep = ""
+    var i = 0
+    while i < 70 { deep = deep + "[" ; i += 1 }
+    show(deep)
+    if let v = json_parse("{\"user\": {\"name\": \"Bo\", \"id\": 7}}") {
+        println(json_str_or(json_get(json_get(v, "user"), "name"), "?"))
+        println(json_int_or(json_get(json_get(v, "user"), "id"), -1))
+        println(json_int_or(json_get(v, "missing"), -1))
+    }
+}

@@ -1,0 +1,369 @@
+// std/json: JSON values, a strict parser with limits, and a serializer. Pure Sable.
+// Numbers are 64-bit integers (no floats yet). The parser rejects: depth > 64, trailing garbage,
+// control characters in strings, bad escapes, leading zeros, and input over 1 MiB.
+
+enum Json {
+    JNull
+    JBool(Bool)
+    JNum(Int)
+    JStr(String)
+    JArr([Json])
+    JObj({String: Json})
+}
+
+const JSON_MAX_DEPTH = 64
+const JSON_MAX_LEN = 1048576
+
+// json_escape returns s as a quoted JSON string literal.
+fn json_escape(s: String) -> String {
+    var out = "\""
+    var i = 0
+    while i < len(s) {
+        let c = char_at(s, i)
+        if c == 34 {
+            out = out + "\\\""
+        } else if c == 92 {
+            out = out + "\\\\"
+        } else if c == 10 {
+            out = out + "\\n"
+        } else if c == 13 {
+            out = out + "\\r"
+        } else if c == 9 {
+            out = out + "\\t"
+        } else if c < 32 {
+            out = out + "\\u00" + hex_digit(c / 16) + hex_digit(c % 16)
+        } else {
+            out = out + chr(c)
+        }
+        i += 1
+    }
+    out + "\""
+}
+
+fn json_hexval(c: Int) -> Int {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55
+    }
+    -1
+}
+
+fn hex_digit(n: Int) -> String {
+    if n < 10 {
+        return chr(48 + n)
+    }
+    chr(87 + n)
+}
+
+fn json_stringify(v: Json) -> String {
+    match v {
+        JNull => {
+            return "null"
+        }
+        JBool(b) => {
+            return bool_str(b)
+        }
+        JNum(n) => {
+            return str(n)
+        }
+        JStr(s) => {
+            return json_escape(s)
+        }
+        JArr(items) => {
+            var out = "["
+            var first = true
+            for it in items {
+                if !first {
+                    out = out + ","
+                }
+                first = false
+                out = out + json_stringify(it)
+            }
+            return out + "]"
+        }
+        JObj(fields) => {
+            var out = "{"
+            var first = true
+            for k in keys(fields) {
+                if !first {
+                    out = out + ","
+                }
+                first = false
+                out = out + json_escape(k) + ":" + json_stringify(fields[k])
+            }
+            return out + "}"
+        }
+    }
+}
+
+// Parser state lives in a small struct so helpers can share the cursor.
+struct JP {
+    var src: String
+    var pos: Int
+}
+
+fn jp_ws(p: JP) {
+    while p.pos < len(p.src) {
+        let c = char_at(p.src, p.pos)
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            p.pos += 1
+        } else {
+            return
+        }
+    }
+}
+
+fn jp_err(p: JP, what: String) -> Json! {
+    fail_code(400, "invalid JSON at byte ${p.pos}: ${what}")
+}
+
+fn jp_lit(p: JP, word: String, v: Json) -> Json! {
+    if p.pos + len(word) <= len(p.src) && substr(p.src, p.pos, len(word)) == word {
+        p.pos += len(word)
+        return v
+    }
+    jp_err(p, "unexpected token")
+}
+
+fn jp_value(p: JP, depth: Int) -> Json! {
+    if depth > JSON_MAX_DEPTH {
+        return jp_err(p, "nesting too deep")
+    }
+    jp_ws(p)
+    if p.pos >= len(p.src) {
+        return jp_err(p, "unexpected end of input")
+    }
+    let c = char_at(p.src, p.pos)
+    if c == 110 {
+        return jp_lit(p, "null", JNull)
+    }
+    if c == 116 {
+        return jp_lit(p, "true", JBool(true))
+    }
+    if c == 102 {
+        return jp_lit(p, "false", JBool(false))
+    }
+    if c == 34 {
+        let s = jp_string(p)?
+        return JStr(s)
+    }
+    if c == 91 {
+        return jp_array(p, depth)
+    }
+    if c == 123 {
+        return jp_object(p, depth)
+    }
+    if c == 45 || (c >= 48 && c <= 57) {
+        return jp_number(p)
+    }
+    jp_err(p, "unexpected character")
+}
+
+fn jp_number(p: JP) -> Json! {
+    let start = p.pos
+    if char_at(p.src, p.pos) == 45 {
+        p.pos += 1
+    }
+    let digits = p.pos
+    while p.pos < len(p.src) && char_at(p.src, p.pos) >= 48 && char_at(p.src, p.pos) <= 57 {
+        p.pos += 1
+    }
+    let n = p.pos - digits
+    if n == 0 {
+        return jp_err(p, "digit expected")
+    }
+    if n > 1 && char_at(p.src, digits) == 48 {
+        return jp_err(p, "leading zero")
+    }
+    if n > 18 {
+        return jp_err(p, "number out of range")
+    }
+    if p.pos < len(p.src) {
+        let d = char_at(p.src, p.pos)
+        if d == 46 || d == 101 || d == 69 {
+            return jp_err(p, "fractions and exponents are not supported")
+        }
+    }
+    JNum(parse_int(substr(p.src, start, p.pos - start)))
+}
+
+fn jp_string(p: JP) -> String! {
+    p.pos += 1 // opening quote
+    var out = ""
+    while true {
+        if p.pos >= len(p.src) {
+            return fail_code(400, "invalid JSON at byte ${p.pos}: unterminated string")
+        }
+        let c = char_at(p.src, p.pos)
+        if c == 34 {
+            p.pos += 1
+            return out
+        }
+        if c < 32 {
+            return fail_code(400, "invalid JSON at byte ${p.pos}: control character in string")
+        }
+        if c == 92 {
+            p.pos += 1
+            if p.pos >= len(p.src) {
+                return fail_code(400, "invalid JSON at byte ${p.pos}: bad escape")
+            }
+            let e = char_at(p.src, p.pos)
+            if e == 110 {
+                out = out + "\n"
+            } else if e == 116 {
+                out = out + "\t"
+            } else if e == 114 {
+                out = out + "\r"
+            } else if e == 34 || e == 92 || e == 47 {
+                out = out + chr(e)
+            } else if e == 98 {
+                out = out + chr(8)
+            } else if e == 102 {
+                out = out + chr(12)
+            } else if e == 117 {
+                if p.pos + 4 >= len(p.src) {
+                    return fail_code(400, "invalid JSON at byte ${p.pos}: bad \\u escape")
+                }
+                var v = 0
+                var k = 1
+                while k <= 4 {
+                    let h = json_hexval(char_at(p.src, p.pos + k))
+                    if h < 0 {
+                        return fail_code(400, "invalid JSON at byte ${p.pos}: bad \\u escape")
+                    }
+                    v = v * 16 + h
+                    k += 1
+                }
+                if v > 127 {
+                    return fail_code(400, "invalid JSON at byte ${p.pos}: non-ASCII \\u escapes are not supported yet")
+                }
+                out = out + chr(v)
+                p.pos += 4
+            } else {
+                return fail_code(400, "invalid JSON at byte ${p.pos}: bad escape")
+            }
+            p.pos += 1
+        } else {
+            out = out + chr(c)
+            p.pos += 1
+        }
+    }
+    ""
+}
+
+fn jp_array(p: JP, depth: Int) -> Json! {
+    p.pos += 1
+    let items: [Json] = []
+    jp_ws(p)
+    if p.pos < len(p.src) && char_at(p.src, p.pos) == 93 {
+        p.pos += 1
+        return JArr(items)
+    }
+    while true {
+        let v = jp_value(p, depth + 1)?
+        push(items, v)
+        jp_ws(p)
+        if p.pos >= len(p.src) {
+            return jp_err(p, "unterminated array")
+        }
+        let c = char_at(p.src, p.pos)
+        p.pos += 1
+        if c == 93 {
+            return JArr(items)
+        }
+        if c != 44 {
+            return jp_err(p, "expected , or ]")
+        }
+    }
+    jp_err(p, "unreachable")
+}
+
+fn jp_object(p: JP, depth: Int) -> Json! {
+    p.pos += 1
+    let fields: {String: Json} = {}
+    jp_ws(p)
+    if p.pos < len(p.src) && char_at(p.src, p.pos) == 125 {
+        p.pos += 1
+        return JObj(fields)
+    }
+    while true {
+        jp_ws(p)
+        if p.pos >= len(p.src) || char_at(p.src, p.pos) != 34 {
+            return jp_err(p, "object key must be a string")
+        }
+        let k = jp_string(p)?
+        jp_ws(p)
+        if p.pos >= len(p.src) || char_at(p.src, p.pos) != 58 {
+            return jp_err(p, "expected :")
+        }
+        p.pos += 1
+        let v = jp_value(p, depth + 1)?
+        fields[k] = v
+        jp_ws(p)
+        if p.pos >= len(p.src) {
+            return jp_err(p, "unterminated object")
+        }
+        let c = char_at(p.src, p.pos)
+        p.pos += 1
+        if c == 125 {
+            return JObj(fields)
+        }
+        if c != 44 {
+            return jp_err(p, "expected , or }")
+        }
+    }
+    jp_err(p, "unreachable")
+}
+
+// json_parse parses a complete document.
+fn json_parse(src: String) -> Json! {
+    if len(src) > JSON_MAX_LEN {
+        return fail_code(413, "JSON document too large")
+    }
+    let p = JP { src: src, pos: 0 }
+    let v = jp_value(p, 0)?
+    jp_ws(p)
+    if p.pos != len(src) {
+        return jp_err(p, "trailing characters")
+    }
+    v
+}
+
+// ---- accessors: each returns a safe default when the shape does not match ----
+fn json_get(v: Json, key: String) -> Json {
+    match v {
+        JObj(fields) => {
+            return get_or(fields, key, JNull)
+        }
+        _ => {
+            return JNull
+        }
+    }
+}
+
+fn json_str_or(v: Json, d: String) -> String {
+    match v {
+        JStr(s) => {
+            return s
+        }
+        _ => {
+            return d
+        }
+    }
+}
+
+fn json_int_or(v: Json, d: Int) -> Int {
+    match v {
+        JNum(n) => {
+            return n
+        }
+        _ => {
+            return d
+        }
+    }
+}

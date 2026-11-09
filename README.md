@@ -1,6 +1,10 @@
-# Sable
+<p align="center">
+  <img src="assets/sable-logo.png" alt="Sable" width="520">
+</p>
 
-**A native, self-contained programming language for fast, memory-lean, secure servers and web apps.**
+<h3 align="center">A native, self-contained language for fast, memory-lean, secure servers and web apps.</h3>
+
+
 Statically typed, garbage-collected, non-null by default, with errors as values. The compiler turns `.sb` source directly into a
 static x86-64 Linux executable. **No gcc, no linker, no libc, no C runtime**: the assembler, the ELF writer and the runtime
 (allocator, garbage collector, strings, sockets) are all part of this repository, and the runtime is written in Sable itself.
@@ -59,6 +63,7 @@ go test ./...                              # full suite (also builds and runs pr
 | Safety | non-null by default, bounds-checked arrays/strings, overflow and divide-by-zero panic (exit 101), no unsafe code outside the runtime |
 | Memory | precise, non-moving mark-sweep GC (cycles handled), 16-byte object headers, size-class heap: **about half the memory** of the earlier malloc-based runtime |
 | Toolchain | own x86-64 assembler + ELF64 writer, small-function inliner, dead-function elimination, ELF symbols (works with `gdb`, `objdump`, `nm`) |
+| Data | `std/json`: strict JSON parser with depth/size limits and serializer (integers only so far) |
 | Web | `std/http` (request parsing, URL decoding, responses with security headers, path-traversal check), `std/html` (escaping), blocking TCP, per-connection timeouts, pre-fork workers (`fork_workers`) |
 | Examples | HTTP server, server-rendered app ([SSR](examples/ssr_app.sb)), static site generator ([SSG](examples/ssg_site.sb)) |
 | Diagnostics | stable error codes, exact ranges, expected/found types, help text, JSON output ([codes](docs/diagnostics.md)) |

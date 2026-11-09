@@ -1,0 +1,10 @@
+ok {"tags":["a","b\n"],"name":"Ann","ok":true,"age":31,"none":null}
+ok [1,-2,3]
+err invalid JSON at byte 5: unterminated array code=400
+err invalid JSON at byte 8: leading zero code=400
+err invalid JSON at byte 0: unexpected token code=400
+err invalid JSON at byte 4: trailing characters code=400
+err invalid JSON at byte 65: nesting too deep code=400
+Bo
+7
+-1
