@@ -1,0 +1,264 @@
+package compiler
+
+// TyKind is the kind of a Sable type.
+type TyKind int
+
+const (
+	TErr TyKind = iota // poisoned type after an error; suppresses cascades
+	TInt
+	TBool
+	TString
+	TUnit
+	TStruct
+	TNone // type of the literal `none`
+)
+
+// Type is a value-comparable type. Optional (T?) is only legal on reference
+// types (String and structs) in v0.1.
+type Type struct {
+	Kind TyKind
+	Name string // struct name for TStruct
+	Opt  bool
+}
+
+var (
+	tyErr    = Type{Kind: TErr}
+	tyInt    = Type{Kind: TInt}
+	tyBool   = Type{Kind: TBool}
+	tyString = Type{Kind: TString}
+	tyUnit   = Type{Kind: TUnit}
+	tyNone   = Type{Kind: TNone}
+)
+
+func (t Type) String() string {
+	var s string
+	switch t.Kind {
+	case TErr:
+		return "<error>"
+	case TInt:
+		s = "Int"
+	case TBool:
+		s = "Bool"
+	case TString:
+		s = "String"
+	case TUnit:
+		s = "Unit"
+	case TStruct:
+		s = t.Name
+	case TNone:
+		return "none"
+	}
+	if t.Opt {
+		s += "?"
+	}
+	return s
+}
+
+// IsRef reports whether values of the type are GC-managed pointers.
+func (t Type) IsRef() bool { return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone }
+
+func (t Type) nonOpt() Type { t.Opt = false; return t }
+
+// ---- declarations ----
+
+type TypeRef struct {
+	Name       string
+	Opt        bool
+	Start, End Pos
+}
+
+type Field struct {
+	Name       string
+	Mutable    bool
+	Type       TypeRef
+	Ty         Type
+	Index      int
+	Start, End Pos
+}
+
+type StructDecl struct {
+	Name       string
+	Fields     []*Field
+	Start, End Pos
+	NameStart  Pos
+	NameEnd    Pos
+}
+
+func (s *StructDecl) field(name string) *Field {
+	for _, f := range s.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	return nil
+}
+
+type Param struct {
+	Name       string
+	Type       TypeRef
+	Ty         Type
+	Sym        *Symbol
+	Start, End Pos
+}
+
+type FuncDecl struct {
+	Name       string
+	Params     []*Param
+	Ret        *TypeRef
+	RetTy      Type
+	Body       *Block
+	Start, End Pos
+	NameStart  Pos
+	NameEnd    Pos
+}
+
+type File struct {
+	Structs []*StructDecl
+	Funcs   []*FuncDecl
+}
+
+// ---- statements ----
+
+type Stmt interface{ pos() (Pos, Pos) }
+
+type Block struct {
+	Stmts      []Stmt
+	Start, End Pos
+}
+
+type LetStmt struct {
+	Name       string
+	Mutable    bool
+	TypeAnn    *TypeRef
+	Init       Expr
+	Start, End Pos
+	NameStart  Pos
+	Sym        *Symbol
+}
+
+type AssignStmt struct {
+	Target     Expr // *Ident or *FieldExpr
+	Value      Expr
+	Start, End Pos
+}
+
+type ExprStmt struct {
+	X          Expr
+	Start, End Pos
+}
+
+type ReturnStmt struct {
+	Value      Expr
+	Start, End Pos
+}
+
+type IfStmt struct {
+	Cond       Expr
+	BindName   string // `if let name = Cond`
+	BindStart  Pos
+	BindSym    *Symbol
+	Then       *Block
+	Else       Stmt // *Block or *IfStmt or nil
+	Start, End Pos
+}
+
+type WhileStmt struct {
+	Cond       Expr
+	Body       *Block
+	Start, End Pos
+}
+
+type BranchStmt struct { // break / continue
+	Break      bool
+	Start, End Pos
+}
+
+func (s *Block) pos() (Pos, Pos)      { return s.Start, s.End }
+func (s *LetStmt) pos() (Pos, Pos)    { return s.Start, s.End }
+func (s *AssignStmt) pos() (Pos, Pos) { return s.Start, s.End }
+func (s *ExprStmt) pos() (Pos, Pos)   { return s.Start, s.End }
+func (s *ReturnStmt) pos() (Pos, Pos) { return s.Start, s.End }
+func (s *IfStmt) pos() (Pos, Pos)     { return s.Start, s.End }
+func (s *WhileStmt) pos() (Pos, Pos)  { return s.Start, s.End }
+func (s *BranchStmt) pos() (Pos, Pos) { return s.Start, s.End }
+
+// ---- expressions ----
+
+type Expr interface {
+	span() (Pos, Pos)
+	ty() Type
+	setTy(Type)
+}
+
+type exprBase struct {
+	Start, End Pos
+	T          Type
+}
+
+func (e *exprBase) span() (Pos, Pos) { return e.Start, e.End }
+func (e *exprBase) ty() Type         { return e.T }
+func (e *exprBase) setTy(t Type)     { e.T = t }
+
+type IntLit struct {
+	exprBase
+	Val int64
+}
+type BoolLit struct {
+	exprBase
+	Val bool
+}
+type StringLit struct {
+	exprBase
+	Val string
+}
+type NoneLit struct{ exprBase }
+type Ident struct {
+	exprBase
+	Name string
+	Sym  *Symbol
+}
+type Unary struct {
+	exprBase
+	Op TokKind
+	X  Expr
+}
+type Binary struct {
+	exprBase
+	Op   TokKind
+	L, R Expr
+}
+type Call struct {
+	exprBase
+	Name      string
+	NameStart Pos
+	NameEnd   Pos
+	Args      []Expr
+	Fn        *FuncDecl // nil for builtins
+	Builtin   string
+}
+type FieldInit struct {
+	Name       string
+	Value      Expr
+	Start, End Pos
+}
+type StructLit struct {
+	exprBase
+	Name   string
+	Fields []*FieldInit
+	Decl   *StructDecl
+}
+type FieldExpr struct {
+	exprBase
+	X         Expr
+	Name      string
+	NameStart Pos
+	Field     *Field
+}
+
+// Symbol is a resolved local variable or parameter.
+type Symbol struct {
+	Name    string
+	Ty      Type
+	Mutable bool
+	Slot    int // assigned by codegen
+}

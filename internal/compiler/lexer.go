@@ -1,0 +1,222 @@
+package compiler
+
+import (
+	"strconv"
+	"strings"
+)
+
+type TokKind int
+
+const (
+	EOF TokKind = iota
+	IDENT
+	INT
+	STRING
+	SEMI // explicit ';' or inserted at newline
+	// punctuation
+	LPAREN
+	RPAREN
+	LBRACE
+	RBRACE
+	COMMA
+	COLON
+	DOT
+	ARROW
+	QUESTION
+	ASSIGN
+	PLUS
+	MINUS
+	STAR
+	SLASH
+	PERCENT
+	EQ
+	NE
+	LT
+	LE
+	GT
+	GE
+	ANDAND
+	OROR
+	BANG
+	// keywords
+	KW_FN
+	KW_LET
+	KW_VAR
+	KW_IF
+	KW_ELSE
+	KW_WHILE
+	KW_RETURN
+	KW_STRUCT
+	KW_TRUE
+	KW_FALSE
+	KW_NONE
+	KW_BREAK
+	KW_CONTINUE
+)
+
+var keywords = map[string]TokKind{
+	"fn": KW_FN, "let": KW_LET, "var": KW_VAR, "if": KW_IF, "else": KW_ELSE,
+	"while": KW_WHILE, "return": KW_RETURN, "struct": KW_STRUCT,
+	"true": KW_TRUE, "false": KW_FALSE, "none": KW_NONE,
+	"break": KW_BREAK, "continue": KW_CONTINUE,
+}
+
+type Token struct {
+	Kind       TokKind
+	Text       string // identifier name, or decoded string contents
+	Int        int64
+	Start, End Pos
+}
+
+type lexer struct {
+	src  string
+	i    int
+	line int
+	col  int
+	ds   *Diagnostics
+	toks []Token
+}
+
+func (l *lexer) pos() Pos { return Pos{l.i, l.line, l.col} }
+
+func (l *lexer) adv() byte {
+	c := l.src[l.i]
+	l.i++
+	if c == '\n' {
+		l.line++
+		l.col = 1
+	} else {
+		l.col++
+	}
+	return c
+}
+
+func isLetter(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+func isDigit(c byte) bool  { return c >= '0' && c <= '9' }
+
+// needsSemi reports whether a newline after this token ends a statement
+// (same rule as Go's automatic semicolon insertion).
+func needsSemi(k TokKind) bool {
+	switch k {
+	case IDENT, INT, STRING, RPAREN, RBRACE, QUESTION, BANG, KW_TRUE, KW_FALSE, KW_NONE,
+		KW_RETURN, KW_BREAK, KW_CONTINUE:
+		return true
+	}
+	return false
+}
+
+// Lex converts source to tokens. Invalid characters produce E0001 diagnostics.
+func Lex(src string, ds *Diagnostics) []Token {
+	l := &lexer{src: src, line: 1, col: 1, ds: ds}
+	for l.i < len(l.src) {
+		c := l.src[l.i]
+		switch {
+		case c == '\n':
+			if n := len(l.toks); n > 0 && needsSemi(l.toks[n-1].Kind) {
+				p := l.pos()
+				l.toks = append(l.toks, Token{Kind: SEMI, Start: p, End: p})
+			}
+			l.adv()
+		case c == ' ' || c == '\t' || c == '\r':
+			l.adv()
+		case c == '/' && l.i+1 < len(l.src) && l.src[l.i+1] == '/':
+			for l.i < len(l.src) && l.src[l.i] != '\n' {
+				l.adv()
+			}
+		case isLetter(c):
+			s := l.pos()
+			for l.i < len(l.src) && (isLetter(l.src[l.i]) || isDigit(l.src[l.i])) {
+				l.adv()
+			}
+			text := l.src[s.Off:l.i]
+			k := IDENT
+			if kw, ok := keywords[text]; ok {
+				k = kw
+			}
+			l.toks = append(l.toks, Token{Kind: k, Text: text, Start: s, End: l.pos()})
+		case isDigit(c):
+			s := l.pos()
+			for l.i < len(l.src) && (isDigit(l.src[l.i]) || l.src[l.i] == '_') {
+				l.adv()
+			}
+			text := strings.ReplaceAll(l.src[s.Off:l.i], "_", "")
+			v, err := strconv.ParseInt(text, 10, 64)
+			if err != nil {
+				ds.add("E0002", "syntax", s, l.pos(), "integer literal out of range for Int (64-bit signed)")
+			}
+			l.toks = append(l.toks, Token{Kind: INT, Int: v, Text: text, Start: s, End: l.pos()})
+		case c == '"':
+			l.lexString()
+		default:
+			l.lexPunct()
+		}
+	}
+	p := l.pos()
+	if n := len(l.toks); n > 0 && needsSemi(l.toks[n-1].Kind) {
+		l.toks = append(l.toks, Token{Kind: SEMI, Start: p, End: p})
+	}
+	l.toks = append(l.toks, Token{Kind: EOF, Start: p, End: p})
+	return l.toks
+}
+
+func (l *lexer) lexString() {
+	s := l.pos()
+	l.adv()
+	var sb strings.Builder
+	for {
+		if l.i >= len(l.src) || l.src[l.i] == '\n' {
+			l.ds.add("E0003", "syntax", s, l.pos(), "unterminated string literal")
+			break
+		}
+		c := l.adv()
+		if c == '"' {
+			break
+		}
+		if c == '\\' && l.i < len(l.src) {
+			e := l.adv()
+			switch e {
+			case 'n':
+				sb.WriteByte('\n')
+			case 't':
+				sb.WriteByte('\t')
+			case '\\':
+				sb.WriteByte('\\')
+			case '"':
+				sb.WriteByte('"')
+			case '0':
+				sb.WriteByte(0)
+			default:
+				l.ds.add("E0004", "syntax", s, l.pos(), "unknown escape sequence \\"+string(e))
+			}
+			continue
+		}
+		sb.WriteByte(c)
+	}
+	l.toks = append(l.toks, Token{Kind: STRING, Text: sb.String(), Start: s, End: l.pos()})
+}
+
+func (l *lexer) lexPunct() {
+	s := l.pos()
+	two := ""
+	if l.i+1 < len(l.src) {
+		two = l.src[l.i : l.i+2]
+	}
+	twoMap := map[string]TokKind{"->": ARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR}
+	if k, ok := twoMap[two]; ok {
+		l.adv()
+		l.adv()
+		l.toks = append(l.toks, Token{Kind: k, Text: two, Start: s, End: l.pos()})
+		return
+	}
+	oneMap := map[byte]TokKind{'(': LPAREN, ')': RPAREN, '{': LBRACE, '}': RBRACE, ',': COMMA, ':': COLON,
+		'.': DOT, '?': QUESTION, '=': ASSIGN, '+': PLUS, '-': MINUS, '*': STAR, '/': SLASH, '%': PERCENT,
+		'<': LT, '>': GT, '!': BANG, ';': SEMI}
+	c := l.src[l.i]
+	if k, ok := oneMap[c]; ok {
+		l.adv()
+		l.toks = append(l.toks, Token{Kind: k, Text: string(c), Start: s, End: l.pos()})
+		return
+	}
+	l.adv()
+	l.ds.add("E0001", "syntax", s, l.pos(), "unexpected character "+strconv.QuoteRune(rune(c)))
+}

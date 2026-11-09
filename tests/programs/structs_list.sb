@@ -1,0 +1,39 @@
+struct Node {
+    var value: Int
+    var next: Node?
+}
+
+fn push(head: Node?, v: Int) -> Node {
+    return Node { value: v, next: head }
+}
+
+fn sum(head: Node?) -> Int {
+    var total = 0
+    var cur = head
+    while true {
+        if let n = cur {
+            total = total + n.value
+            cur = n.next
+        } else {
+            break
+        }
+    }
+    return total
+}
+
+fn main() {
+    var head: Node? = none
+    var i = 1
+    while i <= 1000 {
+        head = push(head, i)
+        i = i + 1
+    }
+    println(sum(head))
+    if let h = head {
+        h.value = 0
+        println(h.value)
+    }
+    println(head == none)
+    let empty: Node? = none
+    println(empty == none)
+}

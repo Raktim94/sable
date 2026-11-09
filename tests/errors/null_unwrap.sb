@@ -1,0 +1,8 @@
+struct Node {
+    var next: Node?
+    var v: Int
+}
+fn main() {
+    var n: Node? = none
+    println(n.v) // expect-error: E0241
+}

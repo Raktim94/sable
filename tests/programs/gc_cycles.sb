@@ -1,0 +1,34 @@
+struct Pair {
+    var other: Pair?
+    var tag: Int
+}
+
+fn make_cycle() {
+    let a = Pair { other: none, tag: 1 }
+    let b = Pair { other: a, tag: 2 }
+    a.other = b
+}
+
+fn main() {
+    var i = 0
+    while i < 20000 {
+        make_cycle()
+        i = i + 1
+    }
+    gc()
+    println(heap_objects())
+    assert(gc_cycles() > 0)
+
+    // a live cycle must survive collection intact
+    let x = Pair { other: none, tag: 10 }
+    let y = Pair { other: x, tag: 20 }
+    x.other = y
+    gc()
+    println(heap_objects())
+    if let p = x.other {
+        println(p.tag)
+        if let q = p.other {
+            println(q.tag)
+        }
+    }
+}

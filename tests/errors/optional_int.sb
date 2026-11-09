@@ -1,0 +1,3 @@
+fn main() {
+    let x: Int? = 5 // expect-error: E0203
+}

@@ -1,0 +1,576 @@
+package compiler
+
+import "fmt"
+
+type parser struct {
+	toks        []Token
+	p           int
+	ds          *Diagnostics
+	noStructLit bool
+}
+
+// Parse parses a source file into an AST. It reports syntax errors (E01xx) and
+// recovers at declaration boundaries.
+func Parse(toks []Token, ds *Diagnostics) *File {
+	ps := &parser{toks: toks, ds: ds}
+	f := &File{}
+	for ps.cur().Kind != EOF {
+		ps.skipSemis()
+		switch ps.cur().Kind {
+		case KW_FN:
+			if fn := ps.parseFunc(); fn != nil {
+				f.Funcs = append(f.Funcs, fn)
+			}
+		case KW_STRUCT:
+			if s := ps.parseStruct(); s != nil {
+				f.Structs = append(f.Structs, s)
+			}
+		case EOF:
+		default:
+			t := ps.cur()
+			ps.errTok("E0101", "expected `fn` or `struct` at top level", t)
+			ps.syncTop()
+		}
+	}
+	return f
+}
+
+func (ps *parser) cur() Token { return ps.toks[ps.p] }
+func (ps *parser) prevEnd() Pos {
+	if ps.p == 0 {
+		return Pos{}
+	}
+	return ps.toks[ps.p-1].End
+}
+func (ps *parser) next() Token {
+	t := ps.toks[ps.p]
+	if t.Kind != EOF {
+		ps.p++
+	}
+	return t
+}
+func (ps *parser) skipSemis() {
+	for ps.cur().Kind == SEMI {
+		ps.next()
+	}
+}
+func (ps *parser) errTok(code, msg string, t Token) *Diagnostic {
+	return ps.ds.add(code, "syntax", t.Start, t.End, msg)
+}
+
+func describe(t Token) string {
+	switch t.Kind {
+	case EOF:
+		return "end of file"
+	case SEMI:
+		return "end of line"
+	case IDENT:
+		return "`" + t.Text + "`"
+	case INT:
+		return "number " + t.Text
+	case STRING:
+		return "string literal"
+	}
+	if t.Text != "" {
+		return "`" + t.Text + "`"
+	}
+	return fmt.Sprintf("token %d", t.Kind)
+}
+
+func (ps *parser) expect(k TokKind, what string) (Token, bool) {
+	t := ps.cur()
+	if t.Kind != k {
+		d := ps.errTok("E0102", fmt.Sprintf("expected %s, found %s", what, describe(t)), t)
+		d.Expected, d.Actual = what, describe(t)
+		return t, false
+	}
+	return ps.next(), true
+}
+
+// syncTop skips tokens until the next top-level declaration.
+func (ps *parser) syncTop() {
+	depth := 0
+	for ps.cur().Kind != EOF {
+		switch ps.cur().Kind {
+		case LBRACE:
+			depth++
+		case RBRACE:
+			depth--
+		case KW_FN, KW_STRUCT:
+			if depth <= 0 {
+				return
+			}
+		}
+		ps.next()
+	}
+}
+
+func (ps *parser) parseType() (TypeRef, bool) {
+	t, ok := ps.expect(IDENT, "a type name")
+	if !ok {
+		return TypeRef{}, false
+	}
+	tr := TypeRef{Name: t.Text, Start: t.Start, End: t.End}
+	if ps.cur().Kind == QUESTION {
+		tr.Opt = true
+		tr.End = ps.next().End
+	}
+	return tr, true
+}
+
+func (ps *parser) parseStruct() *StructDecl {
+	start := ps.next().Start
+	name, ok := ps.expect(IDENT, "a struct name")
+	if !ok {
+		ps.syncTop()
+		return nil
+	}
+	sd := &StructDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
+	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
+		ps.syncTop()
+		return nil
+	}
+	for {
+		ps.skipSemis()
+		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
+			break
+		}
+		f := &Field{Start: ps.cur().Start}
+		if ps.cur().Kind == KW_VAR {
+			f.Mutable = true
+			ps.next()
+		}
+		n, ok := ps.expect(IDENT, "a field name")
+		if !ok {
+			ps.syncTop()
+			return nil
+		}
+		f.Name = n.Text
+		if _, ok := ps.expect(COLON, "`:` after field name"); !ok {
+			ps.syncTop()
+			return nil
+		}
+		tr, ok := ps.parseType()
+		if !ok {
+			ps.syncTop()
+			return nil
+		}
+		f.Type, f.End = tr, tr.End
+		f.Index = len(sd.Fields)
+		sd.Fields = append(sd.Fields, f)
+		if ps.cur().Kind == COMMA || ps.cur().Kind == SEMI {
+			ps.next()
+		}
+	}
+	end, _ := ps.expect(RBRACE, "`}`")
+	sd.End = end.End
+	return sd
+}
+
+func (ps *parser) parseFunc() *FuncDecl {
+	start := ps.next().Start
+	name, ok := ps.expect(IDENT, "a function name")
+	if !ok {
+		ps.syncTop()
+		return nil
+	}
+	fn := &FuncDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
+	if _, ok := ps.expect(LPAREN, "`(`"); !ok {
+		ps.syncTop()
+		return nil
+	}
+	for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+		pn, ok := ps.expect(IDENT, "a parameter name")
+		if !ok {
+			ps.syncTop()
+			return nil
+		}
+		if _, ok := ps.expect(COLON, "`:` after parameter name"); !ok {
+			ps.syncTop()
+			return nil
+		}
+		tr, ok := ps.parseType()
+		if !ok {
+			ps.syncTop()
+			return nil
+		}
+		fn.Params = append(fn.Params, &Param{Name: pn.Text, Type: tr, Start: pn.Start, End: tr.End})
+		if ps.cur().Kind == COMMA {
+			ps.next()
+		} else {
+			break
+		}
+	}
+	if _, ok := ps.expect(RPAREN, "`)`"); !ok {
+		ps.syncTop()
+		return nil
+	}
+	if ps.cur().Kind == ARROW {
+		ps.next()
+		tr, ok := ps.parseType()
+		if !ok {
+			ps.syncTop()
+			return nil
+		}
+		fn.Ret = &tr
+	}
+	body := ps.parseBlock()
+	if body == nil {
+		ps.syncTop()
+		return nil
+	}
+	fn.Body, fn.End = body, body.End
+	return fn
+}
+
+func (ps *parser) parseBlock() *Block {
+	lb, ok := ps.expect(LBRACE, "`{`")
+	if !ok {
+		return nil
+	}
+	b := &Block{Start: lb.Start}
+	saved := ps.noStructLit
+	ps.noStructLit = false
+	defer func() { ps.noStructLit = saved }()
+	for {
+		ps.skipSemis()
+		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
+			break
+		}
+		before := ps.p
+		s := ps.parseStmt()
+		if s != nil {
+			b.Stmts = append(b.Stmts, s)
+		}
+		if s == nil {
+			ps.recoverStmt() // error already reported; skip without cascading
+		}
+		if ps.cur().Kind == SEMI {
+			ps.next()
+		} else if ps.cur().Kind != RBRACE && ps.cur().Kind != EOF {
+			t := ps.cur()
+			d := ps.errTok("E0103", "expected end of statement, found "+describe(t), t)
+			d.Help = "put each statement on its own line or separate with `;`"
+			ps.recoverStmt()
+		}
+		if ps.p == before {
+			ps.next()
+		}
+	}
+	rb, ok := ps.expect(RBRACE, "`}`")
+	if !ok {
+		return nil
+	}
+	b.End = rb.End
+	return b
+}
+
+// recoverStmt skips to the next statement boundary inside a block.
+func (ps *parser) recoverStmt() {
+	depth := 0
+	for ps.cur().Kind != EOF {
+		switch ps.cur().Kind {
+		case LBRACE:
+			depth++
+		case RBRACE:
+			if depth == 0 {
+				return
+			}
+			depth--
+		case SEMI:
+			if depth == 0 {
+				return
+			}
+		}
+		ps.next()
+	}
+}
+
+func (ps *parser) parseStmt() Stmt {
+	t := ps.cur()
+	switch t.Kind {
+	case KW_LET, KW_VAR:
+		return ps.parseLet()
+	case KW_RETURN:
+		ps.next()
+		r := &ReturnStmt{Start: t.Start, End: t.End}
+		if ps.cur().Kind != SEMI && ps.cur().Kind != RBRACE {
+			r.Value = ps.parseExpr()
+			if r.Value != nil {
+				_, r.End = r.Value.span()
+			}
+		}
+		return r
+	case KW_IF:
+		return ps.parseIf()
+	case KW_WHILE:
+		ps.next()
+		ps.noStructLit = true
+		cond := ps.parseExpr()
+		ps.noStructLit = false
+		body := ps.parseBlock()
+		if cond == nil || body == nil {
+			return nil
+		}
+		return &WhileStmt{Cond: cond, Body: body, Start: t.Start, End: body.End}
+	case KW_BREAK, KW_CONTINUE:
+		ps.next()
+		return &BranchStmt{Break: t.Kind == KW_BREAK, Start: t.Start, End: t.End}
+	case LBRACE:
+		return ps.parseBlock()
+	}
+	x := ps.parseExpr()
+	if x == nil {
+		ps.recoverStmt()
+		return nil
+	}
+	s, e := x.span()
+	if ps.cur().Kind == ASSIGN {
+		ps.next()
+		v := ps.parseExpr()
+		if v == nil {
+			return nil
+		}
+		_, e = v.span()
+		return &AssignStmt{Target: x, Value: v, Start: s, End: e}
+	}
+	return &ExprStmt{X: x, Start: s, End: e}
+}
+
+func (ps *parser) parseLet() Stmt {
+	kw := ps.next()
+	n, ok := ps.expect(IDENT, "a variable name")
+	if !ok {
+		return nil
+	}
+	ls := &LetStmt{Name: n.Text, Mutable: kw.Kind == KW_VAR, Start: kw.Start, NameStart: n.Start}
+	if ps.cur().Kind == COLON {
+		ps.next()
+		tr, ok := ps.parseType()
+		if !ok {
+			return nil
+		}
+		ls.TypeAnn = &tr
+	}
+	if _, ok := ps.expect(ASSIGN, "`=` (variables must be initialised)"); !ok {
+		return nil
+	}
+	ls.Init = ps.parseExpr()
+	if ls.Init == nil {
+		return nil
+	}
+	_, ls.End = ls.Init.span()
+	return ls
+}
+
+func (ps *parser) parseIf() Stmt {
+	t := ps.next()
+	is := &IfStmt{Start: t.Start}
+	if ps.cur().Kind == KW_LET {
+		ps.next()
+		n, ok := ps.expect(IDENT, "a binding name")
+		if !ok {
+			return nil
+		}
+		is.BindName, is.BindStart = n.Text, n.Start
+		if _, ok := ps.expect(ASSIGN, "`=`"); !ok {
+			return nil
+		}
+	}
+	ps.noStructLit = true
+	is.Cond = ps.parseExpr()
+	ps.noStructLit = false
+	if is.Cond == nil {
+		return nil
+	}
+	is.Then = ps.parseBlock()
+	if is.Then == nil {
+		return nil
+	}
+	is.End = is.Then.End
+	if ps.cur().Kind == KW_ELSE {
+		ps.next()
+		if ps.cur().Kind == KW_IF {
+			is.Else = ps.parseIf()
+		} else {
+			b := ps.parseBlock()
+			if b == nil {
+				return nil
+			}
+			is.Else = b
+		}
+		if is.Else != nil {
+			_, is.End = is.Else.pos()
+		}
+	}
+	return is
+}
+
+// ---- expressions (precedence climbing) ----
+
+var binPrec = map[TokKind]int{
+	OROR: 1, ANDAND: 2,
+	EQ: 3, NE: 3, LT: 4, LE: 4, GT: 4, GE: 4,
+	PLUS: 5, MINUS: 5, STAR: 6, SLASH: 6, PERCENT: 6,
+}
+
+func (ps *parser) parseExpr() Expr { return ps.parseBin(1) }
+
+func (ps *parser) parseBin(minPrec int) Expr {
+	l := ps.parseUnary()
+	if l == nil {
+		return nil
+	}
+	for {
+		op := ps.cur()
+		prec, ok := binPrec[op.Kind]
+		if !ok || prec < minPrec {
+			return l
+		}
+		ps.next()
+		r := ps.parseBin(prec + 1)
+		if r == nil {
+			return nil
+		}
+		s, _ := l.span()
+		_, e := r.span()
+		l = &Binary{exprBase: exprBase{Start: s, End: e}, Op: op.Kind, L: l, R: r}
+	}
+}
+
+func (ps *parser) parseUnary() Expr {
+	t := ps.cur()
+	if t.Kind == MINUS || t.Kind == BANG {
+		ps.next()
+		x := ps.parseUnary()
+		if x == nil {
+			return nil
+		}
+		_, e := x.span()
+		return &Unary{exprBase: exprBase{Start: t.Start, End: e}, Op: t.Kind, X: x}
+	}
+	return ps.parsePostfix()
+}
+
+func (ps *parser) parsePostfix() Expr {
+	x := ps.parsePrimary()
+	if x == nil {
+		return nil
+	}
+	for ps.cur().Kind == DOT {
+		ps.next()
+		n, ok := ps.expect(IDENT, "a field name")
+		if !ok {
+			return nil
+		}
+		s, _ := x.span()
+		x = &FieldExpr{exprBase: exprBase{Start: s, End: n.End}, X: x, Name: n.Text, NameStart: n.Start}
+	}
+	return x
+}
+
+func (ps *parser) parsePrimary() Expr {
+	t := ps.cur()
+	b := exprBase{Start: t.Start, End: t.End}
+	switch t.Kind {
+	case INT:
+		ps.next()
+		return &IntLit{exprBase: b, Val: t.Int}
+	case STRING:
+		ps.next()
+		return &StringLit{exprBase: b, Val: t.Text}
+	case KW_TRUE, KW_FALSE:
+		ps.next()
+		return &BoolLit{exprBase: b, Val: t.Kind == KW_TRUE}
+	case KW_NONE:
+		ps.next()
+		return &NoneLit{exprBase: b}
+	case LPAREN:
+		ps.next()
+		saved := ps.noStructLit
+		ps.noStructLit = false
+		x := ps.parseExpr()
+		ps.noStructLit = saved
+		if x == nil {
+			return nil
+		}
+		if _, ok := ps.expect(RPAREN, "`)`"); !ok {
+			return nil
+		}
+		return x
+	case IDENT:
+		ps.next()
+		if ps.cur().Kind == LPAREN {
+			return ps.parseCall(t)
+		}
+		if ps.cur().Kind == LBRACE && !ps.noStructLit && t.Text[0] >= 'A' && t.Text[0] <= 'Z' {
+			return ps.parseStructLit(t)
+		}
+		return &Ident{exprBase: b, Name: t.Text}
+	}
+	d := ps.errTok("E0104", "expected an expression, found "+describe(t), t)
+	d.Expected, d.Actual = "expression", describe(t)
+	return nil
+}
+
+func (ps *parser) parseCall(name Token) Expr {
+	ps.next() // (
+	c := &Call{Name: name.Text, NameStart: name.Start, NameEnd: name.End}
+	saved := ps.noStructLit
+	ps.noStructLit = false
+	defer func() { ps.noStructLit = saved }()
+	for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+		a := ps.parseExpr()
+		if a == nil {
+			return nil
+		}
+		c.Args = append(c.Args, a)
+		if ps.cur().Kind == COMMA {
+			ps.next()
+		} else {
+			break
+		}
+	}
+	rp, ok := ps.expect(RPAREN, "`)`")
+	if !ok {
+		return nil
+	}
+	c.Start, c.End = name.Start, rp.End
+	return c
+}
+
+func (ps *parser) parseStructLit(name Token) Expr {
+	ps.next() // {
+	sl := &StructLit{Name: name.Text}
+	saved := ps.noStructLit
+	ps.noStructLit = false
+	defer func() { ps.noStructLit = saved }()
+	for {
+		ps.skipSemis()
+		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
+			break
+		}
+		fn, ok := ps.expect(IDENT, "a field name")
+		if !ok {
+			return nil
+		}
+		if _, ok := ps.expect(COLON, "`:` after field name"); !ok {
+			return nil
+		}
+		v := ps.parseExpr()
+		if v == nil {
+			return nil
+		}
+		_, e := v.span()
+		sl.Fields = append(sl.Fields, &FieldInit{Name: fn.Text, Value: v, Start: fn.Start, End: e})
+		if ps.cur().Kind == COMMA || ps.cur().Kind == SEMI {
+			ps.next()
+		}
+	}
+	rb, ok := ps.expect(RBRACE, "`}`")
+	if !ok {
+		return nil
+	}
+	sl.Start, sl.End = name.Start, rb.End
+	return sl
+}

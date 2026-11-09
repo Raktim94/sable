@@ -1,0 +1,28 @@
+struct Box {
+    var s: String
+    var next: Box?
+}
+
+fn mk(s: String, n: Box?) -> Box {
+    return Box { s: s, next: n }
+}
+
+fn label(i: Int) -> String {
+    return "L" + str(i) + ":" + str(i * i)
+}
+
+fn main() {
+    // allocation inside argument expressions, inside struct literals, and on
+    // the right-hand side of a field assignment
+    var b = mk("a" + str(1), mk("b" + str(2), mk(label(3), none)))
+    b.s = b.s + "-" + label(4)
+    var cur: Box? = b
+    while true {
+        if let c = cur {
+            println(c.s)
+            cur = c.next
+        } else {
+            break
+        }
+    }
+}

@@ -1,0 +1,14 @@
+fn main() {
+    var keep = "keep"
+    var i = 0
+    while i < 50000 {
+        let t = "item-" + str(i)
+        if i % 10000 == 0 {
+            keep = keep + t
+        }
+        i = i + 1
+    }
+    println(keep)
+    gc()
+    println(heap_objects() < 20)
+}

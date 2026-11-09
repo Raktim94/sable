@@ -1,0 +1,5 @@
+struct Node { var v: Int }
+fn main() {
+    let n: Node = none // expect-error: E0210
+    println(n.v)
+}

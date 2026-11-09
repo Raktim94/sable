@@ -1,0 +1,547 @@
+package compiler
+
+import "fmt"
+
+// MaxParams is the v0.1 limit on function parameters (register-passed only).
+const MaxParams = 6
+
+// MaxFields is the v0.1 limit on struct fields (pointer bitmap is 64 bits).
+const MaxFields = 64
+
+type builtin struct {
+	name   string
+	params []Type // TErr entry means "Int, Bool or String"
+	ret    Type
+	rt     string // runtime symbol
+}
+
+var builtins = map[string]*builtin{
+	"print":        {"print", []Type{tyErr}, tyUnit, ""},
+	"println":      {"println", []Type{tyErr}, tyUnit, ""},
+	"str":          {"str", []Type{tyInt}, tyString, "sable_str_from_int"},
+	"len":          {"len", []Type{tyString}, tyInt, "sable_str_len"},
+	"gc":           {"gc", nil, tyUnit, "sable_gc_collect"},
+	"heap_objects": {"heap_objects", nil, tyInt, "sable_heap_objects"},
+	"heap_bytes":   {"heap_bytes", nil, tyInt, "sable_heap_bytes"},
+	"gc_cycles":    {"gc_cycles", nil, tyInt, "sable_gc_cycles"},
+	"assert":       {"assert", []Type{tyBool}, tyUnit, "sable_assert"},
+}
+
+type Checker struct {
+	ds      *Diagnostics
+	structs map[string]*StructDecl
+	funcs   map[string]*FuncDecl
+	scopes  []map[string]*Symbol
+	cur     *FuncDecl
+	loops   int
+}
+
+// Check resolves names and types in f, annotating the AST in place.
+func Check(f *File, ds *Diagnostics) {
+	c := &Checker{ds: ds, structs: map[string]*StructDecl{}, funcs: map[string]*FuncDecl{}}
+	for _, s := range f.Structs {
+		if prev, dup := c.structs[s.Name]; dup {
+			d := ds.add("E0201", "name", s.NameStart, s.NameEnd, fmt.Sprintf("struct `%s` is already defined", s.Name))
+			d.Help = fmt.Sprintf("first defined at line %d", prev.NameStart.Line)
+			continue
+		}
+		c.structs[s.Name] = s
+	}
+	for _, s := range f.Structs {
+		if c.structs[s.Name] != s {
+			continue
+		}
+		if len(s.Fields) > MaxFields {
+			ds.add("E0204", "resolution", s.NameStart, s.NameEnd, fmt.Sprintf("struct `%s` has %d fields; v0.1 supports at most %d", s.Name, len(s.Fields), MaxFields))
+		}
+		seen := map[string]bool{}
+		for _, fl := range s.Fields {
+			if seen[fl.Name] {
+				ds.add("E0208", "name", fl.Start, fl.End, fmt.Sprintf("duplicate field `%s` in struct `%s`", fl.Name, s.Name))
+			}
+			seen[fl.Name] = true
+			fl.Ty = c.resolveType(fl.Type)
+		}
+	}
+	for _, fn := range f.Funcs {
+		if _, isB := builtins[fn.Name]; isB {
+			ds.add("E0205", "name", fn.NameStart, fn.NameEnd, fmt.Sprintf("`%s` is a built-in function and cannot be redefined", fn.Name))
+			continue
+		}
+		if prev, dup := c.funcs[fn.Name]; dup {
+			d := ds.add("E0205", "name", fn.NameStart, fn.NameEnd, fmt.Sprintf("function `%s` is already defined", fn.Name))
+			d.Help = fmt.Sprintf("first defined at line %d", prev.NameStart.Line)
+			continue
+		}
+		c.funcs[fn.Name] = fn
+		for _, p := range fn.Params {
+			p.Ty = c.resolveType(p.Type)
+		}
+		fn.RetTy = tyUnit
+		if fn.Ret != nil {
+			fn.RetTy = c.resolveType(*fn.Ret)
+		}
+		if len(fn.Params) > MaxParams {
+			ds.add("E0207", "resolution", fn.NameStart, fn.NameEnd, fmt.Sprintf("function `%s` has %d parameters; v0.1 supports at most %d", fn.Name, len(fn.Params), MaxParams))
+		}
+	}
+	if m, ok := c.funcs["main"]; !ok {
+		ds.add("E0206", "resolution", Pos{0, 1, 1}, Pos{0, 1, 1}, "program has no `fn main()` entry point")
+	} else if len(m.Params) != 0 || m.RetTy.Kind != TUnit {
+		ds.add("E0206", "resolution", m.NameStart, m.NameEnd, "`main` must take no parameters and return nothing")
+	}
+	for _, fn := range f.Funcs {
+		if c.funcs[fn.Name] == fn {
+			c.checkFunc(fn)
+		}
+	}
+}
+
+func (c *Checker) resolveType(tr TypeRef) Type {
+	var t Type
+	switch tr.Name {
+	case "Int":
+		t = tyInt
+	case "Bool":
+		t = tyBool
+	case "String":
+		t = tyString
+	default:
+		if _, ok := c.structs[tr.Name]; ok {
+			t = Type{Kind: TStruct, Name: tr.Name}
+		} else {
+			d := c.ds.add("E0202", "name", tr.Start, tr.End, fmt.Sprintf("unknown type `%s`", tr.Name))
+			d.Help = "types are Int, Bool, String, or a declared struct"
+			return tyErr
+		}
+	}
+	if tr.Opt {
+		if !t.IsRef() {
+			d := c.ds.add("E0203", "type", tr.Start, tr.End, fmt.Sprintf("optional `%s?` is not supported in v0.1; only String and struct types can be optional", tr.Name))
+			d.Help = "wrap the value in a struct, e.g. `struct MaybeInt { var has: Bool, var value: Int }`"
+			return tyErr
+		}
+		t.Opt = true
+	}
+	return t
+}
+
+func (c *Checker) push() { c.scopes = append(c.scopes, map[string]*Symbol{}) }
+func (c *Checker) pop()  { c.scopes = c.scopes[:len(c.scopes)-1] }
+func (c *Checker) lookup(n string) *Symbol {
+	for i := len(c.scopes) - 1; i >= 0; i-- {
+		if s, ok := c.scopes[i][n]; ok {
+			return s
+		}
+	}
+	return nil
+}
+
+func (c *Checker) declare(name string, ty Type, mut bool, s, e Pos) *Symbol {
+	top := c.scopes[len(c.scopes)-1]
+	if _, dup := top[name]; dup {
+		c.ds.add("E0215", "name", s, e, fmt.Sprintf("`%s` is already declared in this scope", name))
+	}
+	sym := &Symbol{Name: name, Ty: ty, Mutable: mut}
+	top[name] = sym
+	return sym
+}
+
+func (c *Checker) checkFunc(fn *FuncDecl) {
+	c.cur = fn
+	c.scopes = nil
+	c.push()
+	for _, p := range fn.Params {
+		p.Sym = c.declare(p.Name, p.Ty, false, p.Start, p.End)
+	}
+	c.checkBlockNoScope(fn.Body)
+	c.pop()
+	if fn.RetTy.Kind != TUnit && fn.RetTy.Kind != TErr && !blockReturns(fn.Body) {
+		d := c.ds.add("E0230", "type", fn.Body.End, fn.Body.End, fmt.Sprintf("function `%s` may reach its end without returning a value of type %s", fn.Name, fn.RetTy))
+		d.Expected = fn.RetTy.String()
+		d.Actual = "no value on some path"
+	}
+}
+
+// blockReturns reports whether every path through b ends in return.
+func blockReturns(b *Block) bool {
+	for _, s := range b.Stmts {
+		switch s := s.(type) {
+		case *ReturnStmt:
+			return true
+		case *Block:
+			if blockReturns(s) {
+				return true
+			}
+		case *IfStmt:
+			if s.Else != nil && blockReturns(s.Then) && stmtReturns(s.Else) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stmtReturns(s Stmt) bool {
+	switch s := s.(type) {
+	case *Block:
+		return blockReturns(s)
+	case *IfStmt:
+		return s.Else != nil && blockReturns(s.Then) && stmtReturns(s.Else)
+	}
+	return false
+}
+
+func (c *Checker) checkBlock(b *Block) {
+	c.push()
+	c.checkBlockNoScope(b)
+	c.pop()
+}
+
+func (c *Checker) checkBlockNoScope(b *Block) {
+	for _, s := range b.Stmts {
+		c.checkStmt(s)
+	}
+}
+
+func assignable(to, from Type) bool {
+	if to.Kind == TErr || from.Kind == TErr {
+		return true
+	}
+	if from.Kind == TNone {
+		return to.Opt
+	}
+	if to.Kind != from.Kind || to.Name != from.Name {
+		return false
+	}
+	return to.Opt || !from.Opt
+}
+
+func (c *Checker) mismatch(e Expr, want Type, ctx string) {
+	if e.ty().Kind == TErr || want.Kind == TErr {
+		return
+	}
+	s, en := e.span()
+	d := c.ds.add("E0210", "type", s, en, fmt.Sprintf("type mismatch %s: expected %s, found %s", ctx, want, e.ty()))
+	d.Expected, d.Actual = want.String(), e.ty().String()
+	if e.ty().Opt && !want.Opt && e.ty().nonOpt() == want {
+		d.Help = "the value may be `none`; unwrap it with `if let v = ... { }` first"
+	} else if e.ty().Kind == TNone {
+		d.Help = "`none` is only valid where the type is optional (T?)"
+	}
+}
+
+func (c *Checker) checkStmt(st Stmt) {
+	switch s := st.(type) {
+	case *Block:
+		c.checkBlock(s)
+	case *LetStmt:
+		c.checkExpr(s.Init)
+		ty := s.Init.ty()
+		if s.TypeAnn != nil {
+			want := c.resolveType(*s.TypeAnn)
+			c.expectAssignable(s.Init, want, "in variable initialiser")
+			ty = want
+		} else if ty.Kind == TNone {
+			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the type of a variable initialised with `none`")
+			d.Help = fmt.Sprintf("add a type annotation, e.g. `%s %s: Node? = none`", map[bool]string{true: "var", false: "let"}[s.Mutable], s.Name)
+			ty = tyErr
+		} else if ty.Kind == TUnit {
+			s0, e0 := s.Init.span()
+			c.ds.add("E0222", "type", s0, e0, "cannot bind a value of type Unit to a variable")
+			ty = tyErr
+		}
+		s.Sym = c.declare(s.Name, ty, s.Mutable, s.NameStart, s.End)
+	case *AssignStmt:
+		c.checkExpr(s.Target)
+		c.checkExpr(s.Value)
+		switch t := s.Target.(type) {
+		case *Ident:
+			if t.Sym != nil && !t.Sym.Mutable {
+				d := c.ds.add("E0220", "mutability", t.Start, t.End, fmt.Sprintf("cannot assign to `%s`: it was declared with `let`", t.Name))
+				d.Help = "declare it with `var` to allow reassignment"
+			}
+		case *FieldExpr:
+			if t.Field != nil && !t.Field.Mutable {
+				d := c.ds.add("E0220", "mutability", t.Start, t.End, fmt.Sprintf("cannot assign to field `%s`: it was not declared `var`", t.Name))
+				d.Help = "declare the field as `var " + t.Name + ": ...` in the struct"
+			}
+		default:
+			c.ds.add("E0223", "syntax", s.Start, s.End, "left side of `=` must be a variable or a field")
+			return
+		}
+		c.expectAssignable(s.Value, s.Target.ty(), "in assignment")
+	case *ExprStmt:
+		c.checkExpr(s.X)
+	case *ReturnStmt:
+		want := c.cur.RetTy
+		if s.Value == nil {
+			if want.Kind != TUnit && want.Kind != TErr {
+				d := c.ds.add("E0211", "type", s.Start, s.End, fmt.Sprintf("`return` without a value in a function returning %s", want))
+				d.Expected, d.Actual = want.String(), "Unit"
+			}
+			return
+		}
+		c.checkExpr(s.Value)
+		if want.Kind == TUnit {
+			a, b := s.Value.span()
+			c.ds.add("E0211", "type", a, b, "this function returns nothing; remove the value or add `-> Type`")
+			return
+		}
+		c.expectAssignable(s.Value, want, "in return value")
+	case *IfStmt:
+		c.checkExpr(s.Cond)
+		if s.BindName != "" {
+			ct := s.Cond.ty()
+			c.push()
+			if ct.Kind != TErr && !ct.Opt {
+				a, b := s.Cond.span()
+				d := c.ds.add("E0212", "type", a, b, fmt.Sprintf("`if let` needs an optional value, found %s", ct))
+				d.Expected, d.Actual = "T?", ct.String()
+				c.declare(s.BindName, tyErr, false, s.BindStart, s.BindStart)
+			} else {
+				s.BindSym = c.declare(s.BindName, ct.nonOpt(), false, s.BindStart, s.BindStart)
+			}
+			c.checkBlock(s.Then)
+			c.pop()
+		} else {
+			c.expectType(s.Cond, tyBool, "in `if` condition")
+			c.checkBlock(s.Then)
+		}
+		if s.Else != nil {
+			c.checkStmt(s.Else)
+		}
+	case *WhileStmt:
+		c.checkExpr(s.Cond)
+		c.expectType(s.Cond, tyBool, "in `while` condition")
+		c.loops++
+		c.checkBlock(s.Body)
+		c.loops--
+	case *BranchStmt:
+		if c.loops == 0 {
+			kw := map[bool]string{true: "break", false: "continue"}[s.Break]
+			c.ds.add("E0250", "syntax", s.Start, s.End, "`"+kw+"` outside of a loop")
+		}
+	}
+}
+
+func (c *Checker) expectType(e Expr, want Type, ctx string) {
+	if e.ty().Kind != TErr && e.ty() != want {
+		c.mismatch(e, want, ctx)
+	}
+}
+
+func (c *Checker) expectAssignable(e Expr, want Type, ctx string) {
+	if !assignable(want, e.ty()) {
+		c.mismatch(e, want, ctx)
+	}
+}
+
+func (c *Checker) checkExpr(e Expr) {
+	switch x := e.(type) {
+	case *IntLit:
+		x.T = tyInt
+	case *BoolLit:
+		x.T = tyBool
+	case *StringLit:
+		x.T = tyString
+	case *NoneLit:
+		x.T = tyNone
+	case *Ident:
+		sym := c.lookup(x.Name)
+		if sym == nil {
+			d := c.ds.add("E0213", "name", x.Start, x.End, fmt.Sprintf("cannot find `%s` in this scope", x.Name))
+			if _, isFn := c.funcs[x.Name]; isFn {
+				d.Help = "functions must be called, e.g. `" + x.Name + "(...)`"
+			}
+			x.T = tyErr
+			return
+		}
+		x.Sym, x.T = sym, sym.Ty
+	case *Unary:
+		c.checkExpr(x.X)
+		if x.Op == MINUS {
+			x.T = tyInt
+			c.expectType(x.X, tyInt, "for unary `-`")
+		} else {
+			x.T = tyBool
+			c.expectType(x.X, tyBool, "for `!`")
+		}
+	case *Binary:
+		c.checkBinary(x)
+	case *Call:
+		c.checkCall(x)
+	case *StructLit:
+		c.checkStructLit(x)
+	case *FieldExpr:
+		c.checkExpr(x.X)
+		x.T = tyErr
+		xt := x.X.ty()
+		if xt.Kind == TErr {
+			return
+		}
+		if xt.Kind != TStruct {
+			a, b := x.X.span()
+			c.ds.add("E0240", "type", a, b, fmt.Sprintf("type %s has no fields", xt))
+			return
+		}
+		if xt.Opt {
+			a, b := x.X.span()
+			d := c.ds.add("E0241", "type", a, b, fmt.Sprintf("cannot access a field of optional %s; it may be `none`", xt))
+			d.Help = "unwrap first: `if let v = ... { v." + x.Name + " }`"
+			return
+		}
+		fl := c.structs[xt.Name].field(x.Name)
+		if fl == nil {
+			d := c.ds.add("E0242", "name", x.NameStart, x.End, fmt.Sprintf("struct `%s` has no field `%s`", xt.Name, x.Name))
+			names := ""
+			for i, f := range c.structs[xt.Name].Fields {
+				if i > 0 {
+					names += ", "
+				}
+				names += f.Name
+			}
+			d.Help = "available fields: " + names
+			return
+		}
+		x.Field, x.T = fl, fl.Ty
+	}
+}
+
+func (c *Checker) checkBinary(x *Binary) {
+	c.checkExpr(x.L)
+	c.checkExpr(x.R)
+	lt, rt := x.L.ty(), x.R.ty()
+	bad := lt.Kind == TErr || rt.Kind == TErr
+	switch x.Op {
+	case PLUS:
+		if lt.Kind == TString && !lt.Opt {
+			x.T = tyString
+			c.expectType(x.R, tyString, "for string `+`")
+			return
+		}
+		fallthrough
+	case MINUS, STAR, SLASH, PERCENT:
+		x.T = tyInt
+		c.expectType(x.L, tyInt, "for arithmetic")
+		c.expectType(x.R, tyInt, "for arithmetic")
+	case LT, LE, GT, GE:
+		x.T = tyBool
+		c.expectType(x.L, tyInt, "for comparison")
+		c.expectType(x.R, tyInt, "for comparison")
+	case ANDAND, OROR:
+		x.T = tyBool
+		c.expectType(x.L, tyBool, "for logical operator")
+		c.expectType(x.R, tyBool, "for logical operator")
+	case EQ, NE:
+		x.T = tyBool
+		if bad {
+			return
+		}
+		switch {
+		case lt.Kind == TNone && rt.Kind == TNone:
+			// none == none is allowed and constant-true
+		case lt.Kind == TNone && rt.Opt, rt.Kind == TNone && lt.Opt:
+		case lt.Kind == TNone || rt.Kind == TNone:
+			a, b := x.span()
+			d := c.ds.add("E0214", "type", a, b, "comparing a non-optional value with `none` is always false")
+			d.Help = "make the type optional (T?) if it can be absent"
+		case lt != rt || lt.Opt || rt.Opt:
+			a, b := x.span()
+			d := c.ds.add("E0214", "type", a, b, fmt.Sprintf("cannot compare %s with %s using `%s`", lt, rt, opText(x.Op)))
+			d.Expected, d.Actual = lt.String(), rt.String()
+		case lt.Kind == TStruct:
+			a, b := x.span()
+			d := c.ds.add("E0214", "type", a, b, "struct values cannot be compared with `==` in v0.1 (identity vs. structural equality is undecided)")
+			d.Help = "compare individual fields"
+		}
+	}
+}
+
+func opText(k TokKind) string {
+	switch k {
+	case EQ:
+		return "=="
+	case NE:
+		return "!="
+	}
+	return "?"
+}
+
+func (c *Checker) checkCall(x *Call) {
+	for _, a := range x.Args {
+		c.checkExpr(a)
+	}
+	x.T = tyErr
+	if b, ok := builtins[x.Name]; ok {
+		x.Builtin = b.name
+		x.T = b.ret
+		if len(x.Args) != len(b.params) {
+			d := c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("`%s` takes %d argument(s), found %d", x.Name, len(b.params), len(x.Args)))
+			d.Expected, d.Actual = fmt.Sprint(len(b.params)), fmt.Sprint(len(x.Args))
+			return
+		}
+		for i, p := range b.params {
+			at := x.Args[i].ty()
+			if p.Kind == TErr {
+				if at.Kind != TErr && (at.Opt || (at.Kind != TInt && at.Kind != TBool && at.Kind != TString)) {
+					a, e := x.Args[i].span()
+					d := c.ds.add("E0210", "type", a, e, fmt.Sprintf("`%s` accepts Int, Bool or String, found %s", x.Name, at))
+					d.Expected, d.Actual = "Int | Bool | String", at.String()
+				}
+				continue
+			}
+			c.expectAssignable(x.Args[i], p, "in call to `"+x.Name+"`")
+		}
+		return
+	}
+	fn, ok := c.funcs[x.Name]
+	if !ok {
+		d := c.ds.add("E0213", "name", x.NameStart, x.NameEnd, fmt.Sprintf("cannot find function `%s`", x.Name))
+		if _, isStruct := c.structs[x.Name]; isStruct {
+			d.Help = "to construct a struct use braces: `" + x.Name + " { field: value }`"
+		}
+		return
+	}
+	x.Fn, x.T = fn, fn.RetTy
+	if len(x.Args) != len(fn.Params) {
+		d := c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("`%s` takes %d argument(s), found %d", x.Name, len(fn.Params), len(x.Args)))
+		d.Expected, d.Actual = fmt.Sprint(len(fn.Params)), fmt.Sprint(len(x.Args))
+		return
+	}
+	for i, p := range fn.Params {
+		c.expectAssignable(x.Args[i], p.Ty, fmt.Sprintf("for argument `%s` of `%s`", p.Name, x.Name))
+	}
+}
+
+func (c *Checker) checkStructLit(x *StructLit) {
+	x.T = tyErr
+	for _, f := range x.Fields {
+		c.checkExpr(f.Value)
+	}
+	sd, ok := c.structs[x.Name]
+	if !ok {
+		c.ds.add("E0202", "name", x.Start, x.End, fmt.Sprintf("unknown struct `%s`", x.Name))
+		return
+	}
+	x.Decl, x.T = sd, Type{Kind: TStruct, Name: x.Name}
+	seen := map[string]bool{}
+	for _, f := range x.Fields {
+		fl := sd.field(f.Name)
+		if fl == nil {
+			c.ds.add("E0242", "name", f.Start, f.End, fmt.Sprintf("struct `%s` has no field `%s`", x.Name, f.Name))
+			continue
+		}
+		if seen[f.Name] {
+			c.ds.add("E0243", "name", f.Start, f.End, fmt.Sprintf("field `%s` initialised twice", f.Name))
+		}
+		seen[f.Name] = true
+		c.expectAssignable(f.Value, fl.Ty, fmt.Sprintf("for field `%s`", f.Name))
+	}
+	for _, fl := range sd.Fields {
+		if !seen[fl.Name] {
+			d := c.ds.add("E0244", "name", x.Start, x.End, fmt.Sprintf("missing field `%s` in initialiser of `%s`", fl.Name, x.Name))
+			d.Help = "all fields must be initialised; there are no implicit defaults or nulls"
+		}
+	}
+}

@@ -1,0 +1,6 @@
+fn f(x: Int) -> Int {
+    if x > 0 {
+        return 1
+    }
+} // expect-error: E0230
+fn main() { println(f(1)) }

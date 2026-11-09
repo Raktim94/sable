@@ -1,0 +1,24 @@
+# Diagnostics
+
+`sable check --json file.sb` prints `{"version":1,"diagnostics":[...]}`. Each diagnostic has: `code`, `category`, `file`,
+`start`/`end` (`off`,`line`,`col`), `message`, optional `expected`, `actual`, `help`. Codes are stable; never reused.
+No automatic fix is emitted yet (`help` is advice, not a patch).
+
+| Code | Category | Meaning |
+|---|---|---|
+| E0001-E0004 | syntax | bad char, int literal out of range, unterminated string, bad escape |
+| E0101-E0104 | syntax | unexpected token, expected token, missing statement end, expected expression |
+| E0201 / E0205 / E0208 / E0215 | name | duplicate struct / function / field / local |
+| E0202 / E0213 / E0242 / E0243 | name | unknown type / name / field; field set twice |
+| E0203 | type | optional of a value type (Int?, Bool?) unsupported in v0.1 |
+| E0204 / E0207 | resolution | too many fields (>64) / parameters (>6) |
+| E0206 | resolution | missing or malformed `main` |
+| E0210 | type | type mismatch (carries expected/actual) |
+| E0211 / E0212 / E0214 | type | bad return / `if let` on non-optional / bad comparison |
+| E0220 | mutability | assignment to `let` or non-`var` field |
+| E0221 / E0222 / E0223 | type/syntax | cannot infer from `none` / Unit binding / bad assignment target |
+| E0230 | type | function may fall off the end without returning |
+| E0231 | type | wrong argument count |
+| E0240 / E0241 | type | field access on non-struct / on optional |
+| E0244 | name | missing field in struct literal |
+| E0250 | syntax | `break`/`continue` outside loop |

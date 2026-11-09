@@ -1,0 +1,477 @@
+package compiler
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Object layout (must match runtime/sable_rt.c):
+//
+//	[0]  next   (all-objects list)
+//	[8]  mark   (u32) | kind (u32)   kind: 0 struct, 1 string, 2 static string
+//	[16] n      (field count or string byte length)
+//	[24] refmask (bit i set => field i is a GC pointer)
+//	[32] payload (fields: 8 bytes each, or string bytes)
+const objHeader = 32
+
+var argRegs = []string{"rdi", "rsi", "rdx", "rcx", "r8", "r9"}
+
+type slot struct {
+	root bool // GC-visible shadow-stack slot
+	idx  int
+}
+
+type loopLabels struct{ cont, brk string }
+
+type gen struct {
+	out     strings.Builder
+	strs    map[string]int
+	strList []string
+	nfunc   int
+	structs map[string]*StructDecl
+}
+
+type fgen struct {
+	g     *gen
+	fn    *FuncDecl
+	id    int
+	b     strings.Builder
+	np    int // plain (non-GC) slots
+	nr    int // root (GC) slots
+	slots map[*Symbol]slot
+	lbl   int
+	loops []loopLabels
+}
+
+// Generate emits x86-64 (Intel syntax, GNU as) assembly for a checked file.
+//
+// Calling convention: System V AMD64. Every function keeps its GC pointers in
+// a shadow-stack frame linked from `sable_top`, so the collector finds roots
+// precisely without scanning machine stacks.
+func Generate(f *File) string {
+	g := &gen{strs: map[string]int{}, structs: map[string]*StructDecl{}}
+	for _, s := range f.Structs {
+		g.structs[s.Name] = s
+	}
+	g.out.WriteString("\t.intel_syntax noprefix\n\t.text\n")
+	for _, fn := range f.Funcs {
+		g.genFunc(fn)
+	}
+	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n")
+	g.out.WriteString("\t.section .rodata\n\t.balign 8\n")
+	for i, s := range g.strList {
+		fmt.Fprintf(&g.out, ".Lstr%d:\n\t.quad 0\n\t.long 1\n\t.long 2\n\t.quad %d\n\t.quad 0\n", i, len(s))
+		if len(s) > 0 {
+			fmt.Fprintf(&g.out, "\t.byte %s\n", byteList(s))
+		}
+		g.out.WriteString("\t.balign 8\n")
+	}
+	g.out.WriteString("\t.section .note.GNU-stack,\"\",@progbits\n")
+	return g.out.String()
+}
+
+func byteList(s string) string {
+	parts := make([]string, len(s))
+	for i := 0; i < len(s); i++ {
+		parts[i] = fmt.Sprint(s[i])
+	}
+	return strings.Join(parts, ",")
+}
+
+func (g *gen) strLabel(s string) string {
+	i, ok := g.strs[s]
+	if !ok {
+		i = len(g.strList)
+		g.strs[s] = i
+		g.strList = append(g.strList, s)
+	}
+	return fmt.Sprintf(".Lstr%d", i)
+}
+
+func (f *fgen) emit(format string, a ...any) {
+	fmt.Fprintf(&f.b, "\t"+format+"\n", a...)
+}
+func (f *fgen) label(l string) { fmt.Fprintf(&f.b, "%s:\n", l) }
+func (f *fgen) newLabel() string {
+	f.lbl++
+	return fmt.Sprintf(".Lf%d_%d", f.id, f.lbl)
+}
+
+func (f *fgen) newSlot(ref bool) slot {
+	if ref {
+		f.nr++
+		return slot{true, f.nr - 1}
+	}
+	f.np++
+	return slot{false, f.np - 1}
+}
+
+func (f *fgen) mem(s slot) string {
+	if s.root {
+		return fmt.Sprintf("QWORD PTR [rbp + (%d - .Lf%d_ro)]", 8*s.idx, f.id)
+	}
+	return fmt.Sprintf("QWORD PTR [rbp - %d]", 8*(s.idx+1))
+}
+
+// release clears a rooted temporary once it has been consumed, so a dead
+// temporary cannot keep garbage alive until the function returns.
+func (f *fgen) release(s slot) {
+	if s.root {
+		f.emit("mov %s, 0", f.mem(s))
+	}
+}
+
+func (f *fgen) store(s slot) { f.emit("mov %s, rax", f.mem(s)) }
+func (f *fgen) load(s slot, reg string) {
+	f.emit("mov %s, %s", reg, f.mem(s))
+}
+
+func (g *gen) genFunc(fn *FuncDecl) {
+	g.nfunc++
+	f := &fgen{g: g, fn: fn, id: g.nfunc, slots: map[*Symbol]slot{}}
+	var paramSlots []slot
+	for _, p := range fn.Params {
+		s := f.newSlot(p.Ty.IsRef())
+		f.slots[p.Sym] = s
+		paramSlots = append(paramSlots, s)
+	}
+	f.genBlock(fn.Body)
+	retL := fmt.Sprintf(".Lf%d_ret", f.id)
+
+	var o strings.Builder
+	fmt.Fprintf(&o, "\t.globl sable_fn_%s\nsable_fn_%s:\n", fn.Name, fn.Name)
+	fmt.Fprintf(&o, "\tpush rbp\n\tmov rbp, rsp\n\tsub rsp, .Lf%d_sz\n", f.id)
+	fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_top]\n\tmov QWORD PTR [rbp - .Lf%d_b], rax\n", f.id)
+	fmt.Fprintf(&o, "\tmov QWORD PTR [rbp - .Lf%d_b + 8], %d\n", f.id, f.nr)
+	for i := 0; i < f.nr; i++ {
+		fmt.Fprintf(&o, "\tmov QWORD PTR [rbp + (%d - .Lf%d_ro)], 0\n", 8*i, f.id)
+	}
+	fmt.Fprintf(&o, "\tlea rax, [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rax\n", f.id)
+	for i, s := range paramSlots {
+		fmt.Fprintf(&o, "\tmov %s, %s\n", f.mem(s), argRegs[i])
+	}
+	o.WriteString(f.b.String())
+	// Falling off the end of a Unit function returns; value functions are
+	// proven to return by the checker, so rax is unspecified here.
+	fmt.Fprintf(&o, "%s:\n\tmov rcx, QWORD PTR [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rcx\n\tleave\n\tret\n", retL, f.id)
+	ro := 8*f.np + 8*f.nr
+	text := o.String()
+	// Frame geometry is only known now; substitute it textually (symbolic
+	// .set constants are parsed as memory operands in Intel syntax).
+	text = strings.ReplaceAll(text, fmt.Sprintf(".Lf%d_ro", f.id), fmt.Sprint(ro))
+	text = strings.ReplaceAll(text, fmt.Sprintf(".Lf%d_b", f.id), fmt.Sprint(ro+16))
+	text = strings.ReplaceAll(text, fmt.Sprintf(".Lf%d_sz", f.id), fmt.Sprint((ro+16+15)/16*16))
+	o.Reset()
+	o.WriteString(text)
+	g.out.WriteString(o.String())
+}
+
+func (f *fgen) genBlock(b *Block) {
+	for _, s := range b.Stmts {
+		f.genStmt(s)
+	}
+}
+
+func (f *fgen) slotFor(sym *Symbol) slot {
+	s, ok := f.slots[sym]
+	if !ok {
+		s = f.newSlot(sym.Ty.IsRef())
+		f.slots[sym] = s
+	}
+	return s
+}
+
+func (f *fgen) genStmt(st Stmt) {
+	switch s := st.(type) {
+	case *Block:
+		f.genBlock(s)
+	case *LetStmt:
+		f.genExpr(s.Init)
+		f.store(f.slotFor(s.Sym))
+	case *AssignStmt:
+		switch t := s.Target.(type) {
+		case *Ident:
+			f.genExpr(s.Value)
+			f.store(f.slots[t.Sym])
+		case *FieldExpr:
+			f.genExpr(t.X)
+			obj := f.newSlot(true)
+			f.store(obj)
+			f.genExpr(s.Value)
+			f.load(obj, "rcx")
+			f.emit("mov QWORD PTR [rcx + %d], rax", objHeader+8*t.Field.Index)
+			f.release(obj)
+		}
+	case *ExprStmt:
+		f.genExpr(s.X)
+	case *ReturnStmt:
+		if s.Value != nil {
+			f.genExpr(s.Value)
+		}
+		f.emit("jmp .Lf%d_ret", f.id)
+	case *IfStmt:
+		elseL, endL := f.newLabel(), f.newLabel()
+		f.genExpr(s.Cond)
+		f.emit("test rax, rax")
+		f.emit("jz %s", elseL)
+		if s.BindSym != nil {
+			f.store(f.slotFor(s.BindSym))
+		}
+		f.genBlock(s.Then)
+		if s.Else != nil {
+			f.emit("jmp %s", endL)
+		}
+		f.label(elseL)
+		if s.Else != nil {
+			f.genStmt(s.Else)
+			f.label(endL)
+		}
+	case *WhileStmt:
+		top, end := f.newLabel(), f.newLabel()
+		f.label(top)
+		f.genExpr(s.Cond)
+		f.emit("test rax, rax")
+		f.emit("jz %s", end)
+		f.loops = append(f.loops, loopLabels{top, end})
+		f.genBlock(s.Body)
+		f.loops = f.loops[:len(f.loops)-1]
+		f.emit("jmp %s", top)
+		f.label(end)
+	case *BranchStmt:
+		l := f.loops[len(f.loops)-1]
+		if s.Break {
+			f.emit("jmp %s", l.brk)
+		} else {
+			f.emit("jmp %s", l.cont)
+		}
+	}
+}
+
+// simple expressions can be loaded straight into a register without clobbering rax.
+func (f *fgen) isSimple(e Expr) bool {
+	switch x := e.(type) {
+	case *IntLit, *BoolLit:
+		return true
+	case *Ident:
+		return x.Sym != nil
+	}
+	return false
+}
+
+func (f *fgen) loadSimple(e Expr, reg string) {
+	switch x := e.(type) {
+	case *IntLit:
+		f.emit("mov %s, %d", reg, x.Val)
+	case *BoolLit:
+		v := 0
+		if x.Val {
+			v = 1
+		}
+		f.emit("mov %s, %d", reg, v)
+	case *Ident:
+		f.load(f.slots[x.Sym], reg)
+	}
+}
+
+func (f *fgen) rtcall(name string) { f.emit("call %s", name) }
+
+func (f *fgen) genExpr(e Expr) {
+	switch x := e.(type) {
+	case *IntLit:
+		f.emit("mov rax, %d", x.Val)
+	case *BoolLit:
+		f.loadSimple(x, "rax")
+	case *NoneLit:
+		f.emit("xor eax, eax")
+	case *StringLit:
+		f.emit("lea rax, [rip + %s]", f.g.strLabel(x.Val))
+	case *Ident:
+		f.load(f.slots[x.Sym], "rax")
+	case *Unary:
+		f.genExpr(x.X)
+		if x.Op == MINUS {
+			f.emit("neg rax")
+			f.emit("jo sable_overflow_trap")
+		} else {
+			f.emit("xor rax, 1")
+		}
+	case *Binary:
+		f.genBinary(x)
+	case *Call:
+		f.genCall(x)
+	case *StructLit:
+		f.genStructLit(x)
+	case *FieldExpr:
+		f.genExpr(x.X)
+		f.emit("mov rax, QWORD PTR [rax + %d]", objHeader+8*x.Field.Index)
+	}
+}
+
+func (f *fgen) genBinary(x *Binary) {
+	switch x.Op {
+	case ANDAND, OROR:
+		end := f.newLabel()
+		f.genExpr(x.L)
+		f.emit("test rax, rax")
+		if x.Op == ANDAND {
+			f.emit("jz %s", end)
+		} else {
+			f.emit("jnz %s", end)
+		}
+		f.genExpr(x.R)
+		f.label(end)
+		return
+	}
+	lt, rt := x.L.ty(), x.R.ty()
+	isStr := lt.Kind == TString && !lt.Opt && rt.Kind == TString && !rt.Opt
+	// Evaluate operands: L into a temp (rooted if it is a GC pointer), R into rax.
+	if f.isSimple(x.R) && !isStr {
+		f.genExpr(x.L)
+		f.loadSimple(x.R, "rcx")
+	} else {
+		// Both operands of a reference-typed operation must be rooted: the
+		// operation itself (e.g. concat) may allocate and trigger a collection.
+		tmp := f.newSlot(x.L.ty().IsRef())
+		f.genExpr(x.L)
+		f.store(tmp)
+		f.genExpr(x.R)
+		if x.R.ty().IsRef() {
+			tmpR := f.newSlot(true)
+			f.store(tmpR)
+			f.load(tmpR, "rcx")
+			defer f.release(tmpR)
+		} else {
+			f.emit("mov rcx, rax")
+		}
+		f.load(tmp, "rax")
+		defer f.release(tmp)
+	}
+	switch x.Op {
+	case PLUS:
+		if isStr {
+			f.emit("mov rdi, rax")
+			f.emit("mov rsi, rcx")
+			f.rtcall("sable_str_concat")
+			return
+		}
+		f.emit("add rax, rcx")
+		f.emit("jo sable_overflow_trap")
+	case MINUS:
+		f.emit("sub rax, rcx")
+		f.emit("jo sable_overflow_trap")
+	case STAR:
+		f.emit("imul rax, rcx")
+		f.emit("jo sable_overflow_trap")
+	case SLASH, PERCENT:
+		f.emit("mov rdi, rax")
+		f.emit("mov rsi, rcx")
+		if x.Op == SLASH {
+			f.rtcall("sable_div")
+		} else {
+			f.rtcall("sable_mod")
+		}
+	case EQ, NE, LT, LE, GT, GE:
+		if isStr && (x.Op == EQ || x.Op == NE) {
+			f.emit("mov rdi, rax")
+			f.emit("mov rsi, rcx")
+			f.rtcall("sable_str_eq")
+			if x.Op == NE {
+				f.emit("xor rax, 1")
+			}
+			return
+		}
+		cc := map[TokKind]string{EQ: "e", NE: "ne", LT: "l", LE: "le", GT: "g", GE: "ge"}[x.Op]
+		f.emit("cmp rax, rcx")
+		f.emit("set%s al", cc)
+		f.emit("movzx eax, al")
+	}
+}
+
+func (f *fgen) genCall(x *Call) {
+	if x.Builtin != "" {
+		f.genBuiltin(x)
+		return
+	}
+	done := f.passArgs(x.Args)
+	f.emit("call sable_fn_%s", x.Name)
+	done()
+}
+
+// passArgs evaluates arguments left to right into rooted temporaries, then
+// loads the argument registers. Simple arguments are loaded last.
+func (f *fgen) passArgs(args []Expr) (done func()) {
+	tmps := make([]slot, len(args))
+	for i, a := range args {
+		if f.isSimple(a) {
+			continue
+		}
+		f.genExpr(a)
+		tmps[i] = f.newSlot(a.ty().IsRef())
+		f.store(tmps[i])
+	}
+	for i, a := range args {
+		if f.isSimple(a) {
+			f.loadSimple(a, argRegs[i])
+		} else {
+			f.load(tmps[i], argRegs[i])
+		}
+	}
+	return func() {
+		for i, a := range args {
+			if !f.isSimple(a) {
+				f.release(tmps[i])
+			}
+		}
+	}
+}
+
+func (f *fgen) genBuiltin(x *Call) {
+	switch x.Builtin {
+	case "print", "println":
+		a := x.Args[0]
+		f.genExpr(a)
+		f.emit("mov rdi, rax")
+		suffix := map[TyKind]string{TInt: "int", TBool: "bool", TString: "str"}[a.ty().Kind]
+		nl := ""
+		if x.Builtin == "println" {
+			nl = "ln"
+		}
+		f.rtcall("sable_print" + nl + "_" + suffix)
+		return
+	}
+	b := builtins[x.Builtin]
+	done := f.passArgs(x.Args)
+	f.rtcall(b.rt)
+	done()
+}
+
+func (f *fgen) genStructLit(x *StructLit) {
+	n := len(x.Decl.Fields)
+	vals := make([]slot, n)
+	// Evaluate in source order into rooted temps (evaluation may allocate).
+	for _, fi := range x.Fields {
+		fl := x.Decl.field(fi.Name)
+		if fl == nil {
+			continue
+		}
+		f.genExpr(fi.Value)
+		vals[fl.Index] = f.newSlot(fl.Ty.IsRef())
+		f.store(vals[fl.Index])
+	}
+	var mask uint64
+	for _, fl := range x.Decl.Fields {
+		if fl.Ty.IsRef() {
+			mask |= 1 << uint(fl.Index)
+		}
+	}
+	f.emit("mov rdi, %d", n)
+	f.emit("movabs rsi, %d", int64(mask))
+	f.rtcall("sable_alloc_struct")
+	for _, fl := range x.Decl.Fields {
+		f.load(vals[fl.Index], "rcx")
+		f.emit("mov QWORD PTR [rax + %d], rcx", objHeader+8*fl.Index)
+	}
+	for _, fl := range x.Decl.Fields {
+		f.release(vals[fl.Index])
+	}
+}

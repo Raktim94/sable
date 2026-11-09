@@ -1,0 +1,18 @@
+struct Cell {
+    var next: Cell?
+    var n: Int
+}
+
+fn main() {
+    var head: Cell? = none
+    var i = 0
+    while i < 300000 {
+        head = Cell { next: head, n: i }
+        i = i + 1
+    }
+    gc()
+    println(heap_objects())
+    head = none
+    gc()
+    println(heap_objects())
+}

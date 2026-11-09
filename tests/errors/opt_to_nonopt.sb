@@ -1,0 +1,6 @@
+struct Node { var v: Int }
+fn take(n: Node) -> Int { return n.v }
+fn main() {
+    let m: Node? = none
+    println(take(m)) // expect-error: E0210
+}

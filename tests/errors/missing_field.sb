@@ -1,0 +1,5 @@
+struct P { var a: Int, var b: Int }
+fn main() {
+    let p = P { a: 1 } // expect-error: E0244
+    println(p.a)
+}

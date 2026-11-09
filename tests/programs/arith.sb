@@ -1,0 +1,40 @@
+fn gcd(a: Int, b: Int) -> Int {
+    var x = a
+    var y = b
+    while y != 0 {
+        let t = y
+        y = x % y
+        x = t
+    }
+    return x
+}
+
+fn is_even(n: Int) -> Bool {
+    return n % 2 == 0
+}
+
+fn main() {
+    println(1 + 2 * 3)
+    println((1 + 2) * 3)
+    println(-7 / 2)
+    println(-7 % 3)
+    println(gcd(48, 18))
+    println(is_even(10) && !is_even(7))
+    println(false || is_even(3))
+    var sum = 0
+    var i = 1
+    while i <= 100 {
+        if i % 3 == 0 {
+            i = i + 1
+            continue
+        }
+        if i > 50 {
+            break
+        }
+        sum = sum + i
+        i = i + 1
+    }
+    println(sum)
+    println(9223372036854775807)
+    println(-9223372036854775807 - 1)
+}

@@ -1,0 +1,21 @@
+fn greet(name: String) -> String {
+    return "hello, " + name + "!"
+}
+
+fn main() {
+    let s = greet("sable")
+    println(s)
+    println(len(s))
+    var acc = ""
+    var i = 0
+    while i < 5 {
+        acc = acc + str(i)
+        i = i + 1
+    }
+    println(acc)
+    println(acc == "01234")
+    println(acc != "01234")
+    print("no newline")
+    print(" / ")
+    println(true)
+}

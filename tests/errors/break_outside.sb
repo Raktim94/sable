@@ -1,0 +1,3 @@
+fn main() {
+    break // expect-error: E0250
+}

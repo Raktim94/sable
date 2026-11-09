@@ -1,0 +1,6 @@
+fn main() {
+    let x = 5
+    if let y = x { // expect-error: E0212
+        println(y)
+    }
+}
