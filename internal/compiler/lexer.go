@@ -54,6 +54,12 @@ const (
 	KW_BREAK
 	KW_CONTINUE
 	KW_ENUM
+	KW_CONST
+	AMP
+	PIPE
+	CARET
+	SHL
+	SHR
 	KW_IMPORT
 	KW_FOR
 	KW_IN
@@ -71,7 +77,7 @@ var keywords = map[string]TokKind{
 	"fn": KW_FN, "let": KW_LET, "var": KW_VAR, "if": KW_IF, "else": KW_ELSE,
 	"while": KW_WHILE, "return": KW_RETURN, "struct": KW_STRUCT,
 	"true": KW_TRUE, "false": KW_FALSE, "none": KW_NONE,
-	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "import": KW_IMPORT, "for": KW_FOR, "in": KW_IN, "match": KW_MATCH,
+	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "const": KW_CONST, "import": KW_IMPORT, "for": KW_FOR, "in": KW_IN, "match": KW_MATCH,
 }
 
 // InterpPart is a piece of an interpolated string "text ${expr} text".
@@ -158,11 +164,19 @@ func Lex(src string, ds *Diagnostics) []Token {
 			l.toks = append(l.toks, Token{Kind: k, Text: text, Start: s, End: l.pos()})
 		case isDigit(c):
 			s := l.pos()
-			for l.i < len(l.src) && (isDigit(l.src[l.i]) || l.src[l.i] == '_') {
+			if c == '0' && l.i+1 < len(l.src) && (l.src[l.i+1] == 'x' || l.src[l.i+1] == 'X') {
 				l.adv()
+				l.adv()
+				for l.i < len(l.src) && (isDigit(l.src[l.i]) || l.src[l.i] == '_' || (l.src[l.i]|32 >= 'a' && l.src[l.i]|32 <= 'f')) {
+					l.adv()
+				}
+			} else {
+				for l.i < len(l.src) && (isDigit(l.src[l.i]) || l.src[l.i] == '_') {
+					l.adv()
+				}
 			}
 			text := strings.ReplaceAll(l.src[s.Off:l.i], "_", "")
-			v, err := strconv.ParseInt(text, 10, 64)
+			v, err := strconv.ParseInt(text, 0, 64)
 			if err != nil {
 				ds.add("E0002", "syntax", s, l.pos(), "integer literal out of range for Int (64-bit signed)")
 			}
@@ -263,14 +277,14 @@ func (l *lexer) lexPunct() {
 	if l.i+1 < len(l.src) {
 		two = l.src[l.i : l.i+2]
 	}
-	twoMap := map[string]TokKind{"->": ARROW, "..": DOTDOT, "+=": PLUSEQ, "-=": MINUSEQ, "*=": STAREQ, "=>": FATARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR}
+	twoMap := map[string]TokKind{"->": ARROW, "<<": SHL, ">>": SHR, "..": DOTDOT, "+=": PLUSEQ, "-=": MINUSEQ, "*=": STAREQ, "=>": FATARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR}
 	if k, ok := twoMap[two]; ok {
 		l.adv()
 		l.adv()
 		l.toks = append(l.toks, Token{Kind: k, Text: two, Start: s, End: l.pos()})
 		return
 	}
-	oneMap := map[byte]TokKind{'[': LBRACKET, ']': RBRACKET, '(': LPAREN, ')': RPAREN, '{': LBRACE, '}': RBRACE, ',': COMMA, ':': COLON,
+	oneMap := map[byte]TokKind{'&': AMP, '|': PIPE, '^': CARET, '[': LBRACKET, ']': RBRACKET, '(': LPAREN, ')': RPAREN, '{': LBRACE, '}': RBRACE, ',': COMMA, ':': COLON,
 		'.': DOT, '?': QUESTION, '=': ASSIGN, '+': PLUS, '-': MINUS, '*': STAR, '/': SLASH, '%': PERCENT,
 		'<': LT, '>': GT, '!': BANG, ';': SEMI}
 	c := l.src[l.i]

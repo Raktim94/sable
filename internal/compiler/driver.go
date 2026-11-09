@@ -61,6 +61,10 @@ func loadAll(name, src string, visited map[string]bool, all *Diagnostics, out *F
 	for _, f := range ast.Funcs {
 		f.File = name
 	}
+	for _, k := range ast.Consts {
+		k.File = name
+	}
+	out.Consts = append(out.Consts, ast.Consts...)
 	out.Structs = append(out.Structs, ast.Structs...)
 	out.Enums = append(out.Enums, ast.Enums...)
 	out.Funcs = append(out.Funcs, ast.Funcs...)

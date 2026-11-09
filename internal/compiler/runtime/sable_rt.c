@@ -63,6 +63,7 @@ static void die(int code, const char *msg) {
     exit(code);
 }
 void sable_panic_overflow(void) { die(101, "integer overflow"); }
+void sable_panic_divzero(void) { die(101, "division by zero"); }
 void sable_assert(int64_t c) { if (!c) die(101, "assertion failed"); }
 int64_t sable_div(int64_t a, int64_t b) {
     if (b == 0) die(101, "division by zero");

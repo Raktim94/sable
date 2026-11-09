@@ -25,6 +25,24 @@ func Parse(toks []Token, ds *Diagnostics) *File {
 			if s := ps.parseStruct(); s != nil {
 				f.Structs = append(f.Structs, s)
 			}
+		case KW_CONST:
+			ct := ps.next()
+			n, ok := ps.expect(IDENT, "a constant name")
+			if !ok {
+				ps.syncTop()
+				break
+			}
+			if _, ok := ps.expect(ASSIGN, "`=`"); !ok {
+				ps.syncTop()
+				break
+			}
+			x := ps.parseExpr()
+			if x == nil {
+				ps.syncTop()
+				break
+			}
+			_, e := x.span()
+			f.Consts = append(f.Consts, &ConstDecl{Name: n.Text, X: x, Start: ct.Start, End: e, NameStart: n.Start, NameEnd: n.End})
 		case KW_IMPORT:
 			it := ps.next()
 			if p, ok := ps.expect(STRING, "a quoted file path after `import`"); ok {
@@ -37,7 +55,7 @@ func Parse(toks []Token, ds *Diagnostics) *File {
 		case EOF:
 		default:
 			t := ps.cur()
-			ps.errTok("E0101", "expected `fn`, `struct`, `enum` or `import` at top level", t)
+			ps.errTok("E0101", "expected `fn`, `struct`, `enum`, `const` or `import` at top level", t)
 			ps.syncTop()
 		}
 	}
@@ -105,7 +123,7 @@ func (ps *parser) syncTop() {
 			depth++
 		case RBRACE:
 			depth--
-		case KW_FN, KW_STRUCT, KW_ENUM, KW_IMPORT:
+		case KW_FN, KW_STRUCT, KW_ENUM, KW_IMPORT, KW_CONST:
 			if depth <= 0 {
 				return
 			}
@@ -515,7 +533,7 @@ func (ps *parser) parseIf() Stmt {
 var binPrec = map[TokKind]int{
 	OROR: 1, ANDAND: 2,
 	EQ: 3, NE: 3, LT: 4, LE: 4, GT: 4, GE: 4,
-	PLUS: 5, MINUS: 5, STAR: 6, SLASH: 6, PERCENT: 6,
+	PLUS: 5, MINUS: 5, PIPE: 5, CARET: 5, STAR: 6, SLASH: 6, PERCENT: 6, AMP: 6, SHL: 6, SHR: 6,
 }
 
 func (ps *parser) parseExpr() Expr { return ps.parseBin(1) }

@@ -151,7 +151,20 @@ type ImportDecl struct {
 	Start, End Pos
 }
 
+// ConstDecl is `const NAME = <constant Int expression>`.
+type ConstDecl struct {
+	Name       string
+	X          Expr
+	File       string
+	Val        int64
+	state      int // 0 unresolved, 1 resolving, 2 done
+	Start, End Pos
+	NameStart  Pos
+	NameEnd    Pos
+}
+
 type File struct {
+	Consts  []*ConstDecl
 	Imports []ImportDecl
 	Enums   []*EnumDecl
 	Structs []*StructDecl
@@ -321,6 +334,7 @@ type Ident struct {
 	Name    string
 	Sym     *Symbol
 	Variant *Variant // nullary enum variant used as a value
+	Const   *ConstDecl
 }
 type Unary struct {
 	exprBase

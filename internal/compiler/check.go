@@ -70,6 +70,7 @@ type Checker struct {
 	ds       *Diagnostics
 	structs  map[string]*StructDecl
 	enums    map[string]*EnumDecl
+	consts   map[string]*ConstDecl
 	variants map[string]*Variant
 	funcs    map[string]*FuncDecl
 	scopes   []map[string]*Symbol
@@ -82,7 +83,7 @@ type Checker struct {
 func Check(f *File, ds *Diagnostics) {
 	mainFile := ds.File
 	defer func() { ds.File = mainFile }()
-	c := &Checker{ds: ds, structs: map[string]*StructDecl{}, enums: map[string]*EnumDecl{}, variants: map[string]*Variant{}, funcs: map[string]*FuncDecl{}}
+	c := &Checker{ds: ds, structs: map[string]*StructDecl{}, enums: map[string]*EnumDecl{}, consts: map[string]*ConstDecl{}, variants: map[string]*Variant{}, funcs: map[string]*FuncDecl{}}
 	for _, s := range f.Structs {
 		ds.File = s.File
 		if prev, dup := c.structs[s.Name]; dup {
@@ -91,6 +92,20 @@ func Check(f *File, ds *Diagnostics) {
 			continue
 		}
 		c.structs[s.Name] = s
+	}
+	for _, k := range f.Consts {
+		ds.File = k.File
+		if _, dup := c.consts[k.Name]; dup {
+			ds.add("E0201", "name", k.NameStart, k.NameEnd, fmt.Sprintf("constant `%s` is already defined", k.Name))
+			continue
+		}
+		c.consts[k.Name] = k
+	}
+	for _, k := range f.Consts {
+		ds.File = k.File
+		if c.consts[k.Name] == k {
+			c.evalConst(k)
+		}
 	}
 	for _, e := range f.Enums {
 		ds.File = e.File
@@ -576,6 +591,11 @@ func (c *Checker) checkExpr(e Expr) {
 	case *Ident:
 		sym := c.lookup(x.Name)
 		if sym == nil {
+			if k, ok := c.consts[x.Name]; ok {
+				c.evalConst(k)
+				x.Const, x.T = k, tyInt
+				return
+			}
 			if v, ok := c.variants[x.Name]; ok {
 				x.Variant, x.T = v, Type{Kind: TEnum, Name: v.Enum.Name}
 				if len(v.Fields) > 0 {
@@ -704,7 +724,7 @@ func (c *Checker) checkBinary(x *Binary) {
 			return
 		}
 		fallthrough
-	case MINUS, STAR, SLASH, PERCENT:
+	case MINUS, STAR, SLASH, PERCENT, AMP, PIPE, CARET, SHL, SHR:
 		x.T = tyInt
 		c.expectType(x.L, tyInt, "for arithmetic")
 		c.expectType(x.R, tyInt, "for arithmetic")
@@ -991,4 +1011,76 @@ func (c *Checker) checkArrayLit(x *ArrayLit) {
 	for _, e := range x.Elems[1:] {
 		c.expectAssignable(e, first, "in array literal")
 	}
+}
+
+// evalConst folds a constant Int expression (literals, other constants, + - * / % & | ^ << >>).
+func (c *Checker) evalConst(k *ConstDecl) {
+	if k.state == 2 {
+		return
+	}
+	if k.state == 1 {
+		c.ds.add("E0291", "resolution", k.NameStart, k.NameEnd, fmt.Sprintf("constant `%s` depends on itself", k.Name))
+		k.state = 2
+		return
+	}
+	k.state = 1
+	saved := c.ds.File
+	c.ds.File = k.File
+	k.Val = c.constValue(k.X)
+	c.ds.File = saved
+	k.state = 2
+}
+
+func (c *Checker) constValue(e Expr) int64 {
+	bad := func() int64 {
+		a, b := e.span()
+		d := c.ds.add("E0292", "type", a, b, "constants must be Int expressions built from literals and other constants")
+		d.Help = "allowed: numbers, other consts, unary -, + - * / % & | ^ << >>"
+		return 0
+	}
+	switch x := e.(type) {
+	case *IntLit:
+		return x.Val
+	case *Ident:
+		if k, ok := c.consts[x.Name]; ok {
+			c.evalConst(k)
+			return k.Val
+		}
+		return bad()
+	case *Unary:
+		if x.Op == MINUS {
+			return -c.constValue(x.X)
+		}
+	case *Binary:
+		l, r := c.constValue(x.L), c.constValue(x.R)
+		switch x.Op {
+		case PLUS:
+			return l + r
+		case MINUS:
+			return l - r
+		case STAR:
+			return l * r
+		case SLASH, PERCENT:
+			if r == 0 {
+				a, b := e.span()
+				c.ds.add("E0292", "type", a, b, "division by zero in constant")
+				return 0
+			}
+			if x.Op == SLASH {
+				return l / r
+			}
+			return l % r
+		case AMP:
+			return l & r
+		case PIPE:
+			return l | r
+		case CARET:
+			return l ^ r
+		case SHL:
+			return l << uint(r&63)
+		case SHR:
+			return l >> uint(r&63)
+		}
+	}
+	return bad()
 }

@@ -76,7 +76,7 @@ func GenerateOpts(f *File, o Options) string {
 		}
 	}
 	fmt.Fprintf(&g.out, "\t.data\n\t.balign 8\n\t.globl sable_main_fallible\nsable_main_fallible:\n\t.quad %d\n\t.text\n", mf)
-	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n")
+	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n\t.globl sable_divzero_trap\nsable_divzero_trap:\n\tcall sable_panic_divzero\n")
 	g.out.WriteString("\t.section .rodata\n\t.balign 8\n")
 	for i, n := range g.dbgNames {
 		fmt.Fprintf(&g.out, ".Ldbgname%d:\n\t.asciz %q\n", i, n)
@@ -353,7 +353,7 @@ func (f *fgen) isSimple(e Expr) bool {
 	case *IntLit, *BoolLit:
 		return true
 	case *Ident:
-		return x.Sym != nil && x.Variant == nil
+		return (x.Sym != nil && x.Variant == nil) || x.Const != nil
 	}
 	return false
 }
@@ -369,7 +369,11 @@ func (f *fgen) loadSimple(e Expr, reg string) {
 		}
 		f.emit("mov %s, %d", reg, v)
 	case *Ident:
-		f.load(f.slots[x.Sym], reg)
+		if x.Const != nil {
+			f.emit("mov %s, %d", reg, x.Const.Val)
+		} else {
+			f.load(f.slots[x.Sym], reg)
+		}
 	}
 }
 
@@ -455,7 +459,9 @@ func (f *fgen) genRaw(e Expr) {
 	case *StringLit:
 		f.emit("lea rax, [rip + %s]", f.g.strLabel(x.Val))
 	case *Ident:
-		if x.Variant != nil {
+		if x.Const != nil {
+			f.emit("mov rax, %d", x.Const.Val)
+		} else if x.Variant != nil {
 			f.genEnumLit(x.Variant, nil)
 		} else {
 			f.load(f.slots[x.Sym], "rax")
@@ -546,14 +552,37 @@ func (f *fgen) genBinary(x *Binary) {
 	case STAR:
 		f.emit("imul rax, rcx")
 		f.emit("jo sable_overflow_trap")
+	case AMP:
+		f.emit("and rax, rcx")
+	case PIPE:
+		f.emit("or rax, rcx")
+	case CARET:
+		f.emit("xor rax, rcx")
+	case SHL:
+		f.emit("shl rax, cl") // count is taken mod 64 (defined, documented)
+	case SHR:
+		f.emit("sar rax, cl") // arithmetic shift
 	case SLASH, PERCENT:
-		f.emit("mov rdi, rax")
-		f.emit("mov rsi, rcx")
+		// inline checked division: /0 and MIN/-1 trap instead of faulting
+		okL, doneL := f.newLabel(), f.newLabel()
+		f.emit("test rcx, rcx")
+		f.emit("jz sable_divzero_trap")
+		f.emit("cmp rcx, -1")
+		f.emit("jne %s", okL)
 		if x.Op == SLASH {
-			f.rtcall("sable_div")
+			f.emit("neg rax")
+			f.emit("jo sable_overflow_trap")
 		} else {
-			f.rtcall("sable_mod")
+			f.emit("xor eax, eax")
 		}
+		f.emit("jmp %s", doneL)
+		f.label(okL)
+		f.emit("cqo")
+		f.emit("idiv rcx")
+		if x.Op == PERCENT {
+			f.emit("mov rax, rdx")
+		}
+		f.label(doneL)
 	case EQ, NE, LT, LE, GT, GE:
 		if isStr && (x.Op == EQ || x.Op == NE) {
 			f.emit("mov rdi, rax")

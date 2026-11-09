@@ -1,0 +1,18 @@
+const KB = 1 << 10
+const MASK = (KB - 1) | 0x0
+const TWO_KB = KB * 2
+
+fn main() {
+    println(KB)
+    println(TWO_KB)
+    println(0xF0 & 0x3C)
+    println(5 | 2)
+    println(6 ^ 3)
+    println(1 << 40)
+    println(-16 >> 2)
+    println(17 / 5)
+    println(-17 / 5)
+    println(-17 % 5)
+    println(7 % -1)
+    println(MASK)
+}
