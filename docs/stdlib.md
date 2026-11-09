@@ -312,6 +312,9 @@ the proxy closes first and never reuses a connection this server already dropped
     const EV_IN = 1
     const EV_OUT = 4
     struct Conn
+    fn pending_need(buf: String) -> Int
+        pending_need: total bytes of the request being received once its headers are complete, else 0.
+    fn last3(s: String) -> String
     fn serve(port: Int, workers: Int, h: fn(String) -> String)
 
 ## std/session

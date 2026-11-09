@@ -906,6 +906,55 @@ func TestSelfHostedParser(t *testing.T) {
 	t.Logf("%d files parsed identically by the Go and the Sable parser", checked)
 }
 
+// TestTrickledRequests: requests that arrive a few bytes at a time (split headers, split bodies, a terminator split
+// across reads) are still framed correctly, and an over-long header is rejected.
+func TestTrickledRequests(t *testing.T) {
+	port, stop := startServer(t, "../../examples/epoll_server.sb", "WORKERS=1", "SABLE_GC_STRESS=0")
+	defer stop()
+	httpGet(t, port, "GET /healthz HTTP/1.1\r\n\r\n") // wait until up
+	conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	rd := bufio.NewReader(conn)
+	status := func() int {
+		resp, err := http.ReadResponse(rd, nil)
+		if err != nil {
+			t.Fatalf("read response: %v", err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+	trickle := func(raw string, step int) {
+		for i := 0; i < len(raw); i += step {
+			j := i + step
+			if j > len(raw) {
+				j = len(raw)
+			}
+			io.WriteString(conn, raw[i:j])
+			time.Sleep(time.Millisecond)
+		}
+	}
+	trickle("GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n", 1) // the CRLFCRLF arrives one byte at a time
+	if c := status(); c != 200 {
+		t.Fatalf("byte-by-byte header: %d", c)
+	}
+	body := strings.Repeat("x", 3000)
+	trickle("POST /healthz HTTP/1.1\r\nContent-Length: 3000\r\n\r\n"+body+"GET /nope HTTP/1.1\r\n\r\n", 500) // body split, then a pipelined request
+	if c := status(); c != 200 {
+		t.Fatalf("split body: %d", c)
+	}
+	if c := status(); c != 404 {
+		t.Fatalf("request after a split body: %d", c)
+	}
+	io.WriteString(conn, "GET / HTTP/1.1\r\nX: "+strings.Repeat("a", 70000)) // header never ends
+	if c := status(); c != 413 {
+		t.Fatalf("oversized header: %d", c)
+	}
+}
+
 // TestWorkerRestarted: a request that crashes a worker (panic in the handler) must not take the service down;
 // the supervisor starts a replacement worker.
 func TestWorkerRestarted(t *testing.T) {

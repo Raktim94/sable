@@ -17,3 +17,6 @@ the header; a handler panic killed the only worker (now a supervisor restarts wo
 (JSON parser, base64, url_decode, headers) made 1 MiB inputs a CPU denial of service; map hashing was predictable (now seeded).
 Still true: no TLS, no external audit, no stack canaries, `s = s + x` loops are quadratic in user code, one process per worker
 (no shared memory), request bodies up to 1 MiB are buffered in memory per connection (10,000 connections per worker maximum).
+
+## Slow-client CPU amplification (fixed)
+A client sending a request one byte at a time made the server re-join and re-scan the whole buffer on every read (quadratic CPU: 20 trickling connections cost ~2.4 s of worker CPU for 1.2 MB). `std/serve` now keeps arriving chunks in a list and checks only the last 3 bytes for the header terminator, joining once the request is complete (user CPU down about 6x in the same probe). Slow clients are still cut off after 15 s. Test: `TestTrickledRequests`.

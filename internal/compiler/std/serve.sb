@@ -26,6 +26,10 @@ struct Conn {
     var last: Int
     var writing: Bool
     var keep: Bool
+    var parts: [String]
+    var plen: Int
+    var tail: String
+    var want: Int
 }
 
 // request_complete: n > 0 = a full request of n bytes is buffered, 0 = need more bytes,
@@ -68,6 +72,30 @@ fn request_complete(buf: String) -> Int {
         return need
     }
     0
+}
+
+// pending_need: total bytes of the request being received once its headers are complete, else 0.
+fn pending_need(buf: String) -> Int {
+    let he = index_of(buf, "\r\n\r\n")
+    if he < 0 {
+        return 0
+    }
+    var need = he + 4
+    let cl = http_header(buf, "content-length")
+    if len(cl) > 0 {
+        if !is_int(cl) {
+            return 0
+        }
+        need += parse_int(cl)
+    }
+    need
+}
+
+fn last3(s: String) -> String {
+    if len(s) <= 3 {
+        return s
+    }
+    substr(s, len(s) - 3, 3)
 }
 
 fn conn_close(ep: Int, conns: {Int: Conn}, fd: Int) {
@@ -135,8 +163,10 @@ fn conn_respond(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, resp: String, h:
 fn conn_process(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> String) {
     let need = request_complete(cn.buf)
     if need == 0 {
+        cn.want = pending_need(cn.buf)
         return
     }
+    cn.want = 0
     if need < 0 {
         cn.keep = false
         cn.buf = ""
@@ -164,16 +194,42 @@ fn conn_readable(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -
     if st == 1 {
         return
     }
-    if len(cn.buf) == 0 {
+    if len(cn.buf) == 0 && cn.plen == 0 {
         cn.last = now_ms()
     }
-    cn.buf = cn.buf + s
+    // While a request is still arriving, keep the chunks in a list instead of re-joining and re-scanning the whole
+    // buffer on every read (a slow client sending one byte at a time would otherwise cost quadratic CPU).
+    let total = len(cn.buf) + cn.plen + len(s)
+    var wait = false
+    if cn.want > 0 {
+        wait = total < cn.want
+    } else {
+        var prev = cn.tail
+        if cn.plen == 0 {
+            prev = last3(cn.buf)
+        }
+        wait = total <= 65536 && index_of(prev + s, "\r\n\r\n") < 0
+        cn.tail = last3(prev + s)
+    }
+    if wait {
+        cn.parts.push(s)
+        cn.plen += len(s)
+        return
+    }
+    if cn.plen > 0 {
+        cn.parts.push(s)
+        cn.buf = cn.buf + join_strings(cn.parts, "")
+        cn.parts = []
+        cn.plen = 0
+    } else {
+        cn.buf = cn.buf + s
+    }
     conn_process(ep, conns, fd, cn, h)
 }
 
 // a connection waiting for its next request may idle longer than one that is mid-request or mid-response
 fn conn_limit(cn: Conn) -> Int {
-    if cn.keep && len(cn.buf) == 0 && len(cn.out) == 0 {
+    if cn.keep && len(cn.buf) == 0 && cn.plen == 0 && len(cn.out) == 0 {
         return SRV_KEEPALIVE_MS
     }
     SRV_IDLE_MS
@@ -222,7 +278,7 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
                     tcp_close(c)
                     continue
                 }
-                conns[c] = Conn { buf: "", out: "", off: 0, last: now_ms(), writing: false, keep: false }
+                conns[c] = Conn { buf: "", out: "", off: 0, last: now_ms(), writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0 }
                 ev_add(ep, c, EV_IN)
             }
             continue
