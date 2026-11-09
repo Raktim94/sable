@@ -57,6 +57,13 @@ func Generate(f *File) string {
 	for _, fn := range f.Funcs {
 		g.genFunc(fn)
 	}
+	mf := 0
+	for _, fn := range f.Funcs {
+		if fn.Name == "main" && fn.RetTy.Kind == TResult {
+			mf = 1
+		}
+	}
+	fmt.Fprintf(&g.out, "\t.data\n\t.balign 8\n\t.globl sable_main_fallible\nsable_main_fallible:\n\t.quad %d\n\t.text\n", mf)
 	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n")
 	g.out.WriteString("\t.section .rodata\n\t.balign 8\n")
 	for i, s := range g.strList {
@@ -136,6 +143,9 @@ func (g *gen) genFunc(fn *FuncDecl) {
 		paramSlots = append(paramSlots, s)
 	}
 	f.genBlock(fn.Body)
+	if isUnitResult(fn.RetTy) {
+		f.okUnit() // falling off the end of a Unit! function succeeds
+	}
 	retL := fmt.Sprintf(".Lf%d_ret", f.id)
 
 	var o strings.Builder
@@ -224,17 +234,36 @@ func (f *fgen) genStmt(st Stmt) {
 	case *ExprStmt:
 		f.genExpr(s.X)
 	case *ReturnStmt:
-		if s.Value != nil {
+		if s.Value != nil && !(isUnitResult(f.fn.RetTy) && s.Value.ty().Kind == TUnit) {
 			f.genExpr(s.Value)
+		} else if isUnitResult(f.fn.RetTy) {
+			if s.Value != nil {
+				f.genExpr(s.Value)
+			}
+			f.okUnit()
 		}
 		f.emit("jmp .Lf%d_ret", f.id)
 	case *IfStmt:
 		elseL, endL := f.newLabel(), f.newLabel()
 		f.genExpr(s.Cond)
-		f.emit("test rax, rax")
-		f.emit("jz %s", elseL)
-		if s.BindSym != nil {
-			f.store(f.slotFor(s.BindSym))
+		isRes := s.Cond.ty().Kind == TResult
+		var res slot
+		if isRes {
+			res = f.newSlot(true)
+			f.store(res)
+			f.emit("cmp QWORD PTR [rax + %d], 0", objHeader)
+			f.emit("je %s", elseL)
+			if s.BindSym != nil {
+				f.load(res, "rcx")
+				f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+8)
+				f.store(f.slotFor(s.BindSym))
+			}
+		} else {
+			f.emit("test rax, rax")
+			f.emit("jz %s", elseL)
+			if s.BindSym != nil {
+				f.store(f.slotFor(s.BindSym))
+			}
 		}
 		f.genBlock(s.Then)
 		if s.Else != nil {
@@ -242,6 +271,11 @@ func (f *fgen) genStmt(st Stmt) {
 		}
 		f.label(elseL)
 		if s.Else != nil {
+			if s.ElseSym != nil && isRes {
+				f.load(res, "rcx")
+				f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+16)
+				f.store(f.slotFor(s.ElseSym))
+			}
 			f.genStmt(s.Else)
 			f.label(endL)
 		}
@@ -275,6 +309,9 @@ func (f *fgen) genStmt(st Stmt) {
 
 // simple expressions can be loaded straight into a register without clobbering rax.
 func (f *fgen) isSimple(e Expr) bool {
+	if e.wrapped() {
+		return false
+	}
 	switch x := e.(type) {
 	case *IntLit, *BoolLit:
 		return true
@@ -302,7 +339,50 @@ func (f *fgen) loadSimple(e Expr, reg string) {
 func (f *fgen) rtcall(name string) { f.emit("call %s", name) }
 
 func (f *fgen) genExpr(e Expr) {
+	f.genRaw(e)
+	if e.wrapped() {
+		f.wrapOk(e.ty())
+	}
+}
+
+// wrapOk turns the success value in rax into a T! result object.
+func (f *fgen) wrapOk(inner Type) {
+	tmp := f.newSlot(inner.IsRef())
+	f.store(tmp)
+	mask := 4
+	if inner.IsRef() {
+		mask = 6
+	}
+	f.emit("mov rdi, %d", mask)
+	f.rtcall("sable_result_alloc")
+	f.load(tmp, "rcx")
+	f.emit("mov QWORD PTR [rax + %d], rcx", objHeader+8)
+	f.release(tmp)
+}
+
+func (f *fgen) okUnit() {
+	f.emit("mov rdi, 4")
+	f.rtcall("sable_result_alloc")
+}
+
+func (f *fgen) genRaw(e Expr) {
 	switch x := e.(type) {
+	case *TryExpr:
+		res := f.newSlot(true)
+		okL := f.newLabel()
+		f.genExpr(x.X)
+		f.store(res)
+		f.emit("cmp QWORD PTR [rax + %d], 0", objHeader)
+		f.emit("jne %s", okL)
+		f.emit("mov rdi, QWORD PTR [rax + %d]", objHeader+16)
+		f.emit("lea rsi, [rip + %s]", f.g.strLabel(x.Loc))
+		f.rtcall("sable_err_add_trace")
+		f.load(res, "rax")
+		f.emit("jmp .Lf%d_ret", f.id)
+		f.label(okL)
+		f.load(res, "rcx")
+		f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+8)
+		f.release(res)
 	case *IntLit:
 		f.emit("mov rax, %d", x.Val)
 	case *BoolLit:
@@ -492,6 +572,9 @@ func (f *fgen) genBuiltin(x *Call) {
 	}
 	b := builtins[x.Builtin]
 	done := f.passArgs(x.Args)
+	if x.Builtin == "fail" {
+		f.emit("xor esi, esi")
+	}
 	if x.Builtin == "push" {
 		f.emit("mov rdx, %d", b2i(x.Args[1].ty().IsRef()))
 	}

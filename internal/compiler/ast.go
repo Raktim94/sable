@@ -12,6 +12,9 @@ const (
 	TStruct
 	TNone // type of the literal `none`
 	TEnum
+	TResult   // T! : success value or Error; Name = inner type string
+	TError    // built-in Error value (message, trace, code)
+	TFail     // type of fail(...) expressions; assignable to any T!
 	TArray    // growable, bounds-checked; Name = canonical element type
 	TEmptyArr // the literal []
 )
@@ -50,6 +53,12 @@ func (t Type) String() string {
 		s = t.Name
 	case TArray:
 		s = "[" + t.Name + "]"
+	case TResult:
+		s = t.Name + "!"
+	case TError:
+		s = "Error"
+	case TFail:
+		return "fail(...)"
 	case TEmptyArr:
 		return "[]"
 	case TNone:
@@ -63,13 +72,20 @@ func (t Type) String() string {
 
 // IsRef reports whether values of the type are GC-managed pointers.
 func (t Type) IsRef() bool {
-	return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr
+	return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr || t.Kind == TResult || t.Kind == TError || t.Kind == TFail
 }
 
 // arrElems maps an array type's canonical name to its element type.
 var arrElems = map[string]Type{}
 
 func (t Type) elem() Type { return arrElems[t.Name] }
+
+// resElems maps a result type's canonical name to its success type.
+var resElems = map[string]Type{}
+
+func (t Type) inner() Type { return resElems[t.Name] }
+
+func isUnitResult(t Type) bool { return t.Kind == TResult && t.inner().Kind == TUnit }
 
 func (t Type) nonOpt() Type { t.Opt = false; return t }
 
@@ -78,6 +94,7 @@ func (t Type) nonOpt() Type { t.Opt = false; return t }
 type TypeRef struct {
 	Name       string
 	Elem       *TypeRef // non-nil for [T]
+	Bang       bool     // T!
 	Opt        bool
 	Start, End Pos
 }
@@ -211,7 +228,10 @@ type IfStmt struct {
 	BindStart  Pos
 	BindSym    *Symbol
 	Then       *Block
-	Else       Stmt // *Block or *IfStmt or nil
+	Else       Stmt   // *Block or *IfStmt or nil
+	ElseBind   string // `else name {` binds the Error of a failed T!
+	ElseStart  Pos
+	ElseSym    *Symbol
 	Start, End Pos
 }
 
@@ -257,12 +277,18 @@ type Expr interface {
 	span() (Pos, Pos)
 	ty() Type
 	setTy(Type)
+	wrapped() bool
+	setWrap()
 }
 
 type exprBase struct {
 	Start, End Pos
 	T          Type
+	Wrap       bool // checker: wrap this T value into a T! success result
 }
+
+func (e *exprBase) wrapped() bool { return e.Wrap }
+func (e *exprBase) setWrap()      { e.Wrap = true }
 
 func (e *exprBase) span() (Pos, Pos) { return e.Start, e.End }
 func (e *exprBase) ty() Type         { return e.T }
@@ -306,6 +332,13 @@ type Call struct {
 	Fn        *FuncDecl // nil for builtins
 	Variant   *Variant  // enum constructor call
 	Builtin   string
+}
+
+// TryExpr is `x?`: unwrap a T! or return its error from the enclosing function.
+type TryExpr struct {
+	exprBase
+	X   Expr
+	Loc string // "fn (file:line)" appended to the error trace on propagation
 }
 type IndexExpr struct {
 	exprBase

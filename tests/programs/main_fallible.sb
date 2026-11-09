@@ -1,0 +1,13 @@
+fn load(name: String) -> String! {
+    let data = read_file(name)
+    if len(data) == 0 {
+        return fail_code(2, "cannot read " + name)
+    }
+    data
+}
+
+fn main() -> Unit! {
+    println("starting")
+    let cfg = load("/nonexistent/config.txt")?
+    println("unreachable " + cfg)
+}

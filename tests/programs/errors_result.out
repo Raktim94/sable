@@ -1,0 +1,7 @@
+ok 42
+err not a number: x1 code=0
+err age out of range code=422
+
+  at double_age (errors_result.sb:13)
+  at check (errors_result.sb:18)
+1490

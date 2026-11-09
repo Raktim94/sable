@@ -1,0 +1,51 @@
+fn parse_age(s: String) -> Int! {
+    if !is_int(s) {
+        return fail("not a number: " + s)
+    }
+    let n = parse_int(s)
+    if n < 0 || n > 150 {
+        return fail_code(422, "age out of range")
+    }
+    n
+}
+
+fn double_age(s: String) -> Int! {
+    let a = parse_age(s)?
+    a * 2
+}
+
+fn check() -> Unit! {
+    let x = double_age("abc")?
+    println(x)
+}
+
+fn show(s: String) {
+    if let v = double_age(s) {
+        println("ok " + str(v))
+    } else e {
+        println("err " + err_msg(e) + " code=" + str(err_code(e)))
+    }
+}
+
+fn main() {
+    show("21")
+    show("x1")
+    show("200")
+    if let u = check() {
+        println("unexpected")
+    } else e {
+        println(err_trace(e))
+    }
+    // many failing results must not leak or crash under GC
+    var i = 0
+    var bad = 0
+    while i < 3000 {
+        if let v = double_age(str(i % 300)) {
+            bad += 0
+        } else e {
+            bad += 1
+        }
+        i += 1
+    }
+    println(bad)
+}

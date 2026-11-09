@@ -132,6 +132,9 @@ func (ps *parser) parseType() (TypeRef, bool) {
 	if ps.cur().Kind == QUESTION {
 		tr.Opt = true
 		tr.End = ps.next().End
+	} else if ps.cur().Kind == BANG {
+		tr.Bang = true
+		tr.End = ps.next().End
 	}
 	return tr, true
 }
@@ -485,6 +488,10 @@ func (ps *parser) parseIf() Stmt {
 		if ps.cur().Kind == KW_IF {
 			is.Else = ps.parseIf()
 		} else {
+			if ps.cur().Kind == IDENT {
+				b := ps.next()
+				is.ElseBind, is.ElseStart = b.Text, b.Start
+			}
 			b := ps.parseBlock()
 			if b == nil {
 				return nil
@@ -549,7 +556,13 @@ func (ps *parser) parsePostfix() Expr {
 	if x == nil {
 		return nil
 	}
-	for ps.cur().Kind == DOT || ps.cur().Kind == LBRACKET {
+	for ps.cur().Kind == DOT || ps.cur().Kind == LBRACKET || ps.cur().Kind == QUESTION {
+		if ps.cur().Kind == QUESTION {
+			q := ps.next()
+			s, _ := x.span()
+			x = &TryExpr{exprBase: exprBase{Start: s, End: q.End}, X: x}
+			continue
+		}
 		if ps.cur().Kind == LBRACKET {
 			ps.next()
 			saved := ps.noStructLit

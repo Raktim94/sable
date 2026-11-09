@@ -179,6 +179,7 @@ func (l *lexer) lexString() {
 			l.ds.add("E0003", "syntax", s, l.pos(), "unterminated string literal")
 			break
 		}
+		cp := l.pos()
 		c := l.adv()
 		if c == '"' {
 			break
@@ -188,6 +189,8 @@ func (l *lexer) lexString() {
 			switch e {
 			case 'n':
 				sb.WriteByte('\n')
+			case 'r':
+				sb.WriteByte('\r')
 			case 't':
 				sb.WriteByte('\t')
 			case '\\':
@@ -197,7 +200,7 @@ func (l *lexer) lexString() {
 			case '0':
 				sb.WriteByte(0)
 			default:
-				l.ds.add("E0004", "syntax", s, l.pos(), "unknown escape sequence \\"+string(e))
+				l.ds.add("E0004", "syntax", cp, l.pos(), "unknown escape sequence \\"+string(e))
 			}
 			continue
 		}

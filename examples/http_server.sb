@@ -1,0 +1,55 @@
+// A tiny single-threaded HTTP server. PORT env var selects the port (default 8080).
+fn fib(n: Int) -> Int {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn response(status: String, body: String) -> String {
+    "HTTP/1.1 " + status + "\r\nContent-Type: text/plain\r\nContent-Length: " + str(len(body)) + "\r\nConnection: close\r\n\r\n" + body
+}
+
+fn route(req: String) -> String {
+    if starts_with(req, "GET / ") {
+        return response("200 OK", "hello from sable\n")
+    }
+    if starts_with(req, "GET /fib/") {
+        let rest = substr(req, 9, len(req) - 9)
+        let end = index_of(rest, " ")
+        if end > 0 {
+            let arg = substr(rest, 0, end)
+            if is_int(arg) {
+                let n = parse_int(arg)
+                if n >= 0 && n <= 35 {
+                    return response("200 OK", str(fib(n)) + "\n")
+                }
+            }
+        }
+        return response("400 Bad Request", "n must be an integer 0..35\n")
+    }
+    response("404 Not Found", "not found\n")
+}
+
+fn main() {
+    var port = 8080
+    let p = env("PORT")
+    if is_int(p) { port = parse_int(p) }
+    let srv = tcp_listen(port)
+    if srv < 0 {
+        println("cannot listen")
+        return
+    }
+    println("listening on " + str(port))
+    var served = 0
+    while true {
+        let c = tcp_accept(srv)
+        if c < 0 { continue }
+        let req = tcp_read(c)
+        tcp_write(c, route(req))
+        tcp_close(c)
+        served += 1
+        if env("SABLE_MAX_REQUESTS") != "" && served >= parse_int(env("SABLE_MAX_REQUESTS")) {
+            break
+        }
+    }
+    println("served " + str(served))
+}

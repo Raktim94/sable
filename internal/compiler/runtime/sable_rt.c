@@ -9,6 +9,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <signal.h>
 
 typedef struct Obj {
     struct Obj *next;
@@ -40,7 +45,8 @@ static int stress = 0, stats = 0;
 static Obj **mstack = 0;
 static size_t msp = 0, mcap = 0;
 
-extern void sable_fn_main(void);
+extern void *sable_fn_main(void);
+extern int64_t sable_main_fallible;
 
 static void die(int code, const char *msg) {
     fflush(stdout);
@@ -107,8 +113,9 @@ void sable_gc_collect(void) {
     threshold = t > (1u << 20) ? t : (1u << 20);
 }
 
+static int inhibit = 0; /* >0: allocation must not collect (multi-object helpers) */
 static Obj *alloc(uint32_t kind, uint64_t n, uint64_t payload, uint64_t mask) {
-    if (stress || since_gc >= threshold) sable_gc_collect();
+    if (!inhibit && (stress || since_gc >= threshold)) sable_gc_collect();
     Obj *o = calloc(1, HDR + payload);
     if (!o) { sable_gc_collect(); o = calloc(1, HDR + payload); }
     if (!o) die(102, "out of memory");
@@ -152,6 +159,49 @@ void sable_arr_set(Obj *a, int64_t i, int64_t v) {
 }
 int64_t sable_arr_len(Obj *a) { return (int64_t)ARR(a)->len; }
 
+/* ---- errors / results ----
+   Result object: fields [ok, value, error]; Error object: [message, trace, code]. */
+#define F(o) ((int64_t *)((char *)(o) + HDR))
+static Obj *new_str(const char *p, uint64_t n);
+void *sable_result_alloc(int64_t mask) {
+    Obj *r = alloc(K_STRUCT, 3, 24, (uint64_t)mask);
+    F(r)[0] = 1;
+    return r;
+}
+void *sable_fail_code(int64_t code, Obj *msg) { /* msg is rooted by the caller */
+    inhibit++;
+    Obj *e = alloc(K_STRUCT, 3, 24, 3);
+    F(e)[0] = (int64_t)msg;
+    F(e)[1] = (int64_t)new_str("", 0);
+    F(e)[2] = code;
+    Obj *r = alloc(K_STRUCT, 3, 24, 4);
+    F(r)[2] = (int64_t)e;
+    inhibit--;
+    return r;
+}
+void *sable_fail(Obj *msg, int64_t zero) { (void)zero; return sable_fail_code(0, msg); }
+void *sable_fail_err(Obj *e) { /* re-raise an existing Error */
+    inhibit++;
+    Obj *r = alloc(K_STRUCT, 3, 24, 4);
+    F(r)[2] = (int64_t)e;
+    inhibit--;
+    return r;
+}
+void *sable_err_msg(Obj *e) { return (void *)F(e)[0]; }
+void *sable_err_trace_of(Obj *e) { return (void *)F(e)[1]; }
+int64_t sable_err_code(Obj *e) { return F(e)[2]; }
+/* Append "\n  at <loc>" to the error's trace. err (via the caller's result) and loc are rooted. */
+void sable_err_add_trace(Obj *err, Obj *loc) {
+    Obj *old = (Obj *)F(err)[1];
+    uint64_t n = old->n + 6 + loc->n;
+    Obj *s = alloc(K_STRING, n, n + 1, 0);
+    char *d = (char *)s + HDR;
+    memcpy(d, (char *)old + HDR, old->n);
+    memcpy(d + old->n, "\n  at ", 6);
+    memcpy(d + old->n + 6, (char *)loc + HDR, loc->n);
+    F(err)[1] = (int64_t)s;
+}
+
 static Obj *new_str(const char *p, uint64_t n) {
     Obj *o = alloc(K_STRING, n, n + 1, 0);
     memcpy((char *)o + HDR, p, n);
@@ -175,6 +225,92 @@ void *sable_str_from_int(int64_t v) {
     return new_str(buf, (uint64_t)n);
 }
 
+/* ---- strings ---- */
+void *sable_substr(Obj *s, int64_t start, int64_t n) {
+    if (start < 0 || n < 0 || (uint64_t)start > s->n || (uint64_t)n > s->n - (uint64_t)start)
+        die(101, "substr out of range");
+    return new_str(sdata(s) + start, (uint64_t)n);
+}
+int64_t sable_index_of(Obj *s, Obj *sub) {
+    if (sub->n == 0) return 0;
+    if (sub->n > s->n) return -1;
+    for (uint64_t i = 0; i + sub->n <= s->n; i++)
+        if (memcmp(sdata(s) + i, sdata(sub), sub->n) == 0) return (int64_t)i;
+    return -1;
+}
+int64_t sable_starts_with(Obj *s, Obj *p) { return p->n <= s->n && memcmp(sdata(s), sdata(p), p->n) == 0; }
+int64_t sable_char_at(Obj *s, int64_t i) {
+    if (i < 0 || (uint64_t)i >= s->n) oob(i, s->n);
+    return (unsigned char)sdata(s)[i];
+}
+int64_t sable_is_int(Obj *s) {
+    uint64_t i = 0;
+    if (s->n && (sdata(s)[0] == '-')) i = 1;
+    if (i == s->n || s->n - i > 18) return 0;
+    for (; i < s->n; i++) if (sdata(s)[i] < '0' || sdata(s)[i] > '9') return 0;
+    return 1;
+}
+int64_t sable_parse_int(Obj *s) { /* 0 when not a valid int (<=18 digits); check is_int first */
+    if (!sable_is_int(s)) return 0;
+    int64_t v = 0; uint64_t i = sdata(s)[0] == '-';
+    for (; i < s->n; i++) v = v * 10 + (sdata(s)[i] - '0');
+    return sdata(s)[0] == '-' ? -v : v;
+}
+
+/* ---- OS access (blocking, single-threaded) ---- */
+void *sable_read_file(Obj *path) {
+    char *p = strndup(sdata(path), path->n);
+    FILE *f = p ? fopen(p, "rb") : 0;
+    free(p);
+    if (!f) return new_str("", 0);
+    char *buf = 0; size_t cap = 0, len = 0, r;
+    do {
+        if (len + 4096 > cap) { cap = cap ? cap * 2 : 8192; buf = realloc(buf, cap); if (!buf) die(102, "out of memory"); }
+        r = fread(buf + len, 1, 4096, f); len += r;
+    } while (r > 0 && len < (64u << 20));
+    fclose(f);
+    Obj *o = new_str(buf, len);
+    free(buf);
+    return o;
+}
+void *sable_env(Obj *name) {
+    char *n = strndup(sdata(name), name->n);
+    const char *v = n ? getenv(n) : 0;
+    free(n);
+    return new_str(v ? v : "", v ? strlen(v) : 0);
+}
+int64_t sable_tcp_listen(int64_t port) {
+    signal(SIGPIPE, SIG_IGN);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY); a.sin_port = htons((uint16_t)port);
+    if (bind(fd, (struct sockaddr *)&a, sizeof a) < 0 || listen(fd, 128) < 0) { close(fd); return -1; }
+    return fd;
+}
+int64_t sable_tcp_accept(int64_t fd) {
+    int c;
+    do { c = accept((int)fd, 0, 0); } while (c < 0 && errno == EINTR);
+    return c;
+}
+void *sable_tcp_read(int64_t fd) { /* one read of up to 64 KiB; "" on EOF/error */
+    static char buf[65536];
+    ssize_t n;
+    do { n = read((int)fd, buf, sizeof buf); } while (n < 0 && errno == EINTR);
+    return new_str(buf, n > 0 ? (uint64_t)n : 0);
+}
+void sable_tcp_write(int64_t fd, Obj *s) {
+    uint64_t off = 0;
+    while (off < s->n) {
+        ssize_t w = write((int)fd, sdata(s) + off, s->n - off);
+        if (w < 0) { if (errno == EINTR) continue; return; }
+        off += (uint64_t)w;
+    }
+}
+void sable_tcp_close(int64_t fd) { close((int)fd); }
+
 void sable_print_int(int64_t v) { printf("%" PRId64, v); }
 void sable_println_int(int64_t v) { printf("%" PRId64 "\n", v); }
 void sable_print_bool(int64_t v) { fputs(v ? "true" : "false", stdout); }
@@ -191,8 +327,16 @@ int main(void) {
     if ((e = getenv("SABLE_GC_STRESS")) && *e == '1') stress = 1;
     if ((e = getenv("SABLE_GC_STATS")) && *e == '1') stats = 1;
     if ((e = getenv("SABLE_GC_THRESHOLD"))) { long v = atol(e); if (v > 0) threshold = (uint64_t)v; }
-    sable_fn_main();
+    void *mr = sable_fn_main();
     fflush(stdout);
+    if (sable_main_fallible && mr && F(mr)[0] == 0) {
+        Obj *e = (Obj *)F(mr)[2];
+        Obj *m = (Obj *)F(e)[0], *t = (Obj *)F(e)[1];
+        fprintf(stderr, "error: %.*s", (int)m->n, (char *)m + HDR);
+        if (F(e)[2]) fprintf(stderr, " (code %" PRId64 ")", F(e)[2]);
+        fprintf(stderr, "%.*s\n", (int)t->n, (char *)t + HDR);
+        return 1;
+    }
     if (stats)
         fprintf(stderr, "[sable gc] cycles=%" PRIu64 " live_objs=%" PRIu64 " live_bytes=%" PRIu64
                         " total_alloc=%" PRIu64 " freed_objs=%" PRIu64 "\n",

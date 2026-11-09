@@ -1,0 +1,5 @@
+fn main() {
+    if let v = 5 { // expect-error: E0212
+    } else e { // expect-error: E0281
+    }
+}

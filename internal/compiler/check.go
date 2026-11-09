@@ -1,6 +1,9 @@
 package compiler
 
-import "fmt"
+import (
+	"fmt"
+	"path/filepath"
+)
 
 // MaxParams is the v0.1 limit on function parameters (register-passed only).
 const MaxParams = 6
@@ -15,7 +18,16 @@ type builtin struct {
 	rt     string // runtime symbol
 }
 
+var tyError = Type{Kind: TError}
+var tyFail = Type{Kind: TFail}
+
 var builtins = map[string]*builtin{
+	"fail":         {"fail", []Type{tyString}, tyFail, "sable_fail"},
+	"fail_code":    {"fail_code", []Type{tyInt, tyString}, tyFail, "sable_fail_code"},
+	"fail_err":     {"fail_err", []Type{tyError}, tyFail, "sable_fail_err"},
+	"err_msg":      {"err_msg", []Type{tyError}, tyString, "sable_err_msg"},
+	"err_trace":    {"err_trace", []Type{tyError}, tyString, "sable_err_trace_of"},
+	"err_code":     {"err_code", []Type{tyError}, tyInt, "sable_err_code"},
 	"print":        {"print", []Type{tyErr}, tyUnit, ""},
 	"println":      {"println", []Type{tyErr}, tyUnit, ""},
 	"str":          {"str", []Type{tyInt}, tyString, "sable_str_from_int"},
@@ -26,6 +38,19 @@ var builtins = map[string]*builtin{
 	"gc_cycles":    {"gc_cycles", nil, tyInt, "sable_gc_cycles"},
 	"assert":       {"assert", []Type{tyBool}, tyUnit, "sable_assert"},
 	"push":         {"push", []Type{tyErr, tyErr}, tyUnit, "sable_arr_push"},
+	"substr":       {"substr", []Type{tyString, tyInt, tyInt}, tyString, "sable_substr"},
+	"index_of":     {"index_of", []Type{tyString, tyString}, tyInt, "sable_index_of"},
+	"starts_with":  {"starts_with", []Type{tyString, tyString}, tyBool, "sable_starts_with"},
+	"char_at":      {"char_at", []Type{tyString, tyInt}, tyInt, "sable_char_at"},
+	"is_int":       {"is_int", []Type{tyString}, tyBool, "sable_is_int"},
+	"parse_int":    {"parse_int", []Type{tyString}, tyInt, "sable_parse_int"},
+	"read_file":    {"read_file", []Type{tyString}, tyString, "sable_read_file"},
+	"env":          {"env", []Type{tyString}, tyString, "sable_env"},
+	"tcp_listen":   {"tcp_listen", []Type{tyInt}, tyInt, "sable_tcp_listen"},
+	"tcp_accept":   {"tcp_accept", []Type{tyInt}, tyInt, "sable_tcp_accept"},
+	"tcp_read":     {"tcp_read", []Type{tyInt}, tyString, "sable_tcp_read"},
+	"tcp_write":    {"tcp_write", []Type{tyInt, tyString}, tyUnit, "sable_tcp_write"},
+	"tcp_close":    {"tcp_close", []Type{tyInt}, tyUnit, "sable_tcp_close"},
 }
 
 type Checker struct {
@@ -36,6 +61,7 @@ type Checker struct {
 	funcs    map[string]*FuncDecl
 	scopes   []map[string]*Symbol
 	cur      *FuncDecl
+	tail     Stmt
 	loops    int
 }
 
@@ -127,8 +153,8 @@ func Check(f *File, ds *Diagnostics) {
 	}
 	if m, ok := c.funcs["main"]; !ok {
 		ds.add("E0206", "resolution", Pos{0, 1, 1}, Pos{0, 1, 1}, "program has no `fn main()` entry point")
-	} else if len(m.Params) != 0 || m.RetTy.Kind != TUnit {
-		ds.add("E0206", "resolution", m.NameStart, m.NameEnd, "`main` must take no parameters and return nothing")
+	} else if len(m.Params) != 0 || (m.RetTy.Kind != TUnit && !isUnitResult(m.RetTy)) {
+		ds.add("E0206", "resolution", m.NameStart, m.NameEnd, "`main` must take no parameters and return nothing or `Unit!`")
 	}
 	for _, fn := range f.Funcs {
 		if c.funcs[fn.Name] == fn {
@@ -139,6 +165,29 @@ func Check(f *File, ds *Diagnostics) {
 
 func (c *Checker) resolveType(tr TypeRef) Type {
 	var t Type
+	if tr.Bang {
+		inner := tr
+		inner.Bang = false
+		var it Type
+		if inner.Name == "Unit" && inner.Elem == nil {
+			it = tyUnit
+		} else {
+			it = c.resolveType(inner)
+		}
+		if it.Kind == TErr {
+			return tyErr
+		}
+		if it.Kind == TFail || it.Kind == TNone || it.Kind == TEmptyArr {
+			return tyErr
+		}
+		if it.Kind == TResult {
+			c.ds.add("E0284", "type", tr.Start, tr.End, "nested results (T!!) are not supported")
+			return tyErr
+		}
+		t = Type{Kind: TResult, Name: it.String()}
+		resElems[t.Name] = it
+		return t
+	}
 	if tr.Elem != nil {
 		et := c.resolveType(*tr.Elem)
 		if et.Kind == TErr {
@@ -156,6 +205,8 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 		t = tyBool
 	case "String":
 		t = tyString
+	case "Error":
+		t = tyError
 	default:
 		if _, ok := c.structs[tr.Name]; ok {
 			t = Type{Kind: TStruct, Name: tr.Name}
@@ -201,6 +252,10 @@ func (c *Checker) declare(name string, ty Type, mut bool, s, e Pos) *Symbol {
 
 func (c *Checker) checkFunc(fn *FuncDecl) {
 	c.cur = fn
+	c.tail = nil
+	if n := len(fn.Body.Stmts); n > 0 && fn.RetTy.Kind != TUnit {
+		c.tail = fn.Body.Stmts[n-1]
+	}
 	c.scopes = nil
 	c.push()
 	for _, p := range fn.Params {
@@ -216,7 +271,7 @@ func (c *Checker) checkFunc(fn *FuncDecl) {
 			fn.Body.Stmts[n-1] = &ReturnStmt{Value: es.X, Start: es.Start, End: es.End}
 		}
 	}
-	if fn.RetTy.Kind != TUnit && fn.RetTy.Kind != TErr && !blockReturns(fn.Body) {
+	if fn.RetTy.Kind != TUnit && fn.RetTy.Kind != TErr && !isUnitResult(fn.RetTy) && !blockReturns(fn.Body) {
 		d := c.ds.add("E0230", "type", fn.Body.End, fn.Body.End, fmt.Sprintf("function `%s` may reach its end without returning a value of type %s", fn.Name, fn.RetTy))
 		d.Expected = fn.RetTy.String()
 		d.Actual = "no value on some path"
@@ -284,6 +339,12 @@ func assignable(to, from Type) bool {
 	}
 	if from.Kind == TEmptyArr {
 		return to.Kind == TArray
+	}
+	if from.Kind == TFail {
+		return to.Kind == TResult
+	}
+	if to.Kind == TResult && from.Kind != TResult {
+		return assignable(to.inner(), from) // implicit success wrap
 	}
 	if to.Kind != from.Kind || to.Name != from.Name {
 		return false
@@ -353,17 +414,21 @@ func (c *Checker) checkStmt(st Stmt) {
 		c.expectAssignable(s.Value, s.Target.ty(), "in assignment")
 	case *ExprStmt:
 		c.checkExpr(s.X)
+		if k := s.X.ty().Kind; (k == TResult || k == TFail) && Stmt(s) != c.tail {
+			d := c.ds.add("E0282", "type", s.Start, s.End, "unused error result: the value of type "+s.X.ty().String()+" must be handled")
+			d.Help = "use `?` to propagate, `if let v = ... { } else e { }` to handle, or return it"
+		}
 	case *ReturnStmt:
 		want := c.cur.RetTy
 		if s.Value == nil {
-			if want.Kind != TUnit && want.Kind != TErr {
+			if want.Kind != TUnit && want.Kind != TErr && !isUnitResult(want) {
 				d := c.ds.add("E0211", "type", s.Start, s.End, fmt.Sprintf("`return` without a value in a function returning %s", want))
 				d.Expected, d.Actual = want.String(), "Unit"
 			}
 			return
 		}
 		c.checkExpr(s.Value)
-		if want.Kind == TUnit {
+		if want.Kind == TUnit || (isUnitResult(want) && s.Value.ty().Kind == TUnit) {
 			a, b := s.Value.span()
 			c.ds.add("E0211", "type", a, b, "this function returns nothing; remove the value or add `-> Type`")
 			return
@@ -374,10 +439,12 @@ func (c *Checker) checkStmt(st Stmt) {
 		if s.BindName != "" {
 			ct := s.Cond.ty()
 			c.push()
-			if ct.Kind != TErr && !ct.Opt {
+			if ct.Kind == TResult {
+				s.BindSym = c.declare(s.BindName, ct.inner(), false, s.BindStart, s.BindStart)
+			} else if ct.Kind != TErr && !ct.Opt {
 				a, b := s.Cond.span()
-				d := c.ds.add("E0212", "type", a, b, fmt.Sprintf("`if let` needs an optional value, found %s", ct))
-				d.Expected, d.Actual = "T?", ct.String()
+				d := c.ds.add("E0212", "type", a, b, fmt.Sprintf("`if let` needs an optional or result value, found %s", ct))
+				d.Expected, d.Actual = "T? or T!", ct.String()
 				c.declare(s.BindName, tyErr, false, s.BindStart, s.BindStart)
 			} else {
 				s.BindSym = c.declare(s.BindName, ct.nonOpt(), false, s.BindStart, s.BindStart)
@@ -389,7 +456,17 @@ func (c *Checker) checkStmt(st Stmt) {
 			c.checkBlock(s.Then)
 		}
 		if s.Else != nil {
-			c.checkStmt(s.Else)
+			if s.ElseBind != "" {
+				c.push()
+				if s.Cond.ty().Kind != TResult && s.Cond.ty().Kind != TErr {
+					c.ds.add("E0281", "type", s.ElseStart, s.ElseStart, "`else name` binds an Error and needs an `if let` over a `T!` value")
+				}
+				s.ElseSym = c.declare(s.ElseBind, tyError, false, s.ElseStart, s.ElseStart)
+				c.checkStmt(s.Else)
+				c.pop()
+			} else {
+				c.checkStmt(s.Else)
+			}
 		}
 	case *WhileStmt:
 		c.checkExpr(s.Cond)
@@ -456,6 +533,10 @@ func (c *Checker) expectType(e Expr, want Type, ctx string) {
 func (c *Checker) expectAssignable(e Expr, want Type, ctx string) {
 	if !assignable(want, e.ty()) {
 		c.mismatch(e, want, ctx)
+		return
+	}
+	if want.Kind == TResult && e.ty().Kind != TResult && e.ty().Kind != TFail && e.ty().Kind != TErr {
+		e.setWrap()
 	}
 }
 
@@ -503,6 +584,26 @@ func (c *Checker) checkExpr(e Expr) {
 		c.checkCall(x)
 	case *StructLit:
 		c.checkStructLit(x)
+	case *TryExpr:
+		c.checkExpr(x.X)
+		x.T = tyErr
+		xt := x.X.ty()
+		if xt.Kind == TErr {
+			return
+		}
+		if xt.Kind != TResult {
+			a, b := x.X.span()
+			d := c.ds.add("E0280", "type", a, b, fmt.Sprintf("`?` needs a result value (T!), found %s", xt))
+			d.Expected, d.Actual = "T!", xt.String()
+			return
+		}
+		if c.cur.RetTy.Kind != TResult {
+			d := c.ds.add("E0283", "type", x.Start, x.End, fmt.Sprintf("`?` can only be used in a function returning a result, but `%s` returns %s", c.cur.Name, c.cur.RetTy))
+			d.Help = "change the return type to `" + c.cur.RetTy.String() + "!`, or handle the error with `if let v = ... { } else e { }`"
+			return
+		}
+		x.Loc = fmt.Sprintf("%s (%s:%d)", c.cur.Name, filepath.Base(c.ds.File), x.Start.Line)
+		x.T = xt.inner()
 	case *ArrayLit:
 		c.checkArrayLit(x)
 	case *IndexExpr:
@@ -598,7 +699,7 @@ func (c *Checker) checkBinary(x *Binary) {
 			a, b := x.span()
 			d := c.ds.add("E0214", "type", a, b, fmt.Sprintf("cannot compare %s with %s using `%s`", lt, rt, opText(x.Op)))
 			d.Expected, d.Actual = lt.String(), rt.String()
-		case lt.Kind == TStruct || lt.Kind == TEnum || lt.Kind == TArray:
+		case lt.Kind == TStruct || lt.Kind == TEnum || lt.Kind == TArray || lt.Kind == TResult || lt.Kind == TError:
 			a, b := x.span()
 			d := c.ds.add("E0214", "type", a, b, "struct and enum values cannot be compared with `==` in v0.1 (identity vs. structural equality is undecided)")
 			d.Help = "compare individual fields, or use `match` for enums"

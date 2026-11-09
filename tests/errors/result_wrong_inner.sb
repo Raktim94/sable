@@ -1,0 +1,2 @@
+fn f() -> Int! { return "x" } // expect-error: E0210
+fn main() {}
