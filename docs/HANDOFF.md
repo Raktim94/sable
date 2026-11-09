@@ -91,6 +91,13 @@ Examples: `examples/{hello,http_server,ssr_app,ssg_site,epoll_server}.sb`.
   `fmt` (`internal/format`, conservative re-indenter, raw-string/char-literal aware), `version`. Diagnostics print a source snippet with carets (`Diagnostics.Sources`).
   `docs/tour.md` code blocks are compiled by `TestTourCompiles`. `install.sh`, `.github/workflows/release.yml` (untested until a tag is pushed), `editors/vscode`.
 - Small syntax: char literals (`'a'` -> Int), backtick raw strings, `P { x, y }`, `for i, x in xs`, string `< <= > >=`, `/=` `%=`.
+- **Testing layers added**: `random_test.go` (random Int programs vs a Go reference interpreter; `SABLE_RANDOM_N=4000 SABLE_RANDOM_FIRST=1000` for a soak, a 4000-program soak passed),
+  `random_data_test.go` (arrays/strings/maps/GC vs a Go model, half under GC stress), `TestTourCompiles` (docs/tour.md blocks), `TestStdlibReferenceIsCurrent`
+  (**after changing anything under internal/compiler/std/ or the builtins table run `go run ./cmd/sable doc reference > docs/stdlib.md`**).
+  Bugs these found: inliner dropped trapping arguments; quadratic string building in the JSON parser (80 s for 700 KB); `passArgs` GC-root bug.
+- **Security hardening done**: keep-alive framing rejects Transfer-Encoding / duplicate Content-Length; randomised map hash seed (`SABLE_HASH_SEED` pins it);
+  JSON/base64/url_decode/http_header/http_query are linear time (use `join_strings`, `string_from_bytes`, `index_from`); `s = s + x` in loops is still quadratic for users (documented).
+- Other new pieces: `sable doc`, `sable lsp` (diagnostics only), `std/{str,math,test,crypto,session,net,httpc,time,log}`, OS builtins in `rt/os.sb`, string consts, CI fmt check.
 - Pitfall: runtime (`rt_`) functions take GC pointers as `Int` parameters, which are NOT roots. `passArgs` must keep ref-typed argument values in rooted temporaries across the call (a "skip the temp" optimisation broke `GC_STRESS` runs; only non-ref single args take the fast path).
 - Pitfall (again): `pkill -f <pattern>` killed the calling shell. Use `pgrep -x name` / PIDs.
 
@@ -123,7 +130,8 @@ Examples: `examples/{hello,http_server,ssr_app,ssg_site,epoll_server}.sb`.
 interp/dynamic), build+run with an **empty PATH** (`TestNoExternalToolchain`), debug trace exactness, HTTP/SSR/SSG/epoll servers over real sockets (incl. 3000 idle
 connections and a split request), plus `FuzzFrontend` seeds. Not covered by a test: idle-timeout sweep (15 s), SSE/keep-alive (not implemented), TLS (not implemented).
 
-## 8. Detailed plan for the next round (in recommended order)
+## 8. Detailed plan for the next round (in recommended order; items 1 and part of 3 are done, see 3b)
+_Still open and most valuable next: TLS decision, database driver (needs a throwaway Postgres to test against; docker was not usable without sudo), threads, closures capturing `var`, traits/`impl`, register allocation, sized ints, tuples._
 1. ~~Closures with captures (A10)~~ DONE (by-value captures; capturing `var` needs heap cells, A10b). Original notes: Design: capture by value for immutable `let` locals and by reference for `var` via heap "cells" is the safe rule; simplest first
    version = capture by value only (reject captured `var` with a clear error). Representation: a function value becomes a pointer to a heap object `[code, captured...]`
    (a struct-like object with a pointer mask) so the GC traces captures; calls pass the closure object in a hidden first argument (`rdi`); named functions get a tiny

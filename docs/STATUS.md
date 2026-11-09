@@ -13,6 +13,6 @@ What exists and is tested (all programs under `tests/programs` also run under GC
 | Scale | epoll event loop + pre-fork workers + HTTP/1.1 keep-alive: 299k req/s at 64 clients (keep-alive), 113k at 3000 clients without it, 0 errors (benchmarks/load) | no threads; no shared state across workers |
 | Security | static PIE, NX stack, bounds/overflow checks, size limits, escaping helpers, E0290 confines unsafe intrinsics to the runtime, stack overflow caught (exit 101 + message) | no external audit; no stack canaries |
 
-Tooling now: `sable new/run/build/test/fmt/check/asm`, `std/test`, VS Code grammar (`editors/`), `install.sh`, release workflow.
+Tooling now: `sable new/run/build/test/fmt/doc/lsp/check/asm`, `std/test`, VS Code grammar (`editors/`), `install.sh`, release workflow.
 Not started: threads, TLS, streaming/SSE, database drivers, ARM64, GPU/CUDA, ONNX/DLPack, language server, package manager.
 Ordered plan: docs/TODO.md. Measurements: benchmarks/.
