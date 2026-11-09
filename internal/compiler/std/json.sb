@@ -1,4 +1,4 @@
-// std/json: JSON values, a strict parser with limits, and a serializer. Pure Sable.
+// std/json: JSON values, a strict parser with limits, and a serializer (object keys are written in byte order, so output is deterministic). Pure Sable.
 // Numbers without a fraction or exponent are 64-bit integers (JNum); others are Float (JFloat). Float parsing is exact for
 // up to 15 significant digits and small exponents, otherwise within a few ulps; Float output keeps 6 fractional digits.
 // The parser rejects: depth > 64, trailing garbage,
@@ -16,6 +16,46 @@ enum Json {
 
 const JSON_MAX_DEPTH = 64
 const JSON_MAX_LEN = 1048576
+
+// json_sorted_keys returns the keys in byte order (merge sort), so serialized objects are deterministic.
+fn json_sorted_keys(ks: [String]) -> [String] {
+    var src = ks
+    let n = len(src)
+    var width = 1
+    while width < n {
+        let dst: [String] = []
+        var lo = 0
+        while lo < n {
+            let mid = json_min(lo + width, n)
+            let hi = json_min(lo + 2 * width, n)
+            var i = lo
+            var j = mid
+            while i < mid && j < hi {
+                if src[j] < src[i] {
+                    dst.push(src[j])
+                    j += 1
+                } else {
+                    dst.push(src[i])
+                    i += 1
+                }
+            }
+            while i < mid {
+                dst.push(src[i])
+                i += 1
+            }
+            while j < hi {
+                dst.push(src[j])
+                j += 1
+            }
+            lo += 2 * width
+        }
+        src = dst
+        width *= 2
+    }
+    src
+}
+
+fn json_min(a: Int, b: Int) -> Int = if a < b { a } else { b }
 
 // json_escape returns s as a quoted JSON string literal (linear time: unescaped runs are copied whole).
 fn json_escape(s: String) -> String {
@@ -101,7 +141,7 @@ fn json_stringify(v: Json) -> String {
         }
         JObj(fields) => {
             let parts: [String] = []
-            for k in keys(fields) {
+            for k in json_sorted_keys(keys(fields)) {
                 parts.push(json_escape(k) + ":" + json_stringify(fields[k]))
             }
             return "{" + join_strings(parts, ",") + "}"

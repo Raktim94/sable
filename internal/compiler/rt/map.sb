@@ -11,10 +11,14 @@ fn rt_map_new() -> Int {
     p
 }
 
+const ST_HASHSEED = 1080
+
+// hash_key mixes a per-process random seed (set at start-up from the kernel CSPRNG, or SABLE_HASH_SEED for reproducible
+// runs) into every hash, so an attacker cannot precompute colliding keys to degrade the table to linear probing.
 fn hash_key(flags: Int, k: Int) -> Int {
     var h = 0
     if (flags & 1) != 0 {
-        h = -3750763034362895579 // FNV-1a offset basis
+        h = -3750763034362895579 ^ gget(ST_HASHSEED) // FNV-1a offset basis, seeded
         let n = slen(k)
         var i = 0
         while i < n {
@@ -22,7 +26,7 @@ fn hash_key(flags: Int, k: Int) -> Int {
             i += 1
         }
     } else {
-        h = wmul(k, -7046029254386353131) // Fibonacci hashing constant
+        h = wmul(k ^ gget(ST_HASHSEED), -7046029254386353131) // Fibonacci hashing constant, seeded
     }
     h ^ ((h >> 29) & 34359738367)
 }

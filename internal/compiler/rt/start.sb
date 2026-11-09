@@ -7,6 +7,7 @@ fn rt_start(argc: Int, argv: Int) {
     gset(ST_OUTBUF, os_map(OUTBUF_LEN))
     gset(ST_RDBUF, os_map(RDBUF_LEN))
     gset(ST_THRESH, MIN_THRESH)
+    init_hash_seed()
     gset(ST_STRESS, env_flag("SABLE_GC_STRESS"))
     gset(ST_STATS, env_flag("SABLE_GC_STATS"))
     let t = env_lookup(str_addr("SABLE_GC_THRESHOLD") + 8, 18)
@@ -73,4 +74,17 @@ fn print_stats() {
     err_str(" freed_objs=")
     err_int(gget(ST_FREED))
     err_str("\n")
+}
+
+fn init_hash_seed() {
+    let buf = state_addr() + ST_SCRATCH + SC_NUM
+    var seed = 0
+    if sys(318, buf, 8, 0, 0, 0) == 8 {
+        seed = peek(buf)
+    }
+    let t = env_lookup(str_addr("SABLE_HASH_SEED") + 8, 15)
+    if t != 0 {
+        seed = cstr_to_int(t)
+    }
+    gset(ST_HASHSEED, seed)
 }

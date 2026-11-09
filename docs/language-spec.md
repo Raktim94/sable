@@ -30,7 +30,7 @@ false); `%` and bit operators are Int-only. **No implicit Int/Float conversion**
 
 Maps: type `{K: V}` with `Int` or `String` keys, literal `{"a": 1}`, `let m: {String: Int} = {}`, `m[k]` (panics if missing, exit 101),
 `m[k] = v`, `m[k] += 1`, `has(m, k)`, `remove(m, k)`, `get_or(m, k, default)`, `keys(m) -> [K]`, `len(m)`. Open-addressing hash table
-implemented in the Sable runtime; iteration order is unspecified. Maps are reference values.
+implemented in the Sable runtime; iteration order is unspecified and differs between runs (the hash seed is random per process as a hash-flooding defence; `SABLE_HASH_SEED=<n>` pins it). Maps are reference values.
 
 ## Generics (implemented)
 `fn first<T>(xs: [T]) -> Option<T>`, `struct Pair<A, B> { a: A  b: B }`, `enum Option<T> { Some(T)  None }`. Type arguments of calls,

@@ -797,3 +797,36 @@ fn main() -> Unit! {
 		t.Fatal("string functions are not linear: timed out")
 	}
 }
+
+// TestHashSeedRandomised: map iteration order depends on a per-process random seed (hash-flooding defence);
+// SABLE_HASH_SEED pins it for reproducible runs.
+func TestHashSeedRandomised(t *testing.T) {
+	src := `fn main() {
+    let m: {String: Int} = {}
+    for i in 0..16 {
+        m["key${i}"] = i
+    }
+    var s = ""
+    for k in keys(m) {
+        s = s + k + " "
+    }
+    println(s)
+}
+`
+	p := filepath.Join(t.TempDir(), "seed.sb")
+	os.WriteFile(p, []byte(src), 0o644)
+	exe := build(t, p)
+	a1, _ := run(t, exe, "SABLE_HASH_SEED=5")
+	a2, _ := run(t, exe, "SABLE_HASH_SEED=5")
+	if a1 != a2 {
+		t.Fatal("a fixed SABLE_HASH_SEED must give a reproducible order")
+	}
+	seen := map[string]bool{}
+	for i := 0; i < 8; i++ {
+		o, _ := run(t, exe)
+		seen[o] = true
+	}
+	if len(seen) < 2 {
+		t.Fatal("iteration order never varied across runs: the hash seed is not random")
+	}
+}
