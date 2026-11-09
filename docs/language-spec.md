@@ -22,6 +22,10 @@ Loops: `for i in 0..n { }` (end exclusive), `for x in array { }`. A function bod
 Arrays are reference values (aliasing) and always mutable. Sugar: `while let n = opt { }`, `x += e` (target must be a variable, field or simple index).
 `push` and other built-in names are reserved.
 
+Float: 64-bit IEEE-754 double, literals `1.5`, `2e-3`. Arithmetic `+ - * /` and comparisons follow IEEE (x/0 = inf, NaN != NaN, comparisons with NaN are
+false); `%` and bit operators are Int-only. **No implicit Int/Float conversion**: `float(i)`, `int(f)` (truncates; panics on NaN/out of range),
+`sqrt`, `floor`, `ceil`. Printing uses 6 fractional digits with trailing zeros trimmed (scientific outside 1e-5..1e15). Floats are not optional-able.
+
 Maps: type `{K: V}` with `Int` or `String` keys, literal `{"a": 1}`, `let m: {String: Int} = {}`, `m[k]` (panics if missing, exit 101),
 `m[k] = v`, `m[k] += 1`, `has(m, k)`, `remove(m, k)`, `get_or(m, k, default)`, `keys(m) -> [K]`, `len(m)`. Open-addressing hash table
 implemented in the Sable runtime; iteration order is unspecified. Maps are reference values.

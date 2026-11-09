@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 )
@@ -413,7 +414,7 @@ func (f *fgen) isSimple(e Expr) bool {
 		return false
 	}
 	switch x := e.(type) {
-	case *IntLit, *BoolLit:
+	case *IntLit, *BoolLit, *FloatLit:
 		return true
 	case *Ident:
 		return (x.Sym != nil && x.Variant == nil) || x.Const != nil
@@ -423,6 +424,8 @@ func (f *fgen) isSimple(e Expr) bool {
 
 func (f *fgen) loadSimple(e Expr, reg string) {
 	switch x := e.(type) {
+	case *FloatLit:
+		f.emit("mov %s, %d", reg, int64(math.Float64bits(x.Val)))
 	case *IntLit:
 		f.emit("mov %s, %d", reg, x.Val)
 	case *BoolLit:
@@ -487,6 +490,9 @@ func (f *fgen) genRaw(e Expr) {
 			case TBool:
 				f.emit("mov rdi, rax")
 				f.rtcall("sable_str_from_bool")
+			case TFloat:
+				f.emit("mov rdi, rax")
+				f.rtcall("sable_str_from_float")
 			}
 			f.store(parts[i])
 		}
@@ -512,6 +518,8 @@ func (f *fgen) genRaw(e Expr) {
 		f.load(res, "rcx")
 		f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+8)
 		f.release(res)
+	case *FloatLit:
+		f.emit("mov rax, %d", int64(math.Float64bits(x.Val)))
 	case *IntLit:
 		f.emit("mov rax, %d", x.Val)
 	case *BoolLit:
@@ -530,7 +538,10 @@ func (f *fgen) genRaw(e Expr) {
 		}
 	case *Unary:
 		f.genExpr(x.X)
-		if x.Op == MINUS {
+		if x.Op == MINUS && x.X.ty().Kind == TFloat {
+			f.emit("mov rcx, %d", int64(math.MinInt64)) // flip the sign bit
+			f.emit("xor rax, rcx")
+		} else if x.Op == MINUS {
 			f.emit("neg rax")
 			f.emit("jo sable_overflow_trap")
 		} else {
@@ -629,6 +640,10 @@ func (f *fgen) genBinary(x *Binary) {
 		}
 		f.load(tmp, "rax")
 		defer f.release(tmp)
+	}
+	if lt.Kind == TFloat {
+		f.genFloatBinary(x.Op)
+		return
 	}
 	switch x.Op {
 	case PLUS:
@@ -770,6 +785,17 @@ func (f *fgen) genMapLit(x *MapLit) {
 
 func (f *fgen) genBuiltin(x *Call) {
 	switch x.Builtin {
+	case "float":
+		f.genExpr(x.Args[0])
+		f.emit("cvtsi2sd xmm0, rax")
+		f.emit("movq rax, xmm0")
+		return
+	case "sqrt":
+		f.genExpr(x.Args[0])
+		f.emit("movq xmm0, rax")
+		f.emit("sqrtsd xmm0, xmm0")
+		f.emit("movq rax, xmm0")
+		return
 	case "map_len", "map_has", "map_remove", "map_keys", "map_get_or":
 		kt, vt := x.Args[0].ty().kv()
 		done := f.passArgs(x.Args)
@@ -790,7 +816,7 @@ func (f *fgen) genBuiltin(x *Call) {
 		a := x.Args[0]
 		f.genExpr(a)
 		f.emit("mov rdi, rax")
-		suffix := map[TyKind]string{TInt: "int", TBool: "bool", TString: "str"}[a.ty().Kind]
+		suffix := map[TyKind]string{TInt: "int", TFloat: "float", TBool: "bool", TString: "str"}[a.ty().Kind]
 		nl := ""
 		if x.Builtin == "println" {
 			nl = "ln"
@@ -1000,6 +1026,9 @@ func (f *fgen) genIntrinsic(x *Call) {
 		f.emit("mov rax, QWORD PTR [rdi]")
 	case "poke":
 		f.emit("mov QWORD PTR [rdi], rsi")
+	case "unsafe_cvt":
+		f.emit("movq xmm0, rdi")
+		f.emit("cvttsd2si rax, xmm0")
 	case "wmul":
 		f.emit("mov rax, rdi")
 		f.emit("imul rax, rsi")
@@ -1164,4 +1193,49 @@ func (f *fgen) genCond(e Expr, target string, jumpIf bool) {
 	} else {
 		f.emit("jz %s", target)
 	}
+}
+
+// genFloatBinary: left operand in rax, right in rcx (both raw IEEE bits); result in rax.
+func (f *fgen) genFloatBinary(op TokKind) {
+	f.emit("movq xmm0, rax")
+	f.emit("movq xmm1, rcx")
+	switch op {
+	case PLUS:
+		f.emit("addsd xmm0, xmm1")
+	case MINUS:
+		f.emit("subsd xmm0, xmm1")
+	case STAR:
+		f.emit("mulsd xmm0, xmm1")
+	case SLASH:
+		f.emit("divsd xmm0, xmm1") // IEEE: x/0 = +-inf or NaN, never a trap
+	default:
+		// comparisons; unordered (NaN) compares false except !=
+		switch op {
+		case LT: // a < b  <=>  b above a
+			f.emit("ucomisd xmm1, xmm0")
+			f.emit("seta al")
+		case LE:
+			f.emit("ucomisd xmm1, xmm0")
+			f.emit("setae al")
+		case GT:
+			f.emit("ucomisd xmm0, xmm1")
+			f.emit("seta al")
+		case GE:
+			f.emit("ucomisd xmm0, xmm1")
+			f.emit("setae al")
+		case EQ:
+			f.emit("ucomisd xmm0, xmm1")
+			f.emit("sete al")
+			f.emit("setnp cl")
+			f.emit("and al, cl")
+		case NE:
+			f.emit("ucomisd xmm0, xmm1")
+			f.emit("setne al")
+			f.emit("setp cl")
+			f.emit("or al, cl")
+		}
+		f.emit("movzx eax, al")
+		return
+	}
+	f.emit("movq rax, xmm0")
 }

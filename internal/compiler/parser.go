@@ -639,6 +639,9 @@ func (ps *parser) parsePrimary() Expr {
 	case INT:
 		ps.next()
 		return &IntLit{exprBase: b, Val: t.Int}
+	case FLOAT:
+		ps.next()
+		return &FloatLit{exprBase: b, Val: t.F}
 	case STRING:
 		ps.next()
 		return &StringLit{exprBase: b, Val: t.Text}

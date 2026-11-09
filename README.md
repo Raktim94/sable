@@ -58,7 +58,7 @@ go test ./...                              # full suite (also builds and runs pr
 
 | Area | Details |
 |---|---|
-| Language | `Int` `Bool` `String`, structs, enums with payloads + exhaustive `match`, arrays `[T]`, hash maps `{K: V}`, optionals `T?`, `if let` / `while let`, `for` over ranges and arrays, `const`, bit operators, string interpolation `"${x}"`, tail-expression returns, `import` |
+| Language | `Int` `Float` `Bool` `String`, structs, enums with payloads + exhaustive `match`, arrays `[T]`, hash maps `{K: V}`, optionals `T?`, `if let` / `while let`, `for` over ranges and arrays, `const`, bit operators, string interpolation `"${x}"`, tail-expression returns, `import` |
 | Errors | `T!` results, `fail`/`fail_code`, `?` propagation with automatic traces, `if let v = f() { } else e { }`; **ignoring a result is a compile error** |
 | Safety | non-null by default, bounds-checked arrays/strings, overflow and divide-by-zero panic (exit 101), no unsafe code outside the runtime |
 | Memory | precise, non-moving mark-sweep GC (cycles handled), 16-byte object headers, size-class heap: **about half the memory** of the earlier malloc-based runtime |

@@ -17,6 +17,7 @@ const (
 	TFail     // type of fail(...) expressions; assignable to any T!
 	TMap      // {K: V}; Name = "K|V" canonical key|value
 	TEmptyMap // the literal {}
+	TFloat    // 64-bit IEEE-754 double, carried as raw bits in general registers
 	TArray    // growable, bounds-checked; Name = canonical element type
 	TEmptyArr // the literal []
 )
@@ -49,6 +50,8 @@ func (t Type) String() string {
 		s = "Bool"
 	case TString:
 		s = "String"
+	case TFloat:
+		s = "Float"
 	case TUnit:
 		s = "Unit"
 	case TStruct, TEnum:
@@ -336,6 +339,10 @@ type IntLit struct {
 type BoolLit struct {
 	exprBase
 	Val bool
+}
+type FloatLit struct {
+	exprBase
+	Val float64
 }
 type StringLit struct {
 	exprBase

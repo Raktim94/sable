@@ -11,6 +11,7 @@ const (
 	EOF TokKind = iota
 	IDENT
 	INT
+	FLOAT
 	STRING
 	INTERP
 	SEMI // explicit ';' or inserted at newline
@@ -90,6 +91,7 @@ type InterpPart struct {
 
 type Token struct {
 	Parts      []InterpPart
+	F          float64
 	Kind       TokKind
 	Text       string // identifier name, or decoded string contents
 	Int        int64
@@ -126,7 +128,7 @@ func isDigit(c byte) bool  { return c >= '0' && c <= '9' }
 // (same rule as Go's automatic semicolon insertion).
 func needsSemi(k TokKind) bool {
 	switch k {
-	case IDENT, INT, STRING, INTERP, RPAREN, RBRACKET, RBRACE, QUESTION, BANG, KW_TRUE, KW_FALSE, KW_NONE,
+	case IDENT, INT, FLOAT, STRING, INTERP, RPAREN, RBRACKET, RBRACE, QUESTION, BANG, KW_TRUE, KW_FALSE, KW_NONE,
 		KW_RETURN, KW_BREAK, KW_CONTINUE:
 		return true
 	}
@@ -173,6 +175,40 @@ func Lex(src string, ds *Diagnostics) []Token {
 			} else {
 				for l.i < len(l.src) && (isDigit(l.src[l.i]) || l.src[l.i] == '_') {
 					l.adv()
+				}
+			}
+			if !strings.HasPrefix(l.src[s.Off:l.i], "0x") && !strings.HasPrefix(l.src[s.Off:l.i], "0X") {
+				isFloat := false
+				if l.i+1 < len(l.src) && l.src[l.i] == '.' && isDigit(l.src[l.i+1]) { // 1.5 (but not 1..5)
+					isFloat = true
+					l.adv()
+					for l.i < len(l.src) && (isDigit(l.src[l.i]) || l.src[l.i] == '_') {
+						l.adv()
+					}
+				}
+				if l.i < len(l.src) && (l.src[l.i] == 'e' || l.src[l.i] == 'E') {
+					j := l.i + 1
+					if j < len(l.src) && (l.src[j] == '+' || l.src[j] == '-') {
+						j++
+					}
+					if j < len(l.src) && isDigit(l.src[j]) {
+						isFloat = true
+						for l.i < j {
+							l.adv()
+						}
+						for l.i < len(l.src) && isDigit(l.src[l.i]) {
+							l.adv()
+						}
+					}
+				}
+				if isFloat {
+					ftext := strings.ReplaceAll(l.src[s.Off:l.i], "_", "")
+					fv, err := strconv.ParseFloat(ftext, 64)
+					if err != nil {
+						ds.add("E0002", "syntax", s, l.pos(), "float literal out of range")
+					}
+					l.toks = append(l.toks, Token{Kind: FLOAT, F: fv, Text: ftext, Start: s, End: l.pos()})
+					continue
 				}
 			}
 			text := strings.ReplaceAll(l.src[s.Off:l.i], "_", "")

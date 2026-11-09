@@ -19,6 +19,7 @@ type builtin struct {
 }
 
 var tyError = Type{Kind: TError}
+var tyFloat = Type{Kind: TFloat}
 var tyUnitRes = Type{Kind: TResult, Name: "Unit"}
 
 func init() { resElems["Unit"] = tyUnit }
@@ -49,6 +50,11 @@ var builtins = map[string]*builtin{
 	"heap_objects": {"heap_objects", nil, tyInt, "sable_heap_objects"},
 	"heap_bytes":   {"heap_bytes", nil, tyInt, "sable_heap_bytes"},
 	"gc_cycles":    {"gc_cycles", nil, tyInt, "sable_gc_cycles"},
+	"float":        {"float", []Type{tyInt}, tyFloat, ""},
+	"int":          {"int", []Type{tyFloat}, tyInt, "sable_float_to_int"},
+	"sqrt":         {"sqrt", []Type{tyFloat}, tyFloat, ""},
+	"floor":        {"floor", []Type{tyFloat}, tyFloat, "sable_floor"},
+	"ceil":         {"ceil", []Type{tyFloat}, tyFloat, "sable_ceil"},
 	"assert":       {"assert", []Type{tyBool}, tyUnit, "sable_assert"},
 	"push":         {"push", []Type{tyErr, tyErr}, tyUnit, "sable_arr_push"},
 	"has":          {"has", []Type{tyErr, tyErr}, tyBool, ""},
@@ -75,7 +81,8 @@ var builtins = map[string]*builtin{
 var intrinsics = map[string]*builtin{
 	"peek":       {"peek", []Type{tyInt}, tyInt, ""},
 	"poke":       {"poke", []Type{tyInt, tyInt}, tyUnit, ""},
-	"wmul":       {"wmul", []Type{tyInt, tyInt}, tyInt, ""}, // wrapping multiply (hashing)
+	"wmul":       {"wmul", []Type{tyInt, tyInt}, tyInt, ""},  // wrapping multiply (hashing)
+	"unsafe_cvt": {"unsafe_cvt", []Type{tyFloat}, tyInt, ""}, // truncating float->int, no range check
 	"peek8":      {"peek8", []Type{tyInt}, tyInt, ""},
 	"poke8":      {"poke8", []Type{tyInt, tyInt}, tyUnit, ""},
 	"sys":        {"sys", []Type{tyInt, tyInt, tyInt, tyInt, tyInt, tyInt}, tyInt, ""},
@@ -278,6 +285,8 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 		t = tyBool
 	case "String":
 		t = tyString
+	case "Float":
+		t = tyFloat
 	case "Error":
 		t = tyError
 	default:
@@ -287,7 +296,7 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 			t = Type{Kind: TEnum, Name: tr.Name}
 		} else {
 			d := c.ds.add("E0202", "name", tr.Start, tr.End, fmt.Sprintf("unknown type `%s`", tr.Name))
-			d.Help = "types are Int, Bool, String, or a declared struct/enum"
+			d.Help = "types are Int, Float, Bool, String, or a declared struct/enum"
 			return tyErr
 		}
 	}
@@ -435,6 +444,9 @@ func (c *Checker) mismatch(e Expr, want Type, ctx string) {
 	s, en := e.span()
 	d := c.ds.add("E0210", "type", s, en, fmt.Sprintf("type mismatch %s: expected %s, found %s", ctx, want, e.ty()))
 	d.Expected, d.Actual = want.String(), e.ty().String()
+	if (want.Kind == TFloat && e.ty().Kind == TInt) || (want.Kind == TInt && e.ty().Kind == TFloat) {
+		d.Help = "there are no implicit Int/Float conversions; use float(x) or int(x)"
+	}
 	if e.ty().Opt && !want.Opt && e.ty().nonOpt() == want {
 		d.Help = "the value may be `none`; unwrap it with `if let v = ... { }` first"
 	} else if e.ty().Kind == TNone {
@@ -622,6 +634,8 @@ func (c *Checker) expectAssignable(e Expr, want Type, ctx string) {
 
 func (c *Checker) checkExpr(e Expr) {
 	switch x := e.(type) {
+	case *FloatLit:
+		x.T = tyFloat
 	case *IntLit:
 		x.T = tyInt
 	case *BoolLit:
@@ -656,7 +670,9 @@ func (c *Checker) checkExpr(e Expr) {
 		x.Sym, x.T = sym, sym.Ty
 	case *Unary:
 		c.checkExpr(x.X)
-		if x.Op == MINUS {
+		if x.Op == MINUS && x.X.ty().Kind == TFloat {
+			x.T = tyFloat
+		} else if x.Op == MINUS {
 			x.T = tyInt
 			c.expectType(x.X, tyInt, "for unary `-`")
 		} else {
@@ -674,7 +690,7 @@ func (c *Checker) checkExpr(e Expr) {
 		for _, p := range x.Parts {
 			c.checkExpr(p)
 			pt := p.ty()
-			if pt.Kind != TErr && pt.Kind != TInt && pt.Kind != TBool && !(pt.Kind == TString && !pt.Opt) {
+			if pt.Kind != TErr && pt.Kind != TInt && pt.Kind != TFloat && pt.Kind != TBool && !(pt.Kind == TString && !pt.Opt) {
 				a, b := p.span()
 				d := c.ds.add("E0285", "type", a, b, fmt.Sprintf("cannot interpolate a value of type %s", pt))
 				d.Expected, d.Actual = "Int | Bool | String", pt.String()
@@ -768,6 +784,23 @@ func (c *Checker) checkBinary(x *Binary) {
 	c.checkExpr(x.R)
 	lt, rt := x.L.ty(), x.R.ty()
 	bad := lt.Kind == TErr || rt.Kind == TErr
+	if (lt.Kind == TFloat || rt.Kind == TFloat) && !bad {
+		switch x.Op {
+		case PLUS, MINUS, STAR, SLASH:
+			x.T = tyFloat
+		case LT, LE, GT, GE, EQ, NE:
+			x.T = tyBool
+		default:
+			a, b := x.span()
+			d := c.ds.add("E0296", "type", a, b, "this operator is not defined for Float")
+			d.Help = "`%` and bit operators work on Int; convert with int(x) if you really mean it"
+			x.T = tyErr
+			return
+		}
+		c.expectType(x.L, tyFloat, "for Float arithmetic")
+		c.expectType(x.R, tyFloat, "for Float arithmetic")
+		return
+	}
 	switch x.Op {
 	case PLUS:
 		if lt.Kind == TString && !lt.Opt {
@@ -870,10 +903,10 @@ func (c *Checker) checkCall(x *Call) {
 		for i, p := range b.params {
 			at := x.Args[i].ty()
 			if p.Kind == TErr {
-				if at.Kind != TErr && (at.Opt || (at.Kind != TInt && at.Kind != TBool && at.Kind != TString)) {
+				if at.Kind != TErr && (at.Opt || (at.Kind != TInt && at.Kind != TFloat && at.Kind != TBool && at.Kind != TString)) {
 					a, e := x.Args[i].span()
 					d := c.ds.add("E0210", "type", a, e, fmt.Sprintf("`%s` accepts Int, Bool or String, found %s", x.Name, at))
-					d.Expected, d.Actual = "Int | Bool | String", at.String()
+					d.Expected, d.Actual = "Int | Float | Bool | String", at.String()
 				}
 				continue
 			}

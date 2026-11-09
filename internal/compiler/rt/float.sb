@@ -1,0 +1,167 @@
+// Float support: conversions, rounding, and decimal formatting (6 fractional digits, trailing
+// zeros trimmed; scientific notation outside 1e-5 .. 1e15). Floats travel as raw IEEE-754 bits.
+
+const SC_FLT = 3800
+
+fn rt_float_to_int(f: Float) -> Int {
+    if f != f || f >= 9223372036854775807.0 || f <= -9223372036854775808.0 {
+        rt_die(101, "float to int conversion out of range")
+    }
+    f2i(f)
+}
+
+fn f2i(f: Float) -> Int {
+    unsafe_cvt(f)
+}
+
+fn rt_floor(f: Float) -> Float {
+    if f != f || f >= 4503599627370496.0 || f <= -4503599627370496.0 {
+        return f
+    }
+    let i = f2i(f)
+    var r = float(i)
+    if r > f {
+        r = r - 1.0
+    }
+    r
+}
+
+fn rt_ceil(f: Float) -> Float {
+    if f != f || f >= 4503599627370496.0 || f <= -4503599627370496.0 {
+        return f
+    }
+    let i = f2i(f)
+    var r = float(i)
+    if r < f {
+        r = r + 1.0
+    }
+    r
+}
+
+// put_uint writes decimal digits of v (>= 0) at buf, returns count.
+fn put_uint(v: Int, buf: Int) -> Int {
+    if v == 0 {
+        poke8(buf, 48)
+        return 1
+    }
+    var n = 0
+    var t = v
+    while t != 0 {
+        t = t / 10
+        n += 1
+    }
+    var i = n - 1
+    t = v
+    while t != 0 {
+        poke8(buf + i, 48 + t % 10)
+        t = t / 10
+        i -= 1
+    }
+    n
+}
+
+fn put_word(buf: Int, w: String) -> Int {
+    let n = slen(str_addr(w))
+    memcpy(buf, str_addr(w) + 8, n)
+    n
+}
+
+// put_frac writes ".dddddd" with trailing zeros trimmed for scaled in 1..999999; returns count.
+fn put_frac(scaled: Int, buf: Int) -> Int {
+    poke8(buf, 46)
+    var digits = 6
+    var s = scaled
+    while s % 10 == 0 {
+        s = s / 10
+        digits -= 1
+    }
+    var i = digits
+    while i >= 1 {
+        poke8(buf + i, 48 + s % 10)
+        s = s / 10
+        i -= 1
+    }
+    digits + 1
+}
+
+fn ftoa(f: Float, buf: Int) -> Int {
+    if f != f {
+        return put_word(buf, "NaN")
+    }
+    var n = 0
+    var a = f
+    if f < 0.0 {
+        poke8(buf, 45)
+        n = 1
+        a = -f
+    }
+    if a > 1.7976931348623157e308 {
+        return n + put_word(buf + n, "inf")
+    }
+    if a == 0.0 {
+        poke8(buf + n, 48)
+        return n + 1
+    }
+    if a >= 1000000000000000.0 || a < 0.00001 {
+        var e = 0
+        while a >= 10.0 {
+            a = a / 10.0
+            e += 1
+        }
+        while a < 1.0 {
+            a = a * 10.0
+            e -= 1
+        }
+        var ip = f2i(a)
+        var scaled = f2i((a - float(ip)) * 1000000.0 + 0.5)
+        if scaled >= 1000000 {
+            ip += 1
+            scaled -= 1000000
+        }
+        if ip >= 10 {
+            ip = 1
+            e += 1
+        }
+        poke8(buf + n, 48 + ip)
+        n += 1
+        if scaled != 0 {
+            n += put_frac(scaled, buf + n)
+        }
+        poke8(buf + n, 101)
+        n += 1
+        if e < 0 {
+            poke8(buf + n, 45)
+            e = -e
+        } else {
+            poke8(buf + n, 43)
+        }
+        n += 1
+        return n + put_uint(e, buf + n)
+    }
+    var ip = f2i(a)
+    var scaled = f2i((a - float(ip)) * 1000000.0 + 0.5)
+    if scaled >= 1000000 {
+        ip += 1
+        scaled -= 1000000
+    }
+    n += put_uint(ip, buf + n)
+    if scaled != 0 {
+        n += put_frac(scaled, buf + n)
+    }
+    n
+}
+
+fn rt_str_from_float(f: Float) -> Int {
+    let b = state_addr() + ST_SCRATCH + SC_FLT
+    new_str_from(b, ftoa(f, b))
+}
+
+fn rt_print_float(f: Float) {
+    let b = state_addr() + ST_SCRATCH + SC_FLT
+    out_write(b, ftoa(f, b))
+}
+
+fn rt_println_float(f: Float) {
+    rt_print_float(f)
+    out_str("\n")
+}

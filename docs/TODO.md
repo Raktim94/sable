@@ -11,7 +11,7 @@
 - [ ] A2 `match` as an expression; `match` on Int/String/Bool values
 - [ ] A3 modules: `import "path.sb"` with per-file diagnostics
 - [ ] A4 visibility (`pub`) and namespaced names
-- [ ] A5 float type (`Float`, 64-bit) with defined NaN/overflow rules
+- [x] A5 float type (`Float`, 64-bit IEEE, no implicit conversions)
 - [ ] A6 sized ints (`U8 I32 U64`), explicit conversions
 - [x] A7 maps `{K: V}` (Int/String keys; sets TODO)
 - [ ] A8 generics for functions and structs/enums (monomorphisation)

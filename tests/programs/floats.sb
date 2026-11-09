@@ -1,0 +1,58 @@
+struct P {
+    var x: Float
+    var y: Float
+}
+
+fn hyp(p: P) -> Float = sqrt(p.x * p.x + p.y * p.y)
+
+fn mean(xs: [Float]) -> Float {
+    var s = 0.0
+    for x in xs {
+        s += x
+    }
+    s / float(len(xs))
+}
+
+fn main() {
+    println(1.5 + 2.25)
+    println(10.0 / 4.0)
+    println(1.0 / 3.0)
+    println(2.0 * 3.5 - 0.5)
+    println(hyp(P { x: 3.0, y: 4.0 }))
+    println(mean([1.0, 2.0, 3.0, 4.5]))
+    println(-2.5)
+    println(0.0)
+    println(100000000.0)
+    println(1.0e20)
+    println(0.000001)
+    println(123456.789)
+    println(1.0 / 0.0)
+    println(-1.0 / 0.0)
+    println(0.0 / 0.0)
+    println(1.5 < 2.5)
+    println(2.5 <= 2.5)
+    println(3.0 > 3.5)
+    println(3.0 == 3.0)
+    println(3.0 != 3.0)
+    let nan = 0.0 / 0.0
+    println(nan == nan)
+    println(nan != nan)
+    println(nan < 1.0)
+    println(int(3.99))
+    println(int(-3.99))
+    println(float(7) / 2.0)
+    println(floor(-2.5))
+    println(ceil(-2.5))
+    println(floor(2.0))
+    println("v=${1.25} n=${42}")
+    let m = {"pi": 3.14159265}
+    println(m["pi"] * 2.0)
+    var big = 1.0
+    var i = 0
+    while i < 300 {
+        big *= 10.0
+        i += 1
+    }
+    println(big)
+    println(int(1.0e30))
+}

@@ -28,6 +28,9 @@ var regTable = func() map[string]regInfo {
 		m[r32[i]] = regInfo{i, 4}
 		m[r8[i]] = regInfo{i, 1}
 	}
+	for i := 0; i < 16; i++ {
+		m[fmt.Sprintf("xmm%d", i)] = regInfo{i, 16}
+	}
 	for i := 8; i < 16; i++ {
 		m[fmt.Sprintf("r%d", i)] = regInfo{i, 8}
 		m[fmt.Sprintf("r%dd", i)] = regInfo{i, 4}
@@ -283,7 +286,7 @@ var arithBase = map[string]struct {
 	digit int
 }{"add": {0x00, 0}, "or": {0x08, 1}, "and": {0x20, 4}, "sub": {0x28, 5}, "xor": {0x30, 6}, "cmp": {0x38, 7}}
 
-var ccCodes = map[string]byte{"o": 0, "e": 4, "z": 4, "ne": 5, "nz": 5, "l": 0xC, "ge": 0xD, "le": 0xE, "g": 0xF}
+var ccCodes = map[string]byte{"a": 7, "ae": 3, "p": 0xA, "np": 0xB, "o": 0, "e": 4, "z": 4, "ne": 5, "nz": 5, "l": 0xC, "ge": 0xD, "le": 0xE, "g": 0xF}
 
 func (a *assembler) relFixup(label string) {
 	off := a.pos()
@@ -379,6 +382,40 @@ func (a *assembler) instr(mn string, ops []operand) {
 		if need(2) {
 			a.arith(mn, ops[0], ops[1])
 		}
+	case "movq":
+		if need(2) {
+			switch {
+			case ops[0].kind == 'r' && ops[0].reg.size == 16 && ops[1].kind == 'r' && ops[1].reg.size == 8:
+				a.emit(0x66)
+				a.emitRM(true, []byte{0x0F, 0x6E}, ops[0].reg.num, ops[1], false, 0)
+			case ops[0].kind == 'r' && ops[0].reg.size == 8 && ops[1].kind == 'r' && ops[1].reg.size == 16:
+				a.emit(0x66)
+				a.emitRM(true, []byte{0x0F, 0x7E}, ops[1].reg.num, ops[0], false, 0)
+			default:
+				a.fail("unsupported movq")
+			}
+		}
+	case "addsd", "subsd", "mulsd", "divsd", "sqrtsd":
+		if need(2) && ops[0].kind == 'r' && ops[1].kind == 'r' {
+			op := map[string]byte{"addsd": 0x58, "subsd": 0x5C, "mulsd": 0x59, "divsd": 0x5E, "sqrtsd": 0x51}[mn]
+			a.emit(0xF2)
+			a.emitRM(false, []byte{0x0F, op}, ops[0].reg.num, ops[1], false, 0)
+		}
+	case "ucomisd":
+		if need(2) && ops[0].kind == 'r' && ops[1].kind == 'r' {
+			a.emit(0x66)
+			a.emitRM(false, []byte{0x0F, 0x2E}, ops[0].reg.num, ops[1], false, 0)
+		}
+	case "cvtsi2sd":
+		if need(2) && ops[0].kind == 'r' && ops[1].kind == 'r' {
+			a.emit(0xF2)
+			a.emitRM(true, []byte{0x0F, 0x2A}, ops[0].reg.num, ops[1], false, 0)
+		}
+	case "cvttsd2si":
+		if need(2) && ops[0].kind == 'r' && ops[1].kind == 'r' {
+			a.emit(0xF2)
+			a.emitRM(true, []byte{0x0F, 0x2C}, ops[0].reg.num, ops[1], false, 0)
+		}
 	default:
 		if strings.HasPrefix(mn, "set") {
 			if cc, ok := ccCodes[mn[3:]]; ok && need(1) {
@@ -459,7 +496,11 @@ func (a *assembler) arith(mn string, dst, src operand) {
 			a.fail("immediate does not fit in 32 bits")
 		}
 	case src.kind == 'r' && (dst.kind == 'r' || dst.kind == 'm'): // r/m, r
-		a.emitRM(src.reg.size == 8, []byte{f.base + 1}, src.reg.num, dst, false, 0)
+		op := f.base + 1
+		if src.reg.size == 1 {
+			op = f.base // 8-bit form
+		}
+		a.emitRM(src.reg.size == 8, []byte{op}, src.reg.num, dst, is8Needing(src.reg), 0)
 	case dst.kind == 'r' && src.kind == 'm': // r, r/m
 		a.emitRM(dst.reg.size == 8, []byte{f.base + 3}, dst.reg.num, src, false, 0)
 	default:
