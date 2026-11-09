@@ -2,6 +2,8 @@
 
 fn rt_start(argc: Int, argv: Int) {
     gset(ST_ENV, argv + 8 * (argc + 1))
+    gset(ST_ARGC, argc)
+    gset(ST_ARGV, argv)
     gset(ST_OUTBUF, os_map(OUTBUF_LEN))
     gset(ST_RDBUF, os_map(RDBUF_LEN))
     gset(ST_THRESH, MIN_THRESH)

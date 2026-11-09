@@ -27,8 +27,35 @@ func init() { resElems["Unit"] = tyUnit }
 
 var tyFail = Type{Kind: TFail}
 
+// arrayOf returns the canonical array type with the given element type.
+func arrayOf(et Type) Type {
+	t := Type{Kind: TArray, Name: et.String()}
+	arrElems[t.Name] = et
+	return t
+}
+
+// resultOf returns the canonical `T!` type.
+func resultOf(t Type) Type {
+	r := Type{Kind: TResult, Name: t.String()}
+	resElems[r.Name] = t
+	return r
+}
+
+var tyOptString = Type{Kind: TString, Opt: true}
+
 var builtins = map[string]*builtin{
 	"chr":           {"chr", []Type{tyInt}, tyString, "sable_chr"},
+	"args":          {"args", nil, arrayOf(tyString), "sable_args"},
+	"exit":          {"exit", []Type{tyInt}, tyUnit, "sable_exit"},
+	"read_line":     {"read_line", nil, tyOptString, "sable_read_line"},
+	"read_stdin":    {"read_stdin", nil, tyString, "sable_read_stdin"},
+	"file_exists":   {"file_exists", []Type{tyString}, tyBool, "sable_file_exists"},
+	"append_file":   {"append_file", []Type{tyString, tyString}, tyUnitRes, "sable_append_file"},
+	"remove_file":   {"remove_file", []Type{tyString}, tyUnitRes, "sable_remove_file"},
+	"list_dir":      {"list_dir", []Type{tyString}, resultOf(arrayOf(tyString)), "sable_list_dir"},
+	"random_int":    {"random_int", []Type{tyInt}, tyInt, "sable_random_int"},
+	"random_hex":    {"random_hex", []Type{tyInt}, tyString, "sable_random_hex"},
+	"consttime_eq":  {"consttime_eq", []Type{tyString, tyString}, tyBool, "sable_consttime_eq"},
 	"to_lower":      {"to_lower", []Type{tyString}, tyString, "sable_to_lower"},
 	"html_escape":   {"html_escape", []Type{tyString}, tyString, "sable_html_escape"},
 	"bool_str":      {"bool_str", []Type{tyBool}, tyString, "sable_str_from_bool"},
@@ -733,7 +760,7 @@ func blockReturns(b *Block) bool {
 		case *ReturnStmt:
 			return true
 		case *ExprStmt:
-			if call, ok := s.X.(*Call); ok && call.Builtin == "panic" {
+			if call, ok := s.X.(*Call); ok && (call.Builtin == "panic" || call.Builtin == "exit") {
 				return true // never returns
 			}
 		case *Block:
@@ -1683,7 +1710,7 @@ func stmtEndsValue(st Stmt) bool {
 	switch s := st.(type) {
 	case *ExprStmt:
 		call, isCall := s.X.(*Call)
-		return !(isCall && call.Name == "panic")
+		return !(isCall && (call.Name == "panic" || call.Name == "exit"))
 	case *Block:
 		return len(s.Stmts) > 0 && stmtEndsValue(s.Stmts[len(s.Stmts)-1])
 	case *IfStmt:
@@ -1741,7 +1768,7 @@ func (c *Checker) checkValueBlock(b *Block, want *Type) Expr {
 				c.preLambda(es.X, *want)
 			}
 			c.checkExpr(es.X)
-			if call, isCall := es.X.(*Call); isCall && call.Builtin == "panic" {
+			if call, isCall := es.X.(*Call); isCall && (call.Builtin == "panic" || call.Builtin == "exit") {
 				return nil
 			}
 			return es.X

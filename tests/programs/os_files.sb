@@ -1,0 +1,35 @@
+fn main() -> Unit! {
+    let dir = "/tmp/sable_os_files_test"
+    mkdir_p(dir)?
+    write_file("${dir}/a.txt", "one\n")?
+    append_file("${dir}/a.txt", "two\n")?
+    println(read_file("${dir}/a.txt").len())
+    write_file("${dir}/b.txt", "x")?
+    let names = list_dir(dir)?
+    println(names.len())
+    println(file_exists("${dir}/b.txt"))
+    remove_file("${dir}/b.txt")?
+    remove_file("${dir}/a.txt")?
+    println(file_exists("${dir}/b.txt"))
+    println(list_dir(dir)?.len())
+    if let r = remove_file("${dir}/missing") {
+        println("unexpected")
+    } else e {
+        println("missing file: error code ${err_code(e)}")
+    }
+    var seen = 0
+    var i = 0
+    while i < 200 {
+        let v = random_int(3)
+        if v < 0 || v > 2 {
+            panic("random_int out of range")
+        }
+        seen += v
+        i += 1
+    }
+    println(seen > 100 && seen < 300)
+    println(random_hex(16).len())
+    println(consttime_eq("secret", "secret"))
+    println(consttime_eq("secret", "secreT"))
+    println(consttime_eq("secret", "secre"))
+}

@@ -503,3 +503,42 @@ func TestTourCompiles(t *testing.T) {
 		}
 	}
 }
+
+// TestStdinAndArgs: args(), read_line() (with CRLF and a missing final newline), read_stdin(), exit codes.
+func TestStdinAndArgs(t *testing.T) {
+	src := `fn main() {
+    println("args=${args().len()} ${args()[0]}")
+    var n = 0
+    while let line = read_line() {
+        n += 1
+        println("[${line}]")
+    }
+    println("lines=${n}")
+    exit(7)
+}
+`
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "p.sb")
+	os.WriteFile(srcPath, []byte(src), 0o644)
+	exe := build(t, srcPath)
+	cmd := exec.Command(exe, "hello world", "b")
+	cmd.Stdin = strings.NewReader("first\nsecond\r\nlast")
+	out, err := cmd.Output()
+	ee, _ := err.(*exec.ExitError)
+	if ee == nil || ee.ExitCode() != 7 {
+		t.Fatalf("want exit 7, got %v", err)
+	}
+	want := "args=2 hello world\n[first]\n[second]\n[last]\nlines=3\n"
+	if string(out) != want {
+		t.Fatalf("got %q want %q", out, want)
+	}
+	src2 := "fn main() { let all = read_stdin()\n println(all.len()) }\n"
+	srcPath2 := filepath.Join(dir, "q.sb")
+	os.WriteFile(srcPath2, []byte(src2), 0o644)
+	cmd = exec.Command(build(t, srcPath2))
+	cmd.Stdin = strings.NewReader(strings.Repeat("x", 200000))
+	out, _ = cmd.Output()
+	if strings.TrimSpace(string(out)) != "200000" {
+		t.Fatalf("read_stdin: got %q", out)
+	}
+}

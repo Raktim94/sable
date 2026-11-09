@@ -1,0 +1,262 @@
+// Process, stdin, file-system and randomness primitives (raw Linux syscalls).
+
+const ST_ARGC = 1024
+const ST_ARGV = 1032
+const ST_STDIN_BUF = 1040
+const ST_STDIN_POS = 1048
+const ST_STDIN_LEN = 1056
+const ST_LINEBUF = 1064
+const LINE_MAX = 1048576
+
+fn rt_args() -> Int {
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1) // the array is not rooted yet
+    let a = rt_arr_new()
+    let argc = gget(ST_ARGC)
+    let argv = gget(ST_ARGV)
+    var i = 1
+    while i < argc {
+        let p = peek(argv + 8 * i)
+        rt_arr_push(a, new_str_from(p, cstr_len(p)), 1)
+        i += 1
+    }
+    gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+    a
+}
+
+fn rt_exit(code: Int) {
+    flush_out()
+    sys(231, code & 255, 0, 0, 0, 0)
+}
+
+// stdin_byte returns the next byte of standard input, or -1 at end of input.
+fn stdin_byte() -> Int {
+    var pos = gget(ST_STDIN_POS)
+    if pos >= gget(ST_STDIN_LEN) {
+        var buf = gget(ST_STDIN_BUF)
+        if buf == 0 {
+            buf = os_map(65536)
+            gset(ST_STDIN_BUF, buf)
+        }
+        var r = sys(0, 0, buf, 65536, 0, 0)
+        while r == -4 {
+            r = sys(0, 0, buf, 65536, 0, 0)
+        }
+        if r <= 0 {
+            return -1
+        }
+        gset(ST_STDIN_LEN, r)
+        pos = 0
+    }
+    gset(ST_STDIN_POS, pos + 1)
+    peek8(gget(ST_STDIN_BUF) + pos)
+}
+
+// rt_read_line returns the next line without its line break, or 0 (none) at end of input. Lines are cut at 1 MiB.
+fn rt_read_line() -> Int {
+    var lb = gget(ST_LINEBUF)
+    if lb == 0 {
+        lb = os_map(LINE_MAX)
+        gset(ST_LINEBUF, lb)
+    }
+    var n = 0
+    var got = 0
+    while true {
+        let b = stdin_byte()
+        if b < 0 {
+            break
+        }
+        got = 1
+        if b == 10 {
+            break
+        }
+        if n < LINE_MAX {
+            poke8(lb + n, b)
+            n += 1
+        }
+    }
+    if got == 0 {
+        return 0
+    }
+    if n > 0 && peek8(lb + n - 1) == 13 {
+        n -= 1
+    }
+    new_str_from(lb, n)
+}
+
+// rt_read_stdin returns the rest of standard input (at most 64 MiB).
+fn rt_read_stdin() -> Int {
+    let cap = 67108864
+    let buf = os_map(cap)
+    var n = 0
+    var pos = gget(ST_STDIN_POS)
+    let have = gget(ST_STDIN_LEN)
+    if pos < have {
+        memcpy(buf, gget(ST_STDIN_BUF) + pos, have - pos)
+        n = have - pos
+        gset(ST_STDIN_POS, have)
+    }
+    while n < cap {
+        let r = sys(0, 0, buf + n, cap - n, 0, 0)
+        if r == -4 {
+            continue
+        }
+        if r <= 0 {
+            break
+        }
+        n += r
+    }
+    let s = new_str_from(buf, n)
+    sys(11, buf, cap, 0, 0, 0)
+    s
+}
+
+fn rt_file_exists(path: Int) -> Int {
+    let pc = path_cstr(path)
+    if pc == 0 {
+        return 0
+    }
+    if sys(21, pc, 0, 0, 0, 0) == 0 {
+        return 1
+    }
+    0
+}
+
+fn rt_append_file(path: Int, content: Int) -> Int {
+    let pc = path_cstr(path)
+    if pc == 0 {
+        return io_fail("path too long", path, 36)
+    }
+    let fd = sys(2, pc, 1089, 420, 0, 0)
+    if fd < 0 {
+        return io_fail("cannot append", path, -fd)
+    }
+    write_all(fd, content + 8, slen(content))
+    sys(3, fd, 0, 0, 0, 0)
+    rt_result_alloc(4)
+}
+
+fn rt_remove_file(path: Int) -> Int {
+    let pc = path_cstr(path)
+    if pc == 0 {
+        return io_fail("path too long", path, 36)
+    }
+    let r = sys(87, pc, 0, 0, 0, 0)
+    if r < 0 {
+        return io_fail("cannot remove", path, -r)
+    }
+    rt_result_alloc(4)
+}
+
+// rt_list_dir returns [String]! with the entry names (unsorted, without "." and "..").
+fn rt_list_dir(path: Int) -> Int {
+    let pc = path_cstr(path)
+    if pc == 0 {
+        return io_fail("path too long", path, 36)
+    }
+    let fd = sys(2, pc, 65536, 0, 0, 0)
+    if fd < 0 {
+        return io_fail("cannot list", path, -fd)
+    }
+    let cap = 32768
+    let buf = os_map(cap)
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1)
+    let arr = rt_arr_new()
+    while true {
+        let n = sys(217, fd, buf, cap, 0, 0)
+        if n <= 0 {
+            break
+        }
+        var off = 0
+        while off < n {
+            let reclen = peek8(buf + off + 16) | (peek8(buf + off + 17) << 8)
+            let name = buf + off + 19
+            let nl = cstr_len(name)
+            var skip = 0
+            if nl == 1 && peek8(name) == 46 {
+                skip = 1
+            }
+            if nl == 2 && peek8(name) == 46 && peek8(name + 1) == 46 {
+                skip = 1
+            }
+            if skip == 0 {
+                rt_arr_push(arr, new_str_from(name, nl), 1)
+            }
+            off += reclen
+        }
+    }
+    sys(3, fd, 0, 0, 0, 0)
+    sys(11, buf, cap, 0, 0, 0)
+    let r = rt_alloc_struct(3, 6)
+    poke(r + 16, 1)
+    poke(r + 24, arr)
+    gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+    r
+}
+
+// rt_random_int returns a uniformly distributed value in [0, n) from the kernel's CSPRNG (0 if n <= 0).
+fn rt_random_int(n: Int) -> Int {
+    if n <= 0 {
+        return 0
+    }
+    let buf = scratch() + SC_NUM
+    let lim = (9223372036854775807 / n) * n
+    while true {
+        var got = sys(318, buf, 8, 0, 0, 0)
+        if got != 8 {
+            continue
+        }
+        let r = peek(buf) & 9223372036854775807
+        if r < lim {
+            return r % n
+        }
+    }
+    0
+}
+
+// rt_random_hex returns 2*n hex characters of CSPRNG output (n is limited to 256 bytes): session ids, tokens.
+fn rt_random_hex(n: Int) -> Int {
+    var k = n
+    if k < 0 {
+        k = 0
+    }
+    if k > 256 {
+        k = 256
+    }
+    let buf = scratch() + 2048
+    var got = 0
+    while got < k {
+        let r = sys(318, buf + got, k - got, 0, 0, 0)
+        if r > 0 {
+            got += r
+        }
+    }
+    let s = new_str_raw(2 * k)
+    var i = 0
+    while i < k {
+        let b = peek8(buf + i)
+        let hi = b >> 4
+        let lo = b & 15
+        poke8(s + 8 + 2 * i, hi + 48 + 39 * (hi / 10))
+        poke8(s + 9 + 2 * i, lo + 48 + 39 * (lo / 10))
+        i += 1
+    }
+    s
+}
+
+// rt_consttime_eq compares two strings without stopping at the first difference (for secrets and tokens).
+fn rt_consttime_eq(a: Int, b: Int) -> Int {
+    let na = slen(a)
+    if na != slen(b) {
+        return 0
+    }
+    var diff = 0
+    var i = 0
+    while i < na {
+        diff = diff | (peek8(a + 8 + i) ^ peek8(b + 8 + i))
+        i += 1
+    }
+    if diff == 0 {
+        return 1
+    }
+    0
+}
