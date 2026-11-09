@@ -195,7 +195,7 @@ Import what you need; everything is written in Sable and compiled into your prog
 | `std/str` | `split join trim replace repeat pad_left pad_right lines to_upper ends_with str_contains` (`to_lower`, `starts_with`, `substr`, `index_of`, `len` are built in) |
 | `std/math` | `abs min max clamp pow fmin fmax` (`sqrt exp ln floor ceil` are built in) |
 | `std/option` | `Option<T>` with `Some` / `None`, `option_map`, ... |
-| `std/json` | strict parser + serializer: `json_parse`, `json_stringify`, `json_get`, `json_str_or`, `json_int_or` (integers only) |
+| `std/json` | strict parser + serializer: `json_parse`, `json_stringify`, `json_get`, `json_str_or`, `json_int_or` (integers and floats) |
 | `std/http` | request parsing (`http_method http_path http_header http_body http_query`), responses (`http_text http_json http_html http_redirect`), `path_seg`, `safe_rel_path` |
 | `std/html` | `h()` escaping, `html_page`, helpers |
 | `std/serve` | `serve(port, workers, handler)`: epoll event loop plus pre-fork workers |

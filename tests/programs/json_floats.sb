@@ -1,0 +1,11 @@
+import "std/json"
+fn main() -> Unit! {
+    let v = json_parse("{\"price\": 19.99, \"qty\": 3, \"big\": 1.5e3, \"neg\": -0.25, \"tiny\": 2e-3}")?
+    println(json_float_or(json_get(v, "price"), 0.0))
+    println(json_int_or(json_get(v, "qty"), 0))
+    println(json_float_or(json_get(v, "big"), 0.0))
+    println(json_float_or(json_get(v, "neg"), 0.0))
+    println(json_float_or(json_get(v, "tiny"), 0.0))
+    println(json_stringify(JArr([JFloat(1.5), JNum(2), JFloat(0.1 + 0.2)])))
+    if let bad = json_parse("[1.]") { println("unexpected") } else e { println(err_msg(e)) }
+}

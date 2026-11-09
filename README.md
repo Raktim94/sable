@@ -73,7 +73,7 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 | Tooling | `sable new` / `run` / `build` / `test` / `fmt` / `check --json`; `std/test` assertions; stack overflow reports a clear error (exit 101) |
 | Libraries (all written in Sable) | `std/list` (map, filter, fold, sort, reverse, ...), `std/str` (split, join, trim, replace, ...), `std/math`, `std/option`, `std/json`, `std/http`, `std/html`, `std/serve`, `std/tensor` |
 | AI foundation | `Float` + `exp`/`ln`/`sqrt`, `std/tensor` (CPU tensors: matmul, transpose, softmax, relu, dense layer) with shape errors as values; no SIMD/GPU yet, so slow |
-| Data | `std/json`: strict JSON parser with depth/size limits and serializer (integers only so far) |
+| Data | `std/json`: strict JSON parser with depth/size limits and serializer (ints and floats) |
 | Scale | `std/serve`: epoll event loop (thousands of connections per worker process, idle-timeout and size limits) + pre-fork workers; measured 113k req/s at 3000 concurrent clients with 0 errors |
 | Web | `std/http` (request parsing, URL decoding, responses with security headers, path-traversal check), `std/html` (escaping), blocking TCP, per-connection timeouts, pre-fork workers (`fork_workers`) |
 | Examples | HTTP server, server-rendered app ([SSR](examples/ssr_app.sb)), static site generator ([SSG](examples/ssg_site.sb)) |

@@ -1,11 +1,14 @@
 // std/json: JSON values, a strict parser with limits, and a serializer. Pure Sable.
-// Numbers are 64-bit integers (no floats yet). The parser rejects: depth > 64, trailing garbage,
+// Numbers without a fraction or exponent are 64-bit integers (JNum); others are Float (JFloat). Float parsing is exact for
+// up to 15 significant digits and small exponents, otherwise within a few ulps; Float output keeps 6 fractional digits.
+// The parser rejects: depth > 64, trailing garbage,
 // control characters in strings, bad escapes, leading zeros, and input over 1 MiB.
 
 enum Json {
     JNull
     JBool(Bool)
     JNum(Int)
+    JFloat(Float)
     JStr(String)
     JArr([Json])
     JObj({String: Json})
@@ -70,6 +73,12 @@ fn json_stringify(v: Json) -> String {
         }
         JNum(n) => {
             return str(n)
+        }
+        JFloat(f) => {
+            if f != f || f - f != 0.0 {
+                return "null"
+            }
+            return "${f}"
         }
         JStr(s) => {
             return json_escape(s)
@@ -183,13 +192,75 @@ fn jp_number(p: JP) -> Json! {
     if n > 18 {
         return jp_err(p, "number out of range")
     }
-    if p.pos < len(p.src) {
-        let d = char_at(p.src, p.pos)
-        if d == 46 || d == 101 || d == 69 {
-            return jp_err(p, "fractions and exponents are not supported")
+    var frac = 0
+    var exp = 0
+    var isFloat = false
+    if p.pos < len(p.src) && char_at(p.src, p.pos) == 46 {
+        isFloat = true
+        p.pos += 1
+        let fs = p.pos
+        while p.pos < len(p.src) && char_at(p.src, p.pos) >= 48 && char_at(p.src, p.pos) <= 57 {
+            p.pos += 1
+        }
+        frac = p.pos - fs
+        if frac == 0 {
+            return jp_err(p, "digit expected after the decimal point")
+        }
+        if n + frac > 18 {
+            return jp_err(p, "number has too many digits")
         }
     }
-    JNum(parse_int(substr(p.src, start, p.pos - start)))
+    if p.pos < len(p.src) && (char_at(p.src, p.pos) == 101 || char_at(p.src, p.pos) == 69) {
+        isFloat = true
+        p.pos += 1
+        var neg = false
+        if p.pos < len(p.src) && (char_at(p.src, p.pos) == 43 || char_at(p.src, p.pos) == 45) {
+            neg = char_at(p.src, p.pos) == 45
+            p.pos += 1
+        }
+        let es = p.pos
+        while p.pos < len(p.src) && char_at(p.src, p.pos) >= 48 && char_at(p.src, p.pos) <= 57 {
+            p.pos += 1
+        }
+        if p.pos == es || p.pos - es > 3 {
+            return jp_err(p, "bad exponent")
+        }
+        exp = parse_int(substr(p.src, es, p.pos - es))
+        if neg {
+            exp = -exp
+        }
+    }
+    if !isFloat {
+        return JNum(parse_int(substr(p.src, start, p.pos - start)))
+    }
+    // mantissa digits (integer part + fraction) as an Int, scaled by 10^(exp - frac)
+    let negative = char_at(p.src, start) == 45
+    var mant = parse_int(substr(p.src, digits, n))
+    if frac > 0 {
+        let fracText = substr(p.src, digits + n + 1, frac)
+        var i = 0
+        while i < frac {
+            mant = mant * 10 + (char_at(fracText, i) - 48)
+            i += 1
+        }
+    }
+    var e10 = exp - frac
+    if e10 > 300 || e10 < -300 {
+        return jp_err(p, "exponent out of range")
+    }
+    var v = float(mant)
+    while e10 > 0 {
+        v = v * 10.0
+        e10 -= 1
+    }
+    while e10 < 0 {
+        v = v / 10.0
+        e10 += 1
+    }
+    if negative {
+        v = -v
+    }
+    JFloat(v)
 }
 
 fn jp_string(p: JP) -> String! {
@@ -361,6 +432,20 @@ fn json_int_or(v: Json, d: Int) -> Int {
     match v {
         JNum(n) => {
             return n
+        }
+        _ => {
+            return d
+        }
+    }
+}
+
+fn json_float_or(v: Json, d: Float) -> Float {
+    match v {
+        JFloat(f) => {
+            return f
+        }
+        JNum(n) => {
+            return float(n)
         }
         _ => {
             return d
