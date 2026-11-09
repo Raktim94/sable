@@ -28,24 +28,39 @@ struct Conn {
     var keep: Bool
 }
 
-// request_complete: n > 0 = a full request of n bytes is buffered, 0 = need more bytes, -1 = malformed/too large
+// request_complete: n > 0 = a full request of n bytes is buffered, 0 = need more bytes,
+// -1 = malformed or unsupported (answered 400), -2 = too large (answered 413).
+// Requests with Transfer-Encoding (chunked uploads are not supported) or with more than one Content-Length
+// are rejected outright: guessing where such a request ends is how request-smuggling bugs happen.
 fn request_complete(buf: String) -> Int {
     let he = index_of(buf, "\r\n\r\n")
     if he < 0 {
         if len(buf) > 65536 {
-            return -1
+            return -2
         }
         return 0
     }
+    let head = to_lower(substr(buf, 0, he))
+    if index_of(head, "\r\ntransfer-encoding:") >= 0 {
+        return -1
+    }
+    let first = index_of(head, "\r\ncontent-length:")
     var need = he + 4
-    let cl = http_header(buf, "content-length")
-    if cl != "" {
+    if first >= 0 {
+        let rest = substr(head, first + 2, len(head) - first - 2)
+        if index_of(rest, "\r\ncontent-length:") >= 0 {
+            return -1
+        }
+        let cl = http_header(buf, "content-length")
         if !is_int(cl) {
             return -1
         }
         let n = parse_int(cl)
-        if n < 0 || n > SRV_MAX_REQ {
+        if n < 0 {
             return -1
+        }
+        if n > SRV_MAX_REQ {
+            return -2
         }
         need += n
     }
@@ -125,7 +140,11 @@ fn conn_process(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) ->
     if need < 0 {
         cn.keep = false
         cn.buf = ""
-        conn_respond(ep, conns, fd, cn, http_text(413, "request too large or malformed"), h)
+        if need == -2 {
+            conn_respond(ep, conns, fd, cn, http_text(413, "request too large"), h)
+        } else {
+            conn_respond(ep, conns, fd, cn, http_text(400, "bad request"), h)
+        }
         return
     }
     let req = substr(cn.buf, 0, need)

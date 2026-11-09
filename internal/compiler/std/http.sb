@@ -113,6 +113,10 @@ fn http_reason(code: Int) -> String {
     if code == 403 { return "Forbidden" }
     if code == 404 { return "Not Found" }
     if code == 405 { return "Method Not Allowed" }
+    if code == 408 { return "Request Timeout" }
+    if code == 409 { return "Conflict" }
+    if code == 422 { return "Unprocessable Entity" }
+    if code == 501 { return "Not Implemented" }
     if code == 413 { return "Payload Too Large" }
     if code == 429 { return "Too Many Requests" }
     if code == 500 { return "Internal Server Error" }

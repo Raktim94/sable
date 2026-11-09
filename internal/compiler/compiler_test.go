@@ -612,3 +612,25 @@ func TestKeepAlive(t *testing.T) {
 		t.Fatalf("http/1.0: %q", r)
 	}
 }
+
+// TestRequestSmugglingRejected: ambiguous request framing is refused (400) and the connection is closed.
+func TestRequestSmugglingRejected(t *testing.T) {
+	port, stop := startServer(t, "../../examples/epoll_server.sb", "WORKERS=1", "SABLE_GC_STRESS=0")
+	defer stop()
+	httpGet(t, port, "GET /healthz HTTP/1.1\r\n\r\n")
+	bad := map[string]string{
+		"chunked":     "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+		"double CL":   "POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 5\r\n\r\nabcde",
+		"negative CL": "POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n",
+		"non-numeric": "POST / HTTP/1.1\r\nContent-Length: abc\r\n\r\n",
+		"TE with CL":  "POST / HTTP/1.1\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\nabcd",
+	}
+	for name, raw := range bad {
+		if r := httpGet(t, port, raw); !strings.HasPrefix(r, "HTTP/1.1 400") {
+			t.Errorf("%s: want 400, got %q", name, r)
+		}
+	}
+	if r := httpGet(t, port, "POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n"); !strings.HasPrefix(r, "HTTP/1.1 413") {
+		t.Errorf("huge body: want 413, got %q", r)
+	}
+}
