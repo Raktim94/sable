@@ -1,0 +1,20 @@
+// std/test: assertions for `sable test`. A test is a function named test_* in a file named *_test.sb.
+// A failed assertion stops that test with exit status 101 and a message (plus a trace under `sable test`).
+
+fn assert_eq<T>(got: T, want: T) {
+    if got != want {
+        panic("assert_eq failed: got ${got}, want ${want}")
+    }
+}
+
+fn assert_ne<T>(got: T, other: T) {
+    if got == other {
+        panic("assert_ne failed: both are ${got}")
+    }
+}
+
+fn assert_true(cond: Bool, what: String) {
+    if !cond {
+        panic("assertion failed: ${what}")
+    }
+}

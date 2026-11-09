@@ -11,21 +11,53 @@ import (
 	"github.com/raktim94/sable/internal/compiler"
 )
 
-const usage = `sable 0.1.0-dev
+// version is set at release time with -ldflags "-X main.version=...".
+var version = "0.2.0-dev"
+
+const usage = `sable ` + "%s" + ` - a native, self-contained language (no gcc, no libc)
 
 usage:
-  sable check [--json] file.sb     type-check only
-  sable build [-g] [-o out] file.sb   compile to a native executable (-g: stack traces on panics)
-  sable run [-g] file.sb [args...]    build to a temp file and run it
-  sable asm file.sb                print generated x86-64 assembly
+  sable new <name>                 create a project (main.sb, a library, a test)
+  sable run [-g] file.sb [args]    build to a temp file and run it
+  sable build [-g] [-o out] file.sb  compile to a static native executable (-g: stack traces on panics)
+  sable test [-v] [path...]        run test_* functions in *_test.sb files (default: current directory)
+  sable fmt [--check] [path...]    format .sb files in place (default: current directory)
+  sable check [--json] file.sb     type-check only; --json gives machine-readable diagnostics
+  sable asm file.sb                print the generated x86-64 assembly
+  sable version
+
+docs: https://github.com/Raktim94/sable (docs/tour.md)
 `
 
+func printUsage() { fmt.Fprintf(os.Stderr, usage, version) }
+
 func main() {
-	if len(os.Args) < 3 {
-		fmt.Fprint(os.Stderr, usage)
+	if len(os.Args) < 2 {
+		printUsage()
 		os.Exit(2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	switch cmd {
+	case "version", "--version", "-v":
+		fmt.Println("sable", version)
+		return
+	case "help", "--help", "-h":
+		printUsage()
+		return
+	case "new":
+		os.Exit(cmdNew(args))
+	case "fmt":
+		os.Exit(cmdFmt(args))
+	case "test":
+		os.Exit(cmdTest(args))
+	case "check", "asm", "build", "run":
+		os.Exit(cmdCompile(cmd, args))
+	}
+	printUsage()
+	os.Exit(2)
+}
+
+func cmdCompile(cmd string, args []string) int {
 	jsonOut := false
 	debug := false
 	out := ""
@@ -44,14 +76,14 @@ func main() {
 		}
 	}
 	if len(rest) == 0 {
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+		printUsage()
+		return 2
 	}
 	file := rest[0]
 	srcB, err := os.ReadFile(file)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 	src := string(srcB)
 	report := func(ds *compiler.Diagnostics) {
@@ -69,13 +101,13 @@ func main() {
 			report(ds)
 		}
 		if ds.HasErrors() {
-			os.Exit(1)
+			return 1
 		}
 	case "asm":
 		asm, ds := compiler.EmitAsm(file, src)
 		if ds.HasErrors() {
 			report(ds)
-			os.Exit(1)
+			return 1
 		}
 		fmt.Print(asm)
 	case "build", "run":
@@ -90,24 +122,22 @@ func main() {
 		ds, err := compiler.BuildOpts(file, src, target, "", compiler.Options{Debug: debug})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(3)
+			return 3
 		}
 		if ds.HasErrors() {
 			report(ds)
-			os.Exit(1)
+			return 1
 		}
 		if cmd == "run" {
 			c := exec.Command(target, rest[1:]...)
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			if err := c.Run(); err != nil {
 				if ee, ok := err.(*exec.ExitError); ok {
-					os.Exit(ee.ExitCode())
+					return ee.ExitCode()
 				}
-				os.Exit(3)
+				return 3
 			}
 		}
-	default:
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
 	}
+	return 0
 }
