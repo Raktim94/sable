@@ -1,0 +1,4 @@
+fn main() {
+    let m = {"a": 1}
+    m["b"] = "x" // expect-error: E0210
+}

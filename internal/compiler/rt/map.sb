@@ -1,0 +1,171 @@
+// Hash maps {K: V} with Int or String keys. Open addressing, linear probing, tombstones.
+// Map object (6 words): word0 kind, word1 flags (bit0 keys are strings, bit1 values are pointers),
+// word2 count, word3 capacity (power of two, 0 = no table yet), word4 table (raw object), word5 fill
+// (used + deleted slots). Table: 24-byte entries [tag (0 empty, 1 used, 2 deleted), key, value] at +8.
+
+const K_MAP = 6
+
+fn rt_map_new() -> Int {
+    let p = alloc_cell(48)
+    poke(p, K_MAP)
+    p
+}
+
+fn hash_key(flags: Int, k: Int) -> Int {
+    var h = 0
+    if (flags & 1) != 0 {
+        h = -3750763034362895579 // FNV-1a offset basis
+        let n = slen(k)
+        var i = 0
+        while i < n {
+            h = wmul(h ^ peek8(k + 8 + i), 1099511628211)
+            i += 1
+        }
+    } else {
+        h = wmul(k, -7046029254386353131) // Fibonacci hashing constant
+    }
+    h ^ ((h >> 29) & 34359738367)
+}
+
+fn keys_eq(flags: Int, a: Int, b: Int) -> Bool {
+    if (flags & 1) != 0 {
+        return rt_str_eq(a, b) != 0
+    }
+    a == b
+}
+
+// map_find returns the entry address for key k, or 0.
+fn map_find(m: Int, k: Int) -> Int {
+    let cap = peek(m + 24)
+    if cap == 0 {
+        return 0
+    }
+    let flags = peek(m + 8)
+    let tab = peek(m + 32) + 8
+    var i = hash_key(flags, k) & (cap - 1)
+    while true {
+        let e = tab + i * 24
+        let tag = peek(e)
+        if tag == 0 {
+            return 0
+        }
+        if tag == 1 && keys_eq(flags, peek(e + 8), k) {
+            return e
+        }
+        i = (i + 1) & (cap - 1)
+    }
+    0
+}
+
+fn map_grow(m: Int) {
+    let cap = peek(m + 24)
+    var ncap = 8
+    if cap != 0 {
+        ncap = cap
+        if peek(m + 16) * 2 > cap {
+            ncap = cap * 2
+        }
+    }
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1) // `m` and the old table stay reachable; no GC mid-rehash
+    let nt = alloc_cell(8 + ncap * 24)
+    gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+    poke(nt, K_RAW | ((ncap * 24) << 8))
+    let flags = peek(m + 8)
+    let old = peek(m + 32)
+    var live = 0
+    var j = 0
+    while j < cap {
+        let e = old + 8 + j * 24
+        if peek(e) == 1 {
+            var i = hash_key(flags, peek(e + 8)) & (ncap - 1)
+            while peek(nt + 8 + i * 24) != 0 {
+                i = (i + 1) & (ncap - 1)
+            }
+            let d = nt + 8 + i * 24
+            poke(d, 1)
+            poke(d + 8, peek(e + 8))
+            poke(d + 16, peek(e + 16))
+            live += 1
+        }
+        j += 1
+    }
+    poke(m + 24, ncap)
+    poke(m + 32, nt)
+    poke(m + 40, live)
+}
+
+fn rt_map_set(m: Int, k: Int, v: Int, flags: Int) {
+    poke(m + 8, flags)
+    let found = map_find(m, k)
+    if found != 0 {
+        poke(found + 16, v)
+        return
+    }
+    if (peek(m + 40) + 1) * 10 > peek(m + 24) * 7 {
+        map_grow(m)
+    }
+    let cap = peek(m + 24)
+    let tab = peek(m + 32) + 8
+    var i = hash_key(flags, k) & (cap - 1)
+    while peek(tab + i * 24) == 1 {
+        i = (i + 1) & (cap - 1)
+    }
+    let e = tab + i * 24
+    if peek(e) == 0 {
+        poke(m + 40, peek(m + 40) + 1)
+    }
+    poke(e, 1)
+    poke(e + 8, k)
+    poke(e + 16, v)
+    poke(m + 16, peek(m + 16) + 1)
+}
+
+fn rt_map_get(m: Int, k: Int) -> Int {
+    let e = map_find(m, k)
+    if e == 0 {
+        rt_die(101, "map key not found")
+    }
+    peek(e + 16)
+}
+
+fn rt_map_get_or(m: Int, k: Int, d: Int) -> Int {
+    let e = map_find(m, k)
+    if e == 0 {
+        return d
+    }
+    peek(e + 16)
+}
+
+fn rt_map_has(m: Int, k: Int) -> Int {
+    if map_find(m, k) != 0 {
+        return 1
+    }
+    0
+}
+
+fn rt_map_remove(m: Int, k: Int) {
+    let e = map_find(m, k)
+    if e != 0 {
+        poke(e, 2)
+        poke(m + 16, peek(m + 16) - 1)
+    }
+}
+
+fn rt_map_len(m: Int) -> Int = peek(m + 16)
+
+fn rt_map_keys(m: Int, isref: Int) -> Int {
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1) // the new array is not rooted yet
+    let a = rt_arr_new()
+    let cap = peek(m + 24)
+    let tab = peek(m + 32)
+    var i = 0
+    while i < cap {
+        let e = tab + 8 + i * 24
+        if peek(e) == 1 {
+            rt_arr_push(a, peek(e + 8), isref)
+        }
+        i += 1
+    }
+    gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+    a
+}

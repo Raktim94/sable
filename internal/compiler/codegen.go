@@ -275,6 +275,24 @@ func (f *fgen) genStmt(st Stmt) {
 			f.genExpr(s.Value)
 			f.store(f.slots[t.Sym])
 		case *IndexExpr:
+			if t.X.ty().Kind == TMap {
+				kt, vt := t.X.ty().kv()
+				m := f.newSlot(true)
+				key := f.newSlot(kt.IsRef())
+				f.genExpr(t.X)
+				f.store(m)
+				f.genExpr(t.Index)
+				f.store(key)
+				f.genExpr(s.Value)
+				f.emit("mov rdx, rax")
+				f.load(m, "rdi")
+				f.load(key, "rsi")
+				f.emit("mov rcx, %d", mapFlags(kt, vt))
+				f.rtcall("sable_map_set")
+				f.release(key)
+				f.release(m)
+				break
+			}
 			arr := f.newSlot(true)
 			idx := f.newSlot(false)
 			f.genExpr(t.X)
@@ -529,10 +547,23 @@ func (f *fgen) genRaw(e Expr) {
 		f.emit("mov rax, QWORD PTR [rax + %d]", objHeader+8*x.Field.Index)
 	case *ArrayLit:
 		f.genArrayLit(x)
+	case *MapLit:
+		f.genMapLit(x)
 	case *IndexExpr:
 		arr := f.newSlot(true)
 		f.genExpr(x.X)
 		f.store(arr)
+		if x.X.ty().Kind == TMap {
+			key := f.newSlot(x.Index.ty().IsRef())
+			f.genExpr(x.Index)
+			f.store(key)
+			f.load(arr, "rdi")
+			f.load(key, "rsi")
+			f.rtcall("sable_map_get")
+			f.release(key)
+			f.release(arr)
+			break
+		}
 		f.genExpr(x.Index)
 		f.emit("mov rsi, rax")
 		f.load(arr, "rdi")
@@ -705,7 +736,51 @@ func (f *fgen) passArgs(args []Expr) (done func()) {
 	}
 }
 
+func mapFlags(k, v Type) int {
+	fl := 0
+	if k.Kind == TString {
+		fl |= 1
+	}
+	if v.IsRef() {
+		fl |= 2
+	}
+	return fl
+}
+
+func (f *fgen) genMapLit(x *MapLit) {
+	f.rtcall("sable_map_new")
+	m := f.newSlot(true)
+	f.store(m)
+	kt, vt := x.T.kv()
+	for i := range x.Keys {
+		key := f.newSlot(kt.IsRef())
+		f.genExpr(x.Keys[i])
+		f.store(key)
+		f.genExpr(x.Vals[i])
+		f.emit("mov rdx, rax")
+		f.load(m, "rdi")
+		f.load(key, "rsi")
+		f.emit("mov rcx, %d", mapFlags(kt, vt))
+		f.rtcall("sable_map_set")
+		f.release(key)
+	}
+	f.load(m, "rax")
+	f.release(m)
+}
+
 func (f *fgen) genBuiltin(x *Call) {
+	switch x.Builtin {
+	case "map_len", "map_has", "map_remove", "map_keys", "map_get_or":
+		kt, vt := x.Args[0].ty().kv()
+		done := f.passArgs(x.Args)
+		if x.Builtin == "map_keys" {
+			f.emit("mov rsi, %d", b2i(kt.IsRef()))
+		}
+		_ = vt
+		f.rtcall("sable_" + x.Builtin)
+		done()
+		return
+	}
 	if _, ok := intrinsics[x.Builtin]; ok && x.Fn == nil {
 		f.genIntrinsic(x)
 		return
@@ -925,6 +1000,9 @@ func (f *fgen) genIntrinsic(x *Call) {
 		f.emit("mov rax, QWORD PTR [rdi]")
 	case "poke":
 		f.emit("mov QWORD PTR [rdi], rsi")
+	case "wmul":
+		f.emit("mov rax, rdi")
+		f.emit("imul rax, rsi")
 	case "peek8":
 		f.emit("movzx eax, BYTE PTR [rdi]")
 	case "poke8":

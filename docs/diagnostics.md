@@ -26,6 +26,7 @@ No automatic fix is emitted yet (`help` is advice, not a patch).
 | E0262-E0263 | type | `match` on non-enum or optional / non-exhaustive match |
 | E0265-E0268 | syntax/name/type | unreachable or duplicate arm, `_` with bindings, unknown variant, wrong binding count |
 | E0250 | syntax | `break`/`continue` outside loop |
+| E0295 | type | map key type is not Int or String |
 | E0270 | type | indexing a non-array or optional array |
 | E0271 | type | `for` over something that is not an array or range |
 | E0280 / E0283 | type | `?` on a non-result / in a function that does not return a result |

@@ -127,7 +127,7 @@ fn mark(o: Int) {
         return
     }
     poke(o, w | 8)
-    if k == K_STRUCT || k == K_ARRAY {
+    if k == K_STRUCT || k == K_ARRAY || k == K_MAP {
         mpush(o)
     }
 }
@@ -147,6 +147,26 @@ fn drain() {
                     mark(peek(o + 16 + 8 * i))
                 }
                 i += 1
+            }
+        } else if (w & 7) == K_MAP {
+            let tab = peek(o + 32)
+            if tab != 0 {
+                mark(tab)
+                let flags = peek(o + 8)
+                let cap = peek(o + 24)
+                var i = 0
+                while i < cap {
+                    let e = tab + 8 + i * 24
+                    if peek(e) == 1 {
+                        if (flags & 1) != 0 {
+                            mark(peek(e + 8))
+                        }
+                        if (flags & 2) != 0 {
+                            mark(peek(e + 16))
+                        }
+                    }
+                    i += 1
+                }
             }
         } else {
             let buf = peek(o + 24)

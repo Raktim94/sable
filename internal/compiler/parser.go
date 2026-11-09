@@ -134,7 +134,25 @@ func (ps *parser) syncTop() {
 
 func (ps *parser) parseType() (TypeRef, bool) {
 	var tr TypeRef
-	if ps.cur().Kind == LBRACKET {
+	if ps.cur().Kind == LBRACE {
+		lb := ps.next()
+		k, ok := ps.parseType()
+		if !ok {
+			return TypeRef{}, false
+		}
+		if _, ok := ps.expect(COLON, "`:` in map type"); !ok {
+			return TypeRef{}, false
+		}
+		v, ok := ps.parseType()
+		if !ok {
+			return TypeRef{}, false
+		}
+		rb, ok := ps.expect(RBRACE, "`}`")
+		if !ok {
+			return TypeRef{}, false
+		}
+		tr = TypeRef{Name: "{}", Key: &k, Elem: &v, Start: lb.Start, End: rb.End}
+	} else if ps.cur().Kind == LBRACKET {
 		lb := ps.next()
 		el, ok := ps.parseType()
 		if !ok {
@@ -633,6 +651,43 @@ func (ps *parser) parsePrimary() Expr {
 	case KW_NONE:
 		ps.next()
 		return &NoneLit{exprBase: b}
+	case LBRACE:
+		ps.next()
+		ml := &MapLit{}
+		saved := ps.noStructLit
+		ps.noStructLit = false
+		for {
+			ps.skipSemis()
+			if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
+				break
+			}
+			k := ps.parseExpr()
+			if k == nil {
+				ps.noStructLit = saved
+				return nil
+			}
+			if _, ok := ps.expect(COLON, "`:` between key and value"); !ok {
+				ps.noStructLit = saved
+				return nil
+			}
+			v := ps.parseExpr()
+			if v == nil {
+				ps.noStructLit = saved
+				return nil
+			}
+			ml.Keys = append(ml.Keys, k)
+			ml.Vals = append(ml.Vals, v)
+			if ps.cur().Kind == COMMA || ps.cur().Kind == SEMI {
+				ps.next()
+			}
+		}
+		ps.noStructLit = saved
+		rb, ok := ps.expect(RBRACE, "`}`")
+		if !ok {
+			return nil
+		}
+		ml.Start, ml.End = t.Start, rb.End
+		return ml
 	case LBRACKET:
 		ps.next()
 		al := &ArrayLit{}
@@ -871,7 +926,7 @@ func pureTarget(x Expr) bool {
 		return pureTarget(t.X)
 	case *IndexExpr:
 		switch t.Index.(type) {
-		case *Ident, *IntLit:
+		case *Ident, *IntLit, *StringLit:
 			return pureTarget(t.X)
 		}
 	}

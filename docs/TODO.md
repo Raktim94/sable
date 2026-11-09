@@ -13,7 +13,7 @@
 - [ ] A4 visibility (`pub`) and namespaced names
 - [ ] A5 float type (`Float`, 64-bit) with defined NaN/overflow rules
 - [ ] A6 sized ints (`U8 I32 U64`), explicit conversions
-- [ ] A7 maps `{K: V}` (hash map) and sets
+- [x] A7 maps `{K: V}` (Int/String keys; sets TODO)
 - [ ] A8 generics for functions and structs/enums (monomorphisation)
 - [ ] A9 traits/interfaces + impl blocks, methods `x.f()`
 - [ ] A10 closures / function values

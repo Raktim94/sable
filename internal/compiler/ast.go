@@ -15,6 +15,8 @@ const (
 	TResult   // T! : success value or Error; Name = inner type string
 	TError    // built-in Error value (message, trace, code)
 	TFail     // type of fail(...) expressions; assignable to any T!
+	TMap      // {K: V}; Name = "K|V" canonical key|value
+	TEmptyMap // the literal {}
 	TArray    // growable, bounds-checked; Name = canonical element type
 	TEmptyArr // the literal []
 )
@@ -53,6 +55,11 @@ func (t Type) String() string {
 		s = t.Name
 	case TArray:
 		s = "[" + t.Name + "]"
+	case TMap:
+		k, v := t.kv()
+		s = "{" + k.String() + ": " + v.String() + "}"
+	case TEmptyMap:
+		return "{}"
 	case TResult:
 		s = t.Name + "!"
 	case TError:
@@ -72,13 +79,18 @@ func (t Type) String() string {
 
 // IsRef reports whether values of the type are GC-managed pointers.
 func (t Type) IsRef() bool {
-	return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr || t.Kind == TResult || t.Kind == TError || t.Kind == TFail
+	return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr || t.Kind == TMap || t.Kind == TEmptyMap || t.Kind == TResult || t.Kind == TError || t.Kind == TFail
 }
 
 // arrElems maps an array type's canonical name to its element type.
 var arrElems = map[string]Type{}
 
 func (t Type) elem() Type { return arrElems[t.Name] }
+
+// mapElems maps a map type's canonical name to its key and value types.
+var mapElems = map[string][2]Type{}
+
+func (t Type) kv() (Type, Type) { e := mapElems[t.Name]; return e[0], e[1] }
 
 // resElems maps a result type's canonical name to its success type.
 var resElems = map[string]Type{}
@@ -93,7 +105,8 @@ func (t Type) nonOpt() Type { t.Opt = false; return t }
 
 type TypeRef struct {
 	Name       string
-	Elem       *TypeRef // non-nil for [T]
+	Elem       *TypeRef // non-nil for [T] and for the value type of {K: V}
+	Key        *TypeRef // non-nil for {K: V}
 	Bang       bool     // T!
 	Opt        bool
 	Start, End Pos
@@ -373,6 +386,10 @@ type InterpExpr struct {
 type IndexExpr struct {
 	exprBase
 	X, Index Expr
+}
+type MapLit struct {
+	exprBase
+	Keys, Vals []Expr
 }
 type ArrayLit struct {
 	exprBase

@@ -51,6 +51,10 @@ var builtins = map[string]*builtin{
 	"gc_cycles":    {"gc_cycles", nil, tyInt, "sable_gc_cycles"},
 	"assert":       {"assert", []Type{tyBool}, tyUnit, "sable_assert"},
 	"push":         {"push", []Type{tyErr, tyErr}, tyUnit, "sable_arr_push"},
+	"has":          {"has", []Type{tyErr, tyErr}, tyBool, ""},
+	"remove":       {"remove", []Type{tyErr, tyErr}, tyUnit, ""},
+	"keys":         {"keys", []Type{tyErr}, tyErr, ""},
+	"get_or":       {"get_or", []Type{tyErr, tyErr, tyErr}, tyErr, ""},
 	"substr":       {"substr", []Type{tyString, tyInt, tyInt}, tyString, "sable_substr"},
 	"index_of":     {"index_of", []Type{tyString, tyString}, tyInt, "sable_index_of"},
 	"starts_with":  {"starts_with", []Type{tyString, tyString}, tyBool, "sable_starts_with"},
@@ -71,6 +75,7 @@ var builtins = map[string]*builtin{
 var intrinsics = map[string]*builtin{
 	"peek":       {"peek", []Type{tyInt}, tyInt, ""},
 	"poke":       {"poke", []Type{tyInt, tyInt}, tyUnit, ""},
+	"wmul":       {"wmul", []Type{tyInt, tyInt}, tyInt, ""}, // wrapping multiply (hashing)
 	"peek8":      {"peek8", []Type{tyInt}, tyInt, ""},
 	"poke8":      {"poke8", []Type{tyInt, tyInt}, tyUnit, ""},
 	"sys":        {"sys", []Type{tyInt, tyInt, tyInt, tyInt, tyInt, tyInt}, tyInt, ""},
@@ -241,6 +246,21 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 		resElems[t.Name] = it
 		return t
 	}
+	if tr.Key != nil { // {K: V}
+		kt, vt := c.resolveType(*tr.Key), c.resolveType(*tr.Elem)
+		if kt.Kind == TErr || vt.Kind == TErr {
+			return tyErr
+		}
+		if (kt.Kind != TInt && kt.Kind != TString) || kt.Opt {
+			d := c.ds.add("E0295", "type", tr.Key.Start, tr.Key.End, fmt.Sprintf("map keys must be Int or String, found %s", kt))
+			d.Help = "other key types are not supported in v0.1"
+			return tyErr
+		}
+		t = Type{Kind: TMap, Name: kt.String() + "|" + vt.String()}
+		mapElems[t.Name] = [2]Type{kt, vt}
+		t.Opt = tr.Opt
+		return t
+	}
 	if tr.Elem != nil {
 		et := c.resolveType(*tr.Elem)
 		if et.Kind == TErr {
@@ -393,6 +413,9 @@ func assignable(to, from Type) bool {
 	if from.Kind == TEmptyArr {
 		return to.Kind == TArray
 	}
+	if from.Kind == TEmptyMap {
+		return to.Kind == TMap
+	}
 	if from.Kind == TFail {
 		return to.Kind == TResult
 	}
@@ -433,6 +456,10 @@ func (c *Checker) checkStmt(st Stmt) {
 		} else if ty.Kind == TEmptyArr {
 			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the element type of an empty array literal")
 			d.Help = "add a type annotation, e.g. `let xs: [Int] = []`"
+			ty = tyErr
+		} else if ty.Kind == TEmptyMap {
+			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the type of an empty map literal")
+			d.Help = "add a type annotation, e.g. `let m: {String: Int} = {}`"
 			ty = tyErr
 		} else if ty.Kind == TNone {
 			d := c.ds.add("E0221", "type", s.NameStart, s.End, "cannot infer the type of a variable initialised with `none`")
@@ -679,18 +706,28 @@ func (c *Checker) checkExpr(e Expr) {
 		c.checkExpr(x.X)
 		c.checkExpr(x.Index)
 		x.T = tyErr
-		c.expectType(x.Index, tyInt, "as array index")
 		xt := x.X.ty()
+		if xt.Kind != TMap {
+			c.expectType(x.Index, tyInt, "as array index")
+		}
 		if xt.Kind == TErr {
+			return
+		}
+		if xt.Kind == TMap && !xt.Opt {
+			kt, vt := xt.kv()
+			x.T = vt
+			c.expectAssignable(x.Index, kt, "as map key")
 			return
 		}
 		if xt.Kind != TArray || xt.Opt {
 			a, b := x.X.span()
 			d := c.ds.add("E0270", "type", a, b, fmt.Sprintf("cannot index into %s", xt))
-			d.Help = "only non-optional arrays `[T]` can be indexed"
+			d.Help = "only non-optional arrays `[T]` and maps `{K: V}` can be indexed"
 			return
 		}
 		x.T = xt.elem()
+	case *MapLit:
+		c.checkMapLit(x)
 	case *FieldExpr:
 		c.checkExpr(x.X)
 		x.T = tyErr
@@ -768,7 +805,7 @@ func (c *Checker) checkBinary(x *Binary) {
 			a, b := x.span()
 			d := c.ds.add("E0214", "type", a, b, fmt.Sprintf("cannot compare %s with %s using `%s`", lt, rt, opText(x.Op)))
 			d.Expected, d.Actual = lt.String(), rt.String()
-		case lt.Kind == TStruct || lt.Kind == TEnum || lt.Kind == TArray || lt.Kind == TResult || lt.Kind == TError:
+		case lt.Kind == TStruct || lt.Kind == TEnum || lt.Kind == TArray || lt.Kind == TMap || lt.Kind == TResult || lt.Kind == TError:
 			a, b := x.span()
 			d := c.ds.add("E0214", "type", a, b, "struct and enum values cannot be compared with `==` in v0.1 (identity vs. structural equality is undecided)")
 			d.Help = "compare individual fields, or use `match` for enums"
@@ -985,6 +1022,9 @@ func (c *Checker) checkMatch(s *MatchStmt) {
 // checkArrayBuiltin handles len/push when their first argument is an array.
 // It reports true when the call has been fully checked.
 func (c *Checker) checkArrayBuiltin(x *Call) bool {
+	if c.checkMapBuiltin(x) {
+		return true
+	}
 	isLen, isPush := x.Name == "len", x.Name == "push"
 	if !isLen && !isPush {
 		return false
@@ -1114,4 +1154,83 @@ func (c *Checker) constValue(e Expr) int64 {
 		}
 	}
 	return bad()
+}
+
+// checkMapBuiltin types len/has/remove/keys/get_or when their first argument is a map.
+func (c *Checker) checkMapBuiltin(x *Call) bool {
+	switch x.Name {
+	case "len", "has", "remove", "keys", "get_or":
+	default:
+		return false
+	}
+	if len(x.Args) == 0 || x.Args[0].ty().Kind != TMap || x.Args[0].ty().Opt {
+		if x.Name == "len" || len(x.Args) == 0 {
+			return false // arrays/strings: normal path
+		}
+		if x.Args[0].ty().Kind != TErr {
+			a, b := x.Args[0].span()
+			d := c.ds.add("E0210", "type", a, b, fmt.Sprintf("`%s` expects a map, found %s", x.Name, x.Args[0].ty()))
+			d.Actual = x.Args[0].ty().String()
+		}
+		return true
+	}
+	mt := x.Args[0].ty()
+	kt, vt := mt.kv()
+	want := map[string]int{"len": 1, "has": 2, "remove": 2, "keys": 1, "get_or": 3}[x.Name]
+	if len(x.Args) != want {
+		d := c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("`%s` takes %d argument(s), found %d", x.Name, want, len(x.Args)))
+		d.Expected, d.Actual = fmt.Sprint(want), fmt.Sprint(len(x.Args))
+		return true
+	}
+	switch x.Name {
+	case "len":
+		x.Builtin, x.T = "map_len", tyInt
+	case "has":
+		x.Builtin, x.T = "map_has", tyBool
+		c.expectAssignable(x.Args[1], kt, "as map key")
+	case "remove":
+		x.Builtin, x.T = "map_remove", tyUnit
+		c.expectAssignable(x.Args[1], kt, "as map key")
+	case "keys":
+		x.Builtin = "map_keys"
+		x.T = Type{Kind: TArray, Name: kt.String()}
+		arrElems[x.T.Name] = kt
+	case "get_or":
+		x.Builtin, x.T = "map_get_or", vt
+		c.expectAssignable(x.Args[1], kt, "as map key")
+		c.expectAssignable(x.Args[2], vt, "as default value")
+	}
+	return true
+}
+
+func (c *Checker) checkMapLit(x *MapLit) {
+	for i := range x.Keys {
+		c.checkExpr(x.Keys[i])
+		c.checkExpr(x.Vals[i])
+	}
+	if len(x.Keys) == 0 {
+		x.T = Type{Kind: TEmptyMap}
+		return
+	}
+	kt, vt := x.Keys[0].ty(), x.Vals[0].ty()
+	x.T = tyErr
+	if kt.Kind == TErr || vt.Kind == TErr {
+		return
+	}
+	if (kt.Kind != TInt && kt.Kind != TString) || kt.Opt {
+		a, b := x.Keys[0].span()
+		c.ds.add("E0295", "type", a, b, fmt.Sprintf("map keys must be Int or String, found %s", kt))
+		return
+	}
+	if vt.Kind == TNone || vt.Kind == TUnit || vt.Kind == TEmptyArr || vt.Kind == TEmptyMap {
+		a, b := x.Vals[0].span()
+		c.ds.add("E0221", "type", a, b, "cannot infer the value type of this map literal")
+		return
+	}
+	x.T = Type{Kind: TMap, Name: kt.String() + "|" + vt.String()}
+	mapElems[x.T.Name] = [2]Type{kt, vt}
+	for i := 1; i < len(x.Keys); i++ {
+		c.expectAssignable(x.Keys[i], kt, "as map key")
+		c.expectAssignable(x.Vals[i], vt, "in map literal")
+	}
 }

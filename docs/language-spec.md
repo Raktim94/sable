@@ -22,6 +22,10 @@ Loops: `for i in 0..n { }` (end exclusive), `for x in array { }`. A function bod
 Arrays are reference values (aliasing) and always mutable. Sugar: `while let n = opt { }`, `x += e` (target must be a variable, field or simple index).
 `push` and other built-in names are reserved.
 
+Maps: type `{K: V}` with `Int` or `String` keys, literal `{"a": 1}`, `let m: {String: Int} = {}`, `m[k]` (panics if missing, exit 101),
+`m[k] = v`, `m[k] += 1`, `has(m, k)`, `remove(m, k)`, `get_or(m, k, default)`, `keys(m) -> [K]`, `len(m)`. Open-addressing hash table
+implemented in the Sable runtime; iteration order is unspecified. Maps are reference values.
+
 ## Errors (implemented)
 `T!` is "a `T` or an `Error`" (`Unit!` for procedures). `fail("msg")` / `fail_code(code, "msg")` create failures; returning a plain
 `T` from a `T!` function succeeds. `x?` unwraps or returns the error to the caller, appending `at fn (file:line)` to the error's
