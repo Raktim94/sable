@@ -23,18 +23,27 @@ type slot struct {
 
 type loopLabels struct{ cont, brk string }
 
+// Options controls code generation.
+type Options struct {
+	Debug bool   // emit call-stack/line tracking so panics print a stack trace
+	File  string // source file name shown in traces
+}
+
 type gen struct {
-	out     strings.Builder
-	strs    map[string]int
-	strList []string
-	nfunc   int
-	structs map[string]*StructDecl
+	opts     Options
+	dbgNames []string
+	out      strings.Builder
+	strs     map[string]int
+	strList  []string
+	nfunc    int
+	structs  map[string]*StructDecl
 }
 
 type fgen struct {
 	g     *gen
 	fn    *FuncDecl
 	id    int
+	dbg   int // first of 3 debug-frame slots (line, name, prev), or -1
 	b     strings.Builder
 	np    int // plain (non-GC) slots
 	nr    int // root (GC) slots
@@ -48,8 +57,11 @@ type fgen struct {
 // Calling convention: System V AMD64. Every function keeps its GC pointers in
 // a shadow-stack frame linked from `sable_top`, so the collector finds roots
 // precisely without scanning machine stacks.
-func Generate(f *File) string {
-	g := &gen{strs: map[string]int{}, structs: map[string]*StructDecl{}}
+func Generate(f *File) string { return GenerateOpts(f, Options{}) }
+
+// GenerateOpts is Generate with options.
+func GenerateOpts(f *File, o Options) string {
+	g := &gen{opts: o, strs: map[string]int{}, structs: map[string]*StructDecl{}}
 	for _, s := range f.Structs {
 		g.structs[s.Name] = s
 	}
@@ -66,6 +78,10 @@ func Generate(f *File) string {
 	fmt.Fprintf(&g.out, "\t.data\n\t.balign 8\n\t.globl sable_main_fallible\nsable_main_fallible:\n\t.quad %d\n\t.text\n", mf)
 	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n")
 	g.out.WriteString("\t.section .rodata\n\t.balign 8\n")
+	for i, n := range g.dbgNames {
+		fmt.Fprintf(&g.out, ".Ldbgname%d:\n\t.asciz %q\n", i, n)
+	}
+	fmt.Fprintf(&g.out, ".Ldbgfile:\n\t.asciz %q\n\t.data\n\t.balign 8\n\t.globl sable_dbg_file\nsable_dbg_file:\n\t.quad .Ldbgfile\n\t.section .rodata\n\t.balign 8\n", g.opts.File)
 	for i, s := range g.strList {
 		fmt.Fprintf(&g.out, ".Lstr%d:\n\t.quad 0\n\t.long 1\n\t.long 2\n\t.quad %d\n\t.quad 0\n", i, len(s))
 		if len(s) > 0 {
@@ -135,7 +151,13 @@ func (f *fgen) load(s slot, reg string) {
 
 func (g *gen) genFunc(fn *FuncDecl) {
 	g.nfunc++
-	f := &fgen{g: g, fn: fn, id: g.nfunc, slots: map[*Symbol]slot{}}
+	f := &fgen{g: g, fn: fn, id: g.nfunc, slots: map[*Symbol]slot{}, dbg: -1}
+	if g.opts.Debug {
+		f.dbg = f.newSlot(false).idx
+		f.newSlot(false)
+		f.newSlot(false)
+		g.dbgNames = append(g.dbgNames, fn.Name)
+	}
 	var paramSlots []slot
 	for _, p := range fn.Params {
 		s := f.newSlot(p.Ty.IsRef())
@@ -151,6 +173,12 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	var o strings.Builder
 	fmt.Fprintf(&o, "\t.globl sable_fn_%s\nsable_fn_%s:\n", fn.Name, fn.Name)
 	fmt.Fprintf(&o, "\tpush rbp\n\tmov rbp, rsp\n\tsub rsp, .Lf%d_sz\n", f.id)
+	if f.dbg >= 0 {
+		k := f.dbg
+		fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_dbg_top]\n\tmov QWORD PTR [rbp - %d], rax\n", 8*(k+3))
+		fmt.Fprintf(&o, "\tlea rax, [rip + .Ldbgname%d]\n\tmov QWORD PTR [rbp - %d], rax\n", len(g.dbgNames)-1, 8*(k+2))
+		fmt.Fprintf(&o, "\tmov QWORD PTR [rbp - %d], 0\n\tlea rax, [rbp - %d]\n\tmov QWORD PTR [rip + sable_dbg_top], rax\n", 8*(k+1), 8*(k+3))
+	}
 	if f.nr > 0 { // only functions that hold GC pointers need a shadow-stack frame
 		fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rip + sable_top]\n\tmov QWORD PTR [rbp - .Lf%d_b], rax\n", f.id)
 		fmt.Fprintf(&o, "\tmov QWORD PTR [rbp - .Lf%d_b + 8], %d\n", f.id, f.nr)
@@ -168,6 +196,9 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	fmt.Fprintf(&o, "%s:\n", retL)
 	if f.nr > 0 {
 		fmt.Fprintf(&o, "\tmov rcx, QWORD PTR [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_top], rcx\n", f.id)
+	}
+	if f.dbg >= 0 {
+		fmt.Fprintf(&o, "\tmov rcx, QWORD PTR [rbp - %d]\n\tmov QWORD PTR [rip + sable_dbg_top], rcx\n", 8*(f.dbg+3))
 	}
 	o.WriteString("\tleave\n\tret\n")
 	ro := 8*f.np + 8*f.nr
@@ -198,6 +229,12 @@ func (f *fgen) slotFor(sym *Symbol) slot {
 }
 
 func (f *fgen) genStmt(st Stmt) {
+	if f.dbg >= 0 {
+		if _, isBlock := st.(*Block); !isBlock {
+			a, _ := st.pos()
+			f.emit("mov QWORD PTR [rbp - %d], %d", 8*(f.dbg+1), a.Line)
+		}
+	}
 	switch s := st.(type) {
 	case *Block:
 		f.genBlock(s)

@@ -21,3 +21,20 @@ Arrays: type `[T]`, literal `[1, 2]`, `let xs: [Int] = []`, `xs[i]` (bounds-chec
 Loops: `for i in 0..n { }` (end exclusive), `for x in array { }`. A function body ending in an expression returns it; `fn f(x: Int) -> Int = x * x`.
 Arrays are reference values (aliasing) and always mutable. Sugar: `while let n = opt { }`, `x += e` (target must be a variable, field or simple index).
 `push` and other built-in names are reserved.
+
+## Errors (implemented)
+`T!` is "a `T` or an `Error`" (`Unit!` for procedures). `fail("msg")` / `fail_code(code, "msg")` create failures; returning a plain
+`T` from a `T!` function succeeds. `x?` unwraps or returns the error to the caller, appending `at fn (file:line)` to the error's
+trace. Handle with `if let v = f() { ... } else e { ... }`. `err_msg(e)`, `err_code(e)`, `err_trace(e)` inspect an `Error`;
+`fail_err(e)` re-raises. **Ignoring a `T!` value is a compile error (E0282).** `fn main() -> Unit!` exits 1 and prints
+`error: msg (code N)` plus the trace to stderr. No exceptions, no hidden control flow. Panics (overflow, bounds, divide by zero,
+`assert`) are for bugs and exit 101.
+
+## Debugging
+`sable run -g` / `sable build -g` instruments functions and statements; a panic then prints `at fn (file:line)` for the whole
+call stack. Cost: a few stores per statement (use for development). `SABLE_GC_STRESS=1`, `SABLE_GC_STATS=1` for memory bugs.
+`sable asm` shows generated code; `sable check --json` gives machine-readable diagnostics.
+
+## OS and network built-ins (blocking, single-threaded; no async yet)
+`substr index_of starts_with char_at is_int parse_int read_file env tcp_listen tcp_accept tcp_read tcp_write tcp_close`.
+`tcp_read` returns at most 64 KiB per call; `read_file` returns "" on failure and reads at most 64 MiB. See `examples/http_server.sb`.

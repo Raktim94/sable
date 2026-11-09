@@ -48,9 +48,15 @@ static size_t msp = 0, mcap = 0;
 extern void *sable_fn_main(void);
 extern int64_t sable_main_fallible;
 
+typedef struct Dbg { struct Dbg *prev; const char *name; int64_t line; } Dbg;
+Dbg *sable_dbg_top = 0;            /* call stack, maintained only by `-g` builds */
+extern const char *sable_dbg_file;
+
 static void die(int code, const char *msg) {
     fflush(stdout);
     fprintf(stderr, "panic: %s\n", msg);
+    for (Dbg *d = sable_dbg_top; d; d = d->prev)
+        fprintf(stderr, "  at %s (%s:%" PRId64 ")\n", d->name, sable_dbg_file, d->line);
     exit(code);
 }
 void sable_panic_overflow(void) { die(101, "integer overflow"); }

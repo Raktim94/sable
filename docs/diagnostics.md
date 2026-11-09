@@ -28,3 +28,7 @@ No automatic fix is emitted yet (`help` is advice, not a patch).
 | E0250 | syntax | `break`/`continue` outside loop |
 | E0270 | type | indexing a non-array or optional array |
 | E0271 | type | `for` over something that is not an array or range |
+| E0280 / E0283 | type | `?` on a non-result / in a function that does not return a result |
+| E0281 | type | `else name` binding on something that is not a `T!` |
+| E0282 | type | unused `T!` value (errors must be handled) |
+| E0284 | type | nested results `T!!` |

@@ -2,6 +2,9 @@ package compiler_test
 
 import (
 	"bytes"
+	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/raktim94/sable/internal/compiler"
 )
@@ -121,5 +125,125 @@ func TestDeterministicOutput(t *testing.T) {
 	b, _ := compiler.EmitAsm("x", string(src))
 	if a != b || a == "" {
 		t.Fatal("assembly output is not deterministic")
+	}
+}
+
+// TestHTTPServer runs the example HTTP server and talks to it over a real socket.
+func TestHTTPServer(t *testing.T) {
+	exe := build(t, "../../examples/http_server.sb")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), "PORT="+strconv.Itoa(port), "SABLE_MAX_REQUESTS=4", "SABLE_GC_STRESS=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	get := func(path string) (int, string) {
+		var conn net.Conn
+		for i := 0; i < 100; i++ {
+			conn, err = net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+			if err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\n\r\n", path)
+		b, _ := io.ReadAll(conn)
+		resp := string(b)
+		code, _ := strconv.Atoi(strings.Fields(resp)[1])
+		return code, resp[strings.Index(resp, "\r\n\r\n")+4:]
+	}
+	for _, c := range []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/", 200, "hello from sable\n"},
+		{"/fib/20", 200, "6765\n"},
+		{"/fib/abc", 400, "n must be an integer 0..35\n"},
+		{"/nope", 404, "not found\n"},
+	} {
+		code, body := get(c.path)
+		if code != c.code || body != c.body {
+			t.Errorf("GET %s = %d %q, want %d %q", c.path, code, body, c.code, c.body)
+		}
+	}
+	cmd.Wait()
+}
+
+// TestHardenedBinary checks the produced executable carries the security flags.
+func TestHardenedBinary(t *testing.T) {
+	exe := build(t, "../../examples/hello.sb")
+	out, err := exec.Command("readelf", "-lW", "-d", exe).CombinedOutput()
+	if err != nil {
+		t.Skip("readelf unavailable")
+	}
+	s := string(out)
+	for _, want := range []string{"GNU_RELRO", "BIND_NOW", "DYNAMIC"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %s in readelf output", want)
+		}
+	}
+	if m := regexp.MustCompile(`GNU_STACK.*\s(RWE?)\s`).FindString(s); strings.Contains(m, "RWE") {
+		t.Errorf("executable stack: %s", m)
+	}
+}
+
+func buildOpts(t *testing.T, path string, o compiler.Options) string {
+	t.Helper()
+	src, _ := os.ReadFile(path)
+	out := filepath.Join(t.TempDir(), "prog")
+	ds, err := compiler.BuildOpts(path, string(src), out, "", o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ds.HasErrors() {
+		t.Fatal("compile errors")
+	}
+	return out
+}
+
+// TestDebugTrace checks that -g builds print an exact stack trace on panic.
+func TestDebugTrace(t *testing.T) {
+	exe := buildOpts(t, "../../tests/debug/trace_overflow.sb", compiler.Options{Debug: true})
+	cmd := exec.Command(exe)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	ee, ok := err.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 101 {
+		t.Fatalf("want exit 101, got %v", err)
+	}
+	want := "panic: integer overflow\n  at inner (trace_overflow.sb:3)\n  at middle (trace_overflow.sb:6)\n  at main (trace_overflow.sb:10)\n"
+	if stderr.String() != want {
+		t.Fatalf("trace mismatch\ngot:\n%s\nwant:\n%s", stderr.String(), want)
+	}
+}
+
+// TestProgramsDebugBuild: debug instrumentation must not change behaviour.
+func TestProgramsDebugBuild(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join(progDir, "*.sb"))
+	for _, f := range files {
+		name := strings.TrimSuffix(filepath.Base(f), ".sb")
+		t.Run(name, func(t *testing.T) {
+			want, _ := os.ReadFile(strings.TrimSuffix(f, ".sb") + ".out")
+			wantCode := 0
+			if b, err := os.ReadFile(strings.TrimSuffix(f, ".sb") + ".exit"); err == nil {
+				wantCode, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			}
+			got, code := run(t, buildOpts(t, f, compiler.Options{Debug: true}))
+			if got != string(want) || code != wantCode {
+				t.Fatalf("debug build differs: exit=%d want %d\n%s", code, wantCode, got)
+			}
+		})
 	}
 }

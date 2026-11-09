@@ -61,6 +61,9 @@ go test ./...                            # full test suite
 |---|---|
 | Types | `Int` (64-bit), `Bool`, `String`, user `struct`s, `enum`s with payloads, `T?` optionals (for reference types) |
 | Sugar | `for` over ranges/arrays, `while let`, tail-expression returns, `+=` `-=` `*=`, growable bounds-checked arrays `[T]` with `push`/`len`/indexing |
+| Errors | `T!` results, `fail`, `?` with automatic traces, `if let v = f() { } else e { }`; ignoring an error is a compile error |
+| Debugging | `sable run -g` prints a full stack trace with file:line on any panic |
+| Security | hardened binaries (stack protector, FORTIFY, PIE, RELRO, NX), bounds-checked everything, size-limited I/O |
 | Matching | exhaustive statement-form `match` on enums, checked at compile time |
 | Safety | No nulls outside `T?`; `if let` to unwrap; immutable `let` by default, `var` to mutate; fields immutable unless `var` |
 | Arithmetic | Overflow and division by zero **panic** (exit 101) rather than wrapping silently |
@@ -95,7 +98,7 @@ Useful runtime switches: `SABLE_GC_STATS=1` (summary on exit), `SABLE_GC_THRESHO
 | x86-64 native backend | Working, **naive** | ~3.1x slower than `gcc -O2` on recursive `fib(40)` (0.66 s vs 0.21 s; Go: 0.46 s). One microbenchmark only. |
 | Garbage collector | Working | Single-threaded, stop-the-world, non-generational |
 | ARM64 | Not started | Needs a target-neutral IR first |
-| `Result`/`?`, match expressions, arrays, generics, modules | Not started | Next language milestones |
+| Generics, modules, match expressions, error kinds | Not started | Next language milestones |
 | `using` deterministic cleanup | Not started | |
 | Threads, scheduler, structured concurrency | Design only | [docs/concurrency-memory-model.md](docs/concurrency-memory-model.md) |
 | HTTP, JSON, databases | Not started | |

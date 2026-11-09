@@ -1,0 +1,11 @@
+fn inner(x: Int) -> Int {
+    var big = 9223372036854775807
+    return big + x
+}
+fn middle(x: Int) -> Int {
+    return inner(x) + 1
+}
+fn main() {
+    println("start")
+    println(middle(5))
+}

@@ -7,6 +7,10 @@
 | JSON diagnostics | yes | schema check in tests | any | no auto-fix |
 | x86-64 codegen | yes, naive | 11 programs, deterministic asm | Linux x86-64 | ~3.1x slower than gcc -O2 on fib |
 | GC (mark-sweep, precise) | yes | all programs also under GC-stress | Linux x86-64 | single-threaded, non-generational |
+| Errors: `T!`, `fail`, `?`, traces, unused-result check | yes | 3 programs + 5 error cases | any | no error kinds/matching by type yet |
+| Debug mode (`-g`) stack traces | yes | exact-trace test, all programs re-run | Linux x86-64 | line granularity = statement; no debugger/DWARF yet |
+| HTTP server example (blocking TCP) | yes | real-socket test under GC stress | Linux | one connection at a time, no TLS, no timeouts |
+| Hardened binaries | yes | readelf test | Linux x86-64 | runtime itself unaudited |
 | Deterministic cleanup (`using`) | no | - | - | planned |
 | Threads/scheduler, collections, files, net | no | - | - | Phase 3 |
 | HTTP/JSON/DB, tensors, GPU, FFI | no | - | - | Phases 4-6 |
