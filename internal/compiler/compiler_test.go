@@ -869,6 +869,43 @@ func TestSelfHostedLexer(t *testing.T) {
 	t.Logf("%d files lexed identically by the Go and the Sable lexer", checked)
 }
 
+// TestSelfHostedParser: the parser written in Sable (selfhost/parser.sb) must build the same syntax tree as the
+// Go parser on every valid Sable source file in the repository (compared as s-expressions, one declaration per line).
+func TestSelfHostedParser(t *testing.T) {
+	exe := build(t, "../../selfhost/parser.sb")
+	var files []string
+	for _, pat := range []string{"../../tests/programs/*.sb", "../../examples/*.sb", "std/*.sb", "rt/*.sb", "../../selfhost/*.sb", "../../tests/errors/*.sb"} {
+		m, _ := filepath.Glob(pat)
+		files = append(files, m...)
+	}
+	checked := 0
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		want, ok := compiler.DumpAST(string(b))
+		if !ok {
+			continue // files with syntax errors are the Go parser's business (it recovers and reports them)
+		}
+		out, err := exec.Command(exe, f).Output()
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if string(out) != want {
+			wl, gl := strings.Split(want, "\n"), strings.Split(string(out), "\n")
+			for i := 0; i < len(wl) && i < len(gl); i++ {
+				if wl[i] != gl[i] {
+					t.Fatalf("%s: declaration %d differs\n  go:    %s\n  sable: %s", f, i, wl[i], gl[i])
+				}
+			}
+			t.Fatalf("%s: declaration counts differ (go %d, sable %d)", f, len(wl), len(gl))
+		}
+		checked++
+	}
+	if checked < 80 {
+		t.Fatalf("only %d files compared", checked)
+	}
+	t.Logf("%d files parsed identically by the Go and the Sable parser", checked)
+}
+
 // TestWorkerRestarted: a request that crashes a worker (panic in the handler) must not take the service down;
 // the supervisor starts a replacement worker.
 func TestWorkerRestarted(t *testing.T) {

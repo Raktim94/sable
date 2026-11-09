@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+Self-hosting stage 2: `selfhost/parser.sb` is a Sable parser producing the same syntax tree as the Go parser on every valid repo source (`TestSelfHostedParser`). The lexer library moved to `selfhost/lex.sb`.
+
 ## 0.2.0 (2026-11-09) - "usable" round
 Language: closures (capture `let` by value), `if` / `if let` / `match` as expressions, literal match patterns, method-call syntax
 (`xs.map(f)`), char literals, raw strings, struct shorthand, `for i, x in xs`, string ordering, string constants, `/=` `%=`.

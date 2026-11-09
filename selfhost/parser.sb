@@ -1,0 +1,1078 @@
+// Sable parser written in Sable (stage 2 of self-hosting). Mirrors internal/compiler/parser.go for valid programs
+// (error recovery is left to the Go parser for now: the first syntax error aborts). The tree is a generic Node
+// (kind, text, kids); `main` prints it as an s-expression, one top-level declaration per line, in the same format as
+// compiler.DumpAST, so the two parsers can be compared on every source file in the repository.
+import "lex.sb"
+
+struct Node {
+    kind: String
+    var text: String
+    kids: [Node]
+}
+
+struct Parser {
+    toks: [Tok]
+    src: String
+    var p: Int
+    var split: Bool
+    var nostruct: Bool
+}
+
+fn mk(kind: String, text: String) -> Node = Node { kind: kind, text: text, kids: [] }
+
+fn mk1(kind: String, text: String, a: Node) -> Node {
+    let n = mk(kind, text)
+    n.kids.push(a)
+    n
+}
+
+fn mk2(kind: String, text: String, a: Node, b: Node) -> Node {
+    let n = mk(kind, text)
+    n.kids.push(a)
+    n.kids.push(b)
+    n
+}
+
+// ---- token access ----
+
+fn kind(ps: Parser) -> String {
+    if ps.split {
+        return "GT"
+    }
+    ps.toks[ps.p].kind
+}
+
+fn kind_ahead(ps: Parser, k: Int) -> String {
+    if ps.p + k < ps.toks.len() {
+        return ps.toks[ps.p + k].kind
+    }
+    "EOF"
+}
+
+fn tok_text(ps: Parser, t: Tok) -> String = substr(ps.src, t.off, t.end - t.off)
+
+fn advance(ps: Parser) -> Tok {
+    let t = ps.toks[ps.p]
+    if t.kind != "EOF" {
+        ps.p += 1
+    }
+    ps.split = false
+    t
+}
+
+fn skip_semis(ps: Parser) {
+    while kind(ps) == "SEMI" {
+        advance(ps)
+    }
+}
+
+fn describe(ps: Parser) -> String {
+    let t = ps.toks[ps.p]
+    match t.kind {
+        "EOF" => "end of file"
+        "SEMI" => "end of line"
+        _ => "`${tok_text(ps, t)}`"
+    }
+}
+
+fn syntax_error(ps: Parser, msg: String) -> String {
+    let t = ps.toks[ps.p]
+    "${t.line}:${t.col}: ${msg}"
+}
+
+fn expect(ps: Parser, k: String, what: String) -> Tok! {
+    if kind(ps) != k {
+        return fail(syntax_error(ps, "expected ${what}, found ${describe(ps)}"))
+    }
+    advance(ps)
+}
+
+// ---- literals ----
+
+fn utf8_decode(s: String, i: Int) -> Int {
+    let b0 = char_at(s, i)
+    if b0 >= 240 {
+        return ((b0 & 7) << 18) | ((char_at(s, i + 1) & 63) << 12) | ((char_at(s, i + 2) & 63) << 6) | (char_at(s, i + 3) & 63)
+    }
+    if b0 >= 224 {
+        return ((b0 & 15) << 12) | ((char_at(s, i + 1) & 63) << 6) | (char_at(s, i + 2) & 63)
+    }
+    if b0 >= 192 {
+        return ((b0 & 31) << 6) | (char_at(s, i + 1) & 63)
+    }
+    b0
+}
+
+fn hex_val(c: Int) -> Int {
+    if c >= '0' && c <= '9' {
+        return c - '0'
+    }
+    (c | 32) - 'a' + 10
+}
+
+// int_value is the value of an INT token: a decimal or 0x number (underscores allowed) or a character literal.
+fn int_value(raw: String) -> Int {
+    if char_at(raw, 0) == '\'' {
+        if char_at(raw, 1) == '\\' {
+            let e = char_at(raw, 2)
+            match e {
+                'n' => return 10
+                't' => return 9
+                'r' => return 13
+                '0' => return 0
+                _ => return e
+            }
+        }
+        return utf8_decode(raw, 1)
+    }
+    var v = 0
+    var i = 0
+    var base = 10
+    if len(raw) > 2 && char_at(raw, 0) == '0' && (char_at(raw, 1) | 32) == 'x' {
+        base = 16
+        i = 2
+    }
+    while i < len(raw) {
+        let c = char_at(raw, i)
+        if c != '_' {
+            v = v * base + hex_val(c)
+        }
+        i += 1
+    }
+    v
+}
+
+// escape_byte is the byte an escape sequence `\e` stands for inside a string.
+fn escape_byte(e: Int) -> Int {
+    match e {
+        'n' => 10
+        'r' => 13
+        't' => 9
+        '0' => 0
+        _ => e
+    }
+}
+
+// decode_string is the value of a STRING token (escapes decoded, or the inside of a raw `string`).
+fn decode_string(raw: String) -> String {
+    if char_at(raw, 0) == '`' {
+        return substr(raw, 1, len(raw) - 2)
+    }
+    let out: [Int] = []
+    var i = 1
+    while i < len(raw) {
+        let c = char_at(raw, i)
+        i += 1
+        if c == '"' {
+            break
+        }
+        if c == '\\' && i < len(raw) {
+            out.push(escape_byte(char_at(raw, i)))
+            i += 1
+        } else {
+            out.push(c)
+        }
+    }
+    string_from_bytes(out)
+}
+
+fn float_text(raw: String) -> String {
+    let out: [Int] = []
+    for i in 0..len(raw) {
+        if char_at(raw, i) != '_' {
+            out.push(char_at(raw, i))
+        }
+    }
+    string_from_bytes(out)
+}
+
+// ---- types ----
+
+fn close_angle(ps: Parser) -> Unit! {
+    let k = kind(ps)
+    if k == "GT" {
+        advance(ps)
+    } else if k == "SHR" {
+        ps.split = true
+    } else {
+        return fail(syntax_error(ps, "expected `>`, found ${describe(ps)}"))
+    }
+}
+
+fn parse_type(ps: Parser) -> Node! {
+    var t = mk("Ty", "")
+    let k = kind(ps)
+    if k == "KW_FN" {
+        advance(ps)
+        expect(ps, "LPAREN", "`(`")?
+        let params = mk("Ps", "")
+        while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
+            params.kids.push(parse_type(ps)?)
+            if kind(ps) == "COMMA" {
+                advance(ps)
+            } else {
+                break
+            }
+        }
+        expect(ps, "RPAREN", "`)`")?
+        var ret = mk("None", "")
+        if kind(ps) == "ARROW" {
+            advance(ps)
+            ret = parse_type(ps)?
+        }
+        t = mk2("FnTy", "", params, ret)
+    } else if k == "LBRACE" {
+        advance(ps)
+        let key = parse_type(ps)?
+        expect(ps, "COLON", "`:` in map type")?
+        let val = parse_type(ps)?
+        expect(ps, "RBRACE", "`}`")?
+        t = mk2("MapTy", "", key, val)
+    } else if k == "LBRACKET" {
+        advance(ps)
+        let el = parse_type(ps)?
+        expect(ps, "RBRACKET", "`]`")?
+        t = mk1("Arr", "", el)
+    } else {
+        let name = expect(ps, "IDENT", "a type name")?
+        t = mk("Ty", tok_text(ps, name))
+        if kind(ps) == "LT" {
+            advance(ps)
+            while kind(ps) != "GT" && kind(ps) != "SHR" && kind(ps) != "EOF" {
+                t.kids.push(parse_type(ps)?)
+                if kind(ps) == "COMMA" {
+                    advance(ps)
+                } else {
+                    break
+                }
+            }
+            close_angle(ps)?
+        }
+    }
+    if kind(ps) == "QUESTION" {
+        advance(ps)
+        t = mk1("Opt", "", t)
+    } else if kind(ps) == "BANG" {
+        advance(ps)
+        t = mk1("Bang", "", t)
+    }
+    t
+}
+
+fn parse_tparams(ps: Parser) -> Node! {
+    let tps = mk("TPs", "")
+    if kind(ps) != "LT" {
+        return tps
+    }
+    advance(ps)
+    while kind(ps) != "GT" && kind(ps) != "EOF" {
+        let n = expect(ps, "IDENT", "a type parameter name")?
+        tps.kids.push(mk("TP", tok_text(ps, n)))
+        if kind(ps) == "COMMA" {
+            advance(ps)
+        } else {
+            break
+        }
+    }
+    expect(ps, "GT", "`>`")?
+    tps
+}
+
+// ---- declarations ----
+
+fn parse_struct(ps: Parser) -> Node! {
+    advance(ps)
+    let name = expect(ps, "IDENT", "a struct name")?
+    let sd = mk("Struct", tok_text(ps, name))
+    sd.kids.push(parse_tparams(ps)?)
+    expect(ps, "LBRACE", "`{`")?
+    while true {
+        skip_semis(ps)
+        if kind(ps) == "RBRACE" || kind(ps) == "EOF" {
+            break
+        }
+        var fk = "Field"
+        if kind(ps) == "KW_VAR" {
+            fk = "VarField"
+            advance(ps)
+        }
+        let n = expect(ps, "IDENT", "a field name")?
+        expect(ps, "COLON", "`:` after field name")?
+        let ty = parse_type(ps)?
+        sd.kids.push(mk1(fk, tok_text(ps, n), ty))
+        if kind(ps) == "COMMA" || kind(ps) == "SEMI" {
+            advance(ps)
+        }
+    }
+    expect(ps, "RBRACE", "`}`")?
+    sd
+}
+
+fn parse_enum(ps: Parser) -> Node! {
+    advance(ps)
+    let name = expect(ps, "IDENT", "an enum name")?
+    let ed = mk("Enum", tok_text(ps, name))
+    ed.kids.push(parse_tparams(ps)?)
+    expect(ps, "LBRACE", "`{`")?
+    while true {
+        skip_semis(ps)
+        if kind(ps) == "RBRACE" || kind(ps) == "EOF" {
+            break
+        }
+        let vn = expect(ps, "IDENT", "a variant name")?
+        let v = mk("Variant", tok_text(ps, vn))
+        if kind(ps) == "LPAREN" {
+            advance(ps)
+            while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
+                v.kids.push(parse_type(ps)?)
+                if kind(ps) == "COMMA" {
+                    advance(ps)
+                } else {
+                    break
+                }
+            }
+            expect(ps, "RPAREN", "`)`")?
+        }
+        ed.kids.push(v)
+        if kind(ps) == "COMMA" || kind(ps) == "SEMI" {
+            advance(ps)
+        }
+    }
+    expect(ps, "RBRACE", "`}`")?
+    ed
+}
+
+fn parse_func(ps: Parser) -> Node! {
+    advance(ps)
+    let name = expect(ps, "IDENT", "a function name")?
+    let fn_ = mk("Fn", tok_text(ps, name))
+    fn_.kids.push(parse_tparams(ps)?)
+    expect(ps, "LPAREN", "`(`")?
+    let params = mk("Params", "")
+    while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
+        let pn = expect(ps, "IDENT", "a parameter name")?
+        expect(ps, "COLON", "`:` after parameter name")?
+        let ty = parse_type(ps)?
+        params.kids.push(mk1("Param", tok_text(ps, pn), ty))
+        if kind(ps) == "COMMA" {
+            advance(ps)
+        } else {
+            break
+        }
+    }
+    expect(ps, "RPAREN", "`)`")?
+    fn_.kids.push(params)
+    if kind(ps) == "ARROW" {
+        advance(ps)
+        fn_.kids.push(parse_type(ps)?)
+    } else {
+        fn_.kids.push(mk("None", ""))
+    }
+    if kind(ps) == "ASSIGN" {
+        advance(ps)
+        let x = parse_expr(ps)?
+        fn_.kids.push(mk1("Block", "", mk1("ExprStmt", "", x)))
+    } else {
+        fn_.kids.push(parse_block(ps)?)
+    }
+    fn_
+}
+
+// ---- statements ----
+
+fn parse_block(ps: Parser) -> Node! {
+    expect(ps, "LBRACE", "`{`")?
+    let b = mk("Block", "")
+    let saved = ps.nostruct
+    ps.nostruct = false
+    while true {
+        skip_semis(ps)
+        if kind(ps) == "RBRACE" || kind(ps) == "EOF" {
+            break
+        }
+        b.kids.push(parse_stmt(ps)?)
+        if kind(ps) == "SEMI" {
+            advance(ps)
+        } else if kind(ps) != "RBRACE" && kind(ps) != "EOF" {
+            return fail(syntax_error(ps, "expected end of statement, found ${describe(ps)}"))
+        }
+    }
+    expect(ps, "RBRACE", "`}`")?
+    ps.nostruct = saved
+    b
+}
+
+fn compound_op(k: String) -> String {
+    match k {
+        "PLUSEQ" => "PLUS"
+        "MINUSEQ" => "MINUS"
+        "STAREQ" => "STAR"
+        "SLASHEQ" => "SLASH"
+        "PERCENTEQ" => "PERCENT"
+        _ => ""
+    }
+}
+
+// pure_target: evaluating x twice has no side effects, so `x op= e` may be rewritten as `x = x op e`.
+fn pure_target(x: Node) -> Bool {
+    match x.kind {
+        "Ident" | "IntLit" | "StrLit" | "BoolLit" | "FloatLit" => true
+        "FieldExpr" | "Unary" => pure_target(x.kids[0])
+        "IndexExpr" | "Binary" => pure_target(x.kids[0]) && pure_target(x.kids[1])
+        _ => false
+    }
+}
+
+fn parse_let(ps: Parser) -> Node! {
+    let kw = advance(ps)
+    let n = expect(ps, "IDENT", "a variable name")?
+    var ty = mk("None", "")
+    if kind(ps) == "COLON" {
+        advance(ps)
+        ty = parse_type(ps)?
+    }
+    expect(ps, "ASSIGN", "`=` (variables must be initialised)")?
+    let init = parse_expr(ps)?
+    let k = if kw.kind == "KW_VAR" { "Var" } else { "Let" }
+    let ls = mk(k, tok_text(ps, n))
+    ls.kids.push(ty)
+    ls.kids.push(init)
+    ls
+}
+
+fn parse_if(ps: Parser) -> Node! {
+    advance(ps)
+    let is_ = mk("If", "")
+    if kind(ps) == "KW_LET" {
+        advance(ps)
+        let n = expect(ps, "IDENT", "a binding name")?
+        is_.text = tok_text(ps, n)
+        expect(ps, "ASSIGN", "`=`")?
+    }
+    ps.nostruct = true
+    let cond = parse_expr(ps)?
+    ps.nostruct = false
+    is_.kids.push(cond)
+    is_.kids.push(parse_block(ps)?)
+    var els = mk("None", "")
+    var else_bind = mk("Name", "")
+    if kind(ps) == "KW_ELSE" {
+        advance(ps)
+        if kind(ps) == "KW_IF" {
+            els = parse_if(ps)?
+        } else {
+            if kind(ps) == "IDENT" {
+                let b = advance(ps)
+                else_bind = mk("Name", tok_text(ps, b))
+            }
+            els = parse_block(ps)?
+        }
+    }
+    is_.kids.push(els)
+    is_.kids.push(else_bind)
+    is_
+}
+
+fn parse_stmt(ps: Parser) -> Node! {
+    let t = ps.toks[ps.p]
+    let k = kind(ps)
+    if k == "KW_LET" || k == "KW_VAR" {
+        return parse_let(ps)
+    }
+    if k == "KW_RETURN" {
+        advance(ps)
+        let r = mk("Return", "")
+        if kind(ps) != "SEMI" && kind(ps) != "RBRACE" {
+            r.kids.push(parse_expr(ps)?)
+        } else {
+            r.kids.push(mk("None", ""))
+        }
+        return r
+    }
+    if k == "KW_IF" {
+        return parse_if(ps)
+    }
+    if k == "KW_WHILE" {
+        advance(ps)
+        let w = mk("While", "")
+        if kind(ps) == "KW_LET" {
+            advance(ps)
+            let n = expect(ps, "IDENT", "a binding name")?
+            w.text = tok_text(ps, n)
+            expect(ps, "ASSIGN", "`=`")?
+        }
+        ps.nostruct = true
+        let cond = parse_expr(ps)?
+        ps.nostruct = false
+        w.kids.push(cond)
+        w.kids.push(parse_block(ps)?)
+        return w
+    }
+    if k == "KW_FOR" {
+        advance(ps)
+        let v = expect(ps, "IDENT", "a loop variable name")?
+        var var_name = tok_text(ps, v)
+        var idx = mk("None", "")
+        if kind(ps) == "COMMA" {
+            advance(ps)
+            let v2 = expect(ps, "IDENT", "the element variable name")?
+            idx = mk("Name", var_name)
+            var_name = tok_text(ps, v2)
+        }
+        expect(ps, "KW_IN", "`in`")?
+        ps.nostruct = true
+        let first = parse_expr(ps)?
+        let f = mk("For", var_name)
+        f.kids.push(idx)
+        if kind(ps) == "DOTDOT" {
+            advance(ps)
+            let hi = parse_expr(ps)?
+            f.kids.push(mk2("Range", "", first, hi))
+        } else {
+            f.kids.push(mk1("Iter", "", first))
+        }
+        ps.nostruct = false
+        f.kids.push(parse_block(ps)?)
+        return f
+    }
+    if k == "KW_BREAK" {
+        advance(ps)
+        return mk("Break", "")
+    }
+    if k == "KW_CONTINUE" {
+        advance(ps)
+        return mk("Continue", "")
+    }
+    if k == "LBRACE" {
+        return parse_block(ps)
+    }
+    if k == "KW_MATCH" {
+        return parse_match(ps)
+    }
+    let x = parse_expr(ps)?
+    let op = compound_op(kind(ps))
+    if len(op) > 0 {
+        let op_tok = ps.toks[ps.p]
+        advance(ps)
+        let v = parse_expr(ps)?
+        if !pure_target(x) {
+            return fail("${op_tok.line}:${op_tok.col}: left side of a compound assignment must be a variable, field or simple index (it is evaluated once)")
+        }
+        return mk2("Assign", "", x, mk2("Binary", op, x, v))
+    }
+    if kind(ps) == "ASSIGN" {
+        advance(ps)
+        let v = parse_expr(ps)?
+        return mk2("Assign", "", x, v)
+    }
+    mk1("ExprStmt", "", x)
+}
+
+// ---- expressions ----
+
+fn prec(k: String) -> Int {
+    match k {
+        "OROR" => 1
+        "ANDAND" => 2
+        "EQ" | "NE" => 3
+        "LT" | "LE" | "GT" | "GE" => 4
+        "PLUS" | "MINUS" | "PIPE" | "CARET" => 5
+        "STAR" | "SLASH" | "PERCENT" | "AMP" | "SHL" | "SHR" => 6
+        _ => 0
+    }
+}
+
+fn parse_expr(ps: Parser) -> Node! = parse_bin(ps, 1)
+
+fn parse_bin(ps: Parser, minp: Int) -> Node! {
+    var l = parse_unary(ps)?
+    while true {
+        let k = kind(ps)
+        let pr = prec(k)
+        if pr == 0 || pr < minp {
+            return l
+        }
+        advance(ps)
+        let r = parse_bin(ps, pr + 1)?
+        l = mk2("Binary", k, l, r)
+    }
+    l
+}
+
+fn parse_unary(ps: Parser) -> Node! {
+    let k = kind(ps)
+    if k == "MINUS" || k == "BANG" {
+        advance(ps)
+        let x = parse_unary(ps)?
+        return mk1("Unary", k, x)
+    }
+    parse_postfix(ps)
+}
+
+fn parse_args(ps: Parser, close: String) -> [Node]! {
+    let saved = ps.nostruct
+    ps.nostruct = false
+    let args: [Node] = []
+    while kind(ps) != close && kind(ps) != "EOF" {
+        args.push(parse_expr(ps)?)
+        if kind(ps) == "COMMA" {
+            advance(ps)
+        } else {
+            break
+        }
+    }
+    ps.nostruct = saved
+    expect(ps, close, "`)`")?
+    args
+}
+
+fn parse_postfix(ps: Parser) -> Node! {
+    var x = parse_primary(ps)?
+    while kind(ps) == "DOT" || kind(ps) == "LBRACKET" || kind(ps) == "QUESTION" || kind(ps) == "LPAREN" {
+        let k = kind(ps)
+        advance(ps)
+        if k == "LPAREN" {
+            let args = parse_args(ps, "RPAREN")?
+            let c = mk1("CallValue", "", x)
+            for a in args {
+                c.kids.push(a)
+            }
+            x = c
+        } else if k == "QUESTION" {
+            x = mk1("Try", "", x)
+        } else if k == "LBRACKET" {
+            let saved = ps.nostruct
+            ps.nostruct = false
+            let idx = parse_expr(ps)?
+            ps.nostruct = saved
+            expect(ps, "RBRACKET", "`]`")?
+            x = mk2("IndexExpr", "", x, idx)
+        } else {
+            let n = expect(ps, "IDENT", "a field name")?
+            x = mk1("FieldExpr", tok_text(ps, n), x)
+        }
+    }
+    x
+}
+
+fn parse_if_expr(ps: Parser) -> Node! {
+    let tok = ps.toks[ps.p]
+    let is_ = parse_if(ps)?
+    var cur = is_
+    while true {
+        let els = cur.kids[2]
+        if els.kind == "None" {
+            return fail("${tok.line}:${tok.col}: an `if` used as a value needs an `else` branch")
+        }
+        if els.kind == "If" {
+            cur = els
+        } else {
+            break
+        }
+    }
+    mk1("IfExpr", "", is_)
+}
+
+fn parse_lambda(ps: Parser) -> Node! {
+    advance(ps)
+    let lam = mk("Lambda", "block")
+    expect(ps, "LPAREN", "`(`")?
+    let params = mk("Params", "")
+    while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
+        let pn = expect(ps, "IDENT", "a parameter name")?
+        var ty = mk("None", "")
+        if kind(ps) == "COLON" {
+            advance(ps)
+            ty = parse_type(ps)?
+        }
+        params.kids.push(mk1("Param", tok_text(ps, pn), ty))
+        if kind(ps) == "COMMA" {
+            advance(ps)
+        } else {
+            break
+        }
+    }
+    expect(ps, "RPAREN", "`)`")?
+    lam.kids.push(params)
+    if kind(ps) == "ARROW" {
+        advance(ps)
+        lam.kids.push(parse_type(ps)?)
+    } else {
+        lam.kids.push(mk("None", ""))
+    }
+    if kind(ps) == "ASSIGN" {
+        advance(ps)
+        let saved = ps.nostruct
+        ps.nostruct = false
+        let x = parse_expr(ps)?
+        ps.nostruct = saved
+        lam.text = "expr"
+        lam.kids.push(mk1("Block", "", mk1("ExprStmt", "", x)))
+    } else {
+        lam.kids.push(parse_block(ps)?)
+    }
+    lam
+}
+
+// parse_interp splits an interpolated string token into literal and `${expression}` parts.
+fn parse_interp(ps: Parser, t: Tok) -> Node! {
+    let raw = tok_text(ps, t)
+    let ie = mk("Interp", "")
+    var lit: [Int] = []
+    var i = 1
+    while i < len(raw) {
+        let c = char_at(raw, i)
+        i += 1
+        if c == '"' {
+            break
+        }
+        if c == '$' && i < len(raw) && char_at(raw, i) == '{' {
+            i += 1
+            let start = i
+            var depth = 1
+            while i < len(raw) {
+                if char_at(raw, i) == '{' {
+                    depth += 1
+                } else if char_at(raw, i) == '}' {
+                    depth -= 1
+                    if depth == 0 {
+                        break
+                    }
+                }
+                i += 1
+            }
+            if lit.len() > 0 {
+                ie.kids.push(mk("StrLit", string_from_bytes(lit)))
+                lit = []
+            }
+            let sub_src = substr(raw, start, i - start)
+            let sp = Parser { toks: lex(sub_src), src: sub_src, p: 0, split: false, nostruct: false }
+            let x = parse_expr(sp)?
+            skip_semis(sp)
+            if kind(sp) != "EOF" {
+                return fail(syntax_error(sp, "unexpected ${describe(sp)} in `\${...}`"))
+            }
+            ie.kids.push(x)
+            i += 1
+            continue
+        }
+        if c == '\\' && i < len(raw) {
+            lit.push(escape_byte(char_at(raw, i)))
+            i += 1
+        } else {
+            lit.push(c)
+        }
+    }
+    if lit.len() > 0 {
+        ie.kids.push(mk("StrLit", string_from_bytes(lit)))
+    }
+    ie
+}
+
+fn is_upper_start(name: String) -> Bool = len(name) > 0 && char_at(name, 0) >= 'A' && char_at(name, 0) <= 'Z'
+
+fn parse_primary(ps: Parser) -> Node! {
+    let t = ps.toks[ps.p]
+    let k = kind(ps)
+    match k {
+        "KW_FN" => return parse_lambda(ps)
+        "KW_IF" => return parse_if_expr(ps)
+        "KW_MATCH" => return mk1("MatchExpr", "", parse_match(ps)?)
+        "INT" => {
+            advance(ps)
+            return mk("IntLit", str(int_value(tok_text(ps, t))))
+        }
+        "FLOAT" => {
+            advance(ps)
+            return mk("FloatLit", float_text(tok_text(ps, t)))
+        }
+        "STRING" => {
+            advance(ps)
+            return mk("StrLit", decode_string(tok_text(ps, t)))
+        }
+        "INTERP" => {
+            advance(ps)
+            return parse_interp(ps, t)
+        }
+        "KW_TRUE" => {
+            advance(ps)
+            return mk("BoolLit", "true")
+        }
+        "KW_FALSE" => {
+            advance(ps)
+            return mk("BoolLit", "false")
+        }
+        "KW_NONE" => {
+            advance(ps)
+            return mk("NoneLit", "")
+        }
+        "LBRACE" => return parse_map_lit(ps)
+        "LBRACKET" => {
+            advance(ps)
+            let al = mk("ArrayLit", "")
+            let elems = parse_args(ps, "RBRACKET")?
+            for e in elems {
+                al.kids.push(e)
+            }
+            return al
+        }
+        "LPAREN" => {
+            advance(ps)
+            let saved = ps.nostruct
+            ps.nostruct = false
+            let x = parse_expr(ps)?
+            ps.nostruct = saved
+            expect(ps, "RPAREN", "`)`")?
+            return x
+        }
+        "IDENT" => {
+            advance(ps)
+            let name = tok_text(ps, t)
+            if kind(ps) == "LPAREN" {
+                advance(ps)
+                let args = parse_args(ps, "RPAREN")?
+                let c = mk("Call", name)
+                for a in args {
+                    c.kids.push(a)
+                }
+                return c
+            }
+            if kind(ps) == "LBRACE" && !ps.nostruct && is_upper_start(name) {
+                return parse_struct_lit(ps, name)
+            }
+            return mk("Ident", name)
+        }
+        _ => return fail(syntax_error(ps, "expected an expression, found ${describe(ps)}"))
+    }
+}
+
+fn parse_map_lit(ps: Parser) -> Node! {
+    advance(ps)
+    let ml = mk("MapLit", "")
+    let saved = ps.nostruct
+    ps.nostruct = false
+    while true {
+        skip_semis(ps)
+        if kind(ps) == "RBRACE" || kind(ps) == "EOF" {
+            break
+        }
+        let key = parse_expr(ps)?
+        expect(ps, "COLON", "`:` between key and value")?
+        let val = parse_expr(ps)?
+        ml.kids.push(key)
+        ml.kids.push(val)
+        if kind(ps) == "COMMA" || kind(ps) == "SEMI" {
+            advance(ps)
+        }
+    }
+    ps.nostruct = saved
+    expect(ps, "RBRACE", "`}`")?
+    ml
+}
+
+fn parse_struct_lit(ps: Parser, name: String) -> Node! {
+    advance(ps)
+    let sl = mk("StructLit", name)
+    let saved = ps.nostruct
+    ps.nostruct = false
+    while true {
+        skip_semis(ps)
+        if kind(ps) == "RBRACE" || kind(ps) == "EOF" {
+            break
+        }
+        let fname = expect(ps, "IDENT", "a field name")?
+        let fname_text = tok_text(ps, fname)
+        var v = mk("Ident", fname_text)
+        let k = kind(ps)
+        if !(k == "COMMA" || k == "SEMI" || k == "RBRACE") {
+            expect(ps, "COLON", "`:` after field name")?
+            v = parse_expr(ps)?
+        }
+        sl.kids.push(mk1("FieldInit", fname_text, v))
+        if kind(ps) == "COMMA" || kind(ps) == "SEMI" {
+            advance(ps)
+        }
+    }
+    ps.nostruct = saved
+    expect(ps, "RBRACE", "`}`")?
+    sl
+}
+
+// parse_pat_lit parses an Int, String or Bool literal pattern (negative ints allowed); None if the token is not one.
+fn parse_pat_lit(ps: Parser) -> Node {
+    let t = ps.toks[ps.p]
+    let k = kind(ps)
+    if k == "INT" {
+        advance(ps)
+        return mk("IntLit", str(int_value(tok_text(ps, t))))
+    }
+    if k == "MINUS" && kind_ahead(ps, 1) == "INT" {
+        advance(ps)
+        let n = advance(ps)
+        return mk("IntLit", str(0 - int_value(tok_text(ps, n))))
+    }
+    if k == "STRING" {
+        advance(ps)
+        return mk("StrLit", decode_string(tok_text(ps, t)))
+    }
+    if k == "KW_TRUE" {
+        advance(ps)
+        return mk("BoolLit", "true")
+    }
+    if k == "KW_FALSE" {
+        advance(ps)
+        return mk("BoolLit", "false")
+    }
+    mk("None", "")
+}
+
+fn parse_match(ps: Parser) -> Node! {
+    advance(ps)
+    ps.nostruct = true
+    let x = parse_expr(ps)?
+    ps.nostruct = false
+    expect(ps, "LBRACE", "`{`")?
+    let ms = mk1("Match", "", x)
+    while true {
+        skip_semis(ps)
+        if kind(ps) == "RBRACE" || kind(ps) == "EOF" {
+            break
+        }
+        let arm = mk("Arm", "")
+        let binds = mk("Binds", "")
+        let lits = mk("Lits", "")
+        let lit = parse_pat_lit(ps)
+        if lit.kind != "None" {
+            lits.kids.push(lit)
+            while kind(ps) == "PIPE" {
+                advance(ps)
+                let l2 = parse_pat_lit(ps)
+                if l2.kind == "None" {
+                    return fail(syntax_error(ps, "expected a literal pattern after `|`"))
+                }
+                lits.kids.push(l2)
+            }
+        } else {
+            let pn = expect(ps, "IDENT", "a variant name, a literal or `_`")?
+            arm.text = tok_text(ps, pn)
+            if kind(ps) == "LPAREN" {
+                advance(ps)
+                while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
+                    let b = expect(ps, "IDENT", "a binding name")?
+                    binds.kids.push(mk("Name", tok_text(ps, b)))
+                    if kind(ps) == "COMMA" {
+                        advance(ps)
+                    } else {
+                        break
+                    }
+                }
+                expect(ps, "RPAREN", "`)`")?
+            }
+        }
+        expect(ps, "FATARROW", "`=>`")?
+        arm.kids.push(binds)
+        arm.kids.push(lits)
+        let bk = kind(ps)
+        if bk == "LBRACE" {
+            arm.kids.push(parse_block(ps)?)
+        } else if bk == "KW_RETURN" || bk == "KW_BREAK" || bk == "KW_CONTINUE" {
+            arm.kids.push(mk1("Block", "", parse_stmt(ps)?))
+        } else {
+            arm.kids.push(mk1("Block", "", mk1("ExprStmt", "", parse_expr(ps)?)))
+        }
+        if kind(ps) == "COMMA" {
+            advance(ps)
+        }
+        ms.kids.push(arm)
+    }
+    expect(ps, "RBRACE", "`}`")?
+    ms
+}
+
+// ---- file ----
+
+fn parse_file(ps: Parser) -> Node! {
+    let f = mk("File", "")
+    while kind(ps) != "EOF" {
+        skip_semis(ps)
+        let k = kind(ps)
+        if k == "KW_FN" {
+            f.kids.push(parse_func(ps)?)
+        } else if k == "KW_STRUCT" {
+            f.kids.push(parse_struct(ps)?)
+        } else if k == "KW_ENUM" {
+            f.kids.push(parse_enum(ps)?)
+        } else if k == "KW_CONST" {
+            advance(ps)
+            let n = expect(ps, "IDENT", "a constant name")?
+            expect(ps, "ASSIGN", "`=`")?
+            f.kids.push(mk1("Const", tok_text(ps, n), parse_expr(ps)?))
+        } else if k == "KW_IMPORT" {
+            advance(ps)
+            let p = expect(ps, "STRING", "a quoted file path after `import`")?
+            f.kids.push(mk("Import", decode_string(tok_text(ps, p))))
+        } else if k != "EOF" {
+            return fail(syntax_error(ps, "expected `fn`, `struct`, `enum`, `const` or `import` at top level"))
+        }
+    }
+    f
+}
+
+// ---- dump ----
+
+fn esc(s: String) -> String {
+    let out: [Int] = []
+    for i in 0..len(s) {
+        let c = char_at(s, i)
+        if c == '\\' {
+            out.push('\\')
+            out.push('\\')
+        } else if c == '"' {
+            out.push('\\')
+            out.push('"')
+        } else if c == '\n' {
+            out.push('\\')
+            out.push('n')
+        } else if c == '\r' {
+            out.push('\\')
+            out.push('r')
+        } else if c == '\t' {
+            out.push('\\')
+            out.push('t')
+        } else if c == 0 {
+            out.push('\\')
+            out.push('0')
+        } else {
+            out.push(c)
+        }
+    }
+    string_from_bytes(out)
+}
+
+fn dump(n: Node) -> String {
+    let parts: [String] = []
+    if len(n.text) > 0 {
+        parts.push("(${n.kind} \"${esc(n.text)}\"")
+    } else {
+        parts.push("(${n.kind}")
+    }
+    for k in n.kids {
+        parts.push(dump(k))
+    }
+    join_strings(parts, " ") + ")"
+}
+
+fn main() -> Unit! {
+    let a = args()
+    if a.len() != 1 {
+        return fail("usage: parser file.sb")
+    }
+    let src = read_file(a[0])
+    let ps = Parser { toks: lex(src), src: src, p: 0, split: false, nostruct: false }
+    let f = parse_file(ps)?
+    let lines: [String] = []
+    for d in f.kids {
+        lines.push(dump(d))
+    }
+    print(join_strings(lines, "\n") + "\n")
+}

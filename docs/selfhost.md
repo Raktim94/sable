@@ -7,8 +7,8 @@ each component must match the Go one exactly (checked by tests) before it replac
 | Stage | Component | Go size | State |
 |---|---|---|---|
 | 1 | Lexer (`selfhost/lexer.sb`) | 450 lines | **done**: identical tokens, positions and automatic semicolons on all 135 repo sources (`TestSelfHostedLexer`) |
-| 2 | Parser + AST | 1,400 | next: needs enums for the AST (recursive enums work), then compare an AST dump against Go's |
-| 3 | Checker, generics, closures, inliner | 3,500 | after the parser; compare diagnostics (`tests/errors` already lists the expected codes) |
+| 2 | Parser + AST (`selfhost/parser.sb`) | 1,400 | **done for valid programs**: same syntax tree (s-expression dump) as the Go parser on all 136 error-free repo sources, including itself (`TestSelfHostedParser`). Still Go-only: error recovery and diagnostics with spans; the tree is a generic `Node` (kind, text, kids), a typed AST comes with the checker |
+| 3 | Checker, generics, closures, inliner | 3,500 | next; compare diagnostics (`tests/errors` already lists the expected codes) |
 | 4 | Code generator | 1,300 | compare emitted assembly text byte for byte |
 | 5 | Assembler + ELF writer | 900 | compare output binaries byte for byte |
 | 6 | Driver, formatter, test runner, LSP | 800 | last |
