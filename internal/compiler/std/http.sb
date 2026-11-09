@@ -56,42 +56,49 @@ fn url_decode(s: String) -> String {
     string_from_bytes(out)
 }
 
-// http_query returns the decoded value of a query parameter, or "" when absent.
+// http_query returns the decoded value of a query parameter, or "" when absent (linear time).
 fn http_query(req: String, key: String) -> String {
     let qs = http_query_string(req)
     let want = key + "="
     var pos = 0
     while pos <= len(qs) {
-        var end = index_of(substr(qs, pos, len(qs) - pos), "&")
-        if end < 0 { end = len(qs) - pos }
-        let pair = substr(qs, pos, end)
-        if starts_with(pair, want) {
-            return url_decode(substr(pair, len(want), len(pair) - len(want)))
+        var end = index_from(qs, "&", pos)
+        if end < 0 {
+            end = len(qs)
         }
-        pos += end + 1
+        if end - pos >= len(want) && substr(qs, pos, len(want)) == want {
+            return url_decode(substr(qs, pos + len(want), end - pos - len(want)))
+        }
+        pos = end + 1
     }
     ""
 }
 
-// http_header returns a header value (name matched case-insensitively), or "".
+// http_header returns a header value (name matched case-insensitively), or "" (linear time in the header size).
 fn http_header(req: String, name: String) -> String {
-    let head_end = index_of(req, "\r\n\r\n")
-    var head = req
-    if head_end >= 0 { head = substr(req, 0, head_end) }
+    var head_end = index_of(req, "\r\n\r\n")
+    if head_end < 0 {
+        head_end = len(req)
+    }
     let want = to_lower(name) + ":"
-    var pos = index_of(head, "\r\n")
-    while pos >= 0 && pos + 2 <= len(head) {
-        let rest = substr(head, pos + 2, len(head) - pos - 2)
-        var e = index_of(rest, "\r\n")
-        if e < 0 { e = len(rest) }
-        let line = substr(rest, 0, e)
-        if starts_with(to_lower(line), want) {
-            var v = substr(line, len(want), len(line) - len(want))
-            while len(v) > 0 && char_at(v, 0) == 32 { v = substr(v, 1, len(v) - 1) }
-            return v
+    var pos = index_of(req, "\r\n")
+    while pos >= 0 && pos + 2 <= head_end {
+        let start = pos + 2
+        var e = index_from(req, "\r\n", start)
+        if e < 0 || e > head_end {
+            e = head_end
         }
-        if e >= len(rest) { return "" }
-        pos += e + 2
+        if e - start >= len(want) && to_lower(substr(req, start, len(want))) == want {
+            var v = start + len(want)
+            while v < e && char_at(req, v) == 32 {
+                v += 1
+            }
+            return substr(req, v, e - v)
+        }
+        pos = e
+        if pos >= head_end {
+            break
+        }
     }
     ""
 }

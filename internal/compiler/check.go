@@ -57,6 +57,7 @@ var builtins = map[string]*builtin{
 	"random_hex":        {"random_hex", []Type{tyInt}, tyString, "sable_random_hex"},
 	"consttime_eq":      {"consttime_eq", []Type{tyString, tyString}, tyBool, "sable_consttime_eq"},
 	"string_from_bytes": {"string_from_bytes", []Type{arrayOf(tyInt)}, tyString, "sable_string_from_bytes"},
+	"index_from":        {"index_from", []Type{tyString, tyString, tyInt}, tyInt, "sable_index_from"},
 	"to_upper":          {"to_upper", []Type{tyString}, tyString, "sable_to_upper"},
 	"join_strings":      {"join_strings", []Type{arrayOf(tyString), tyString}, tyString, "sable_join_array"},
 	"repeat_string":     {"repeat_string", []Type{tyString, tyInt}, tyString, "sable_repeat_string"},

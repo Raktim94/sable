@@ -221,6 +221,29 @@ fn rt_index_of(s: Int, sub: Int) -> Int {
     -1
 }
 
+// rt_index_from is index_of starting at byte offset start (clamped to 0..len).
+fn rt_index_from(s: Int, sub: Int, start: Int) -> Int {
+    let n = slen(s)
+    let m = slen(sub)
+    var i = start
+    if i < 0 {
+        i = 0
+    }
+    if m == 0 {
+        if i > n {
+            return n
+        }
+        return i
+    }
+    while i + m <= n {
+        if memeq(s + 8 + i, sub + 8, m) {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
 fn rt_starts_with(s: Int, p: Int) -> Int {
     if slen(p) <= slen(s) && memeq(s + 8, p + 8, slen(p)) {
         return 1
