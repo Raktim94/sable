@@ -918,39 +918,7 @@ func (c *Checker) checkStmt(st Stmt) {
 		}
 		c.expectAssignable(s.Value, want, "in return value")
 	case *IfStmt:
-		c.checkExpr(s.Cond)
-		if s.BindName != "" {
-			ct := s.Cond.ty()
-			c.push()
-			if ct.Kind == TResult {
-				s.BindSym = c.declare(s.BindName, ct.inner(), false, s.BindStart, s.BindStart)
-			} else if ct.Kind != TErr && !ct.Opt {
-				a, b := s.Cond.span()
-				d := c.ds.add("E0212", "type", a, b, fmt.Sprintf("`if let` needs an optional or result value, found %s", ct))
-				d.Expected, d.Actual = "T? or T!", ct.String()
-				c.declare(s.BindName, tyErr, false, s.BindStart, s.BindStart)
-			} else {
-				s.BindSym = c.declare(s.BindName, ct.nonOpt(), false, s.BindStart, s.BindStart)
-			}
-			c.checkBlock(s.Then)
-			c.pop()
-		} else {
-			c.expectType(s.Cond, tyBool, "in `if` condition")
-			c.checkBlock(s.Then)
-		}
-		if s.Else != nil {
-			if s.ElseBind != "" {
-				c.push()
-				if s.Cond.ty().Kind != TResult && s.Cond.ty().Kind != TErr {
-					c.ds.add("E0281", "type", s.ElseStart, s.ElseStart, "`else name` binds an Error and needs an `if let` over a `T!` value")
-				}
-				s.ElseSym = c.declare(s.ElseBind, tyError, false, s.ElseStart, s.ElseStart)
-				c.checkStmt(s.Else)
-				c.pop()
-			} else {
-				c.checkStmt(s.Else)
-			}
-		}
+		c.checkIf(s, nil, nil)
 	case *WhileStmt:
 		c.checkExpr(s.Cond)
 		c.loops++
@@ -1167,11 +1135,9 @@ func (c *Checker) checkExpr(e Expr) {
 			c.checkLambda(x, nil, nil)
 		}
 	case *IfExpr:
-		c.checkExpr(x.Cond)
-		c.expectType(x.Cond, tyBool, "in `if` condition")
-		v1 := c.checkValueBlock(x.Then, x.Want)
-		v2 := c.checkValueBlock(x.Else, x.Want)
-		x.T = c.joinBranches([]Expr{v1, v2}, x.Want, x.Start, x.End)
+		var vals []Expr
+		c.checkIf(x.S, &vals, x.Want)
+		x.T = c.joinBranches(vals, x.Want, x.Start, x.End)
 	case *MatchExpr:
 		vals := c.matchCore(x.M, true, x.Want)
 		x.T = c.joinBranches(vals, x.Want, x.Start, x.End)
@@ -1515,6 +1481,62 @@ func (c *Checker) checkStructLit(x *StructLit) {
 	}
 }
 
+// checkIf checks an if / if-let chain. In value mode (vals != nil) the branch blocks' values are appended to *vals.
+func (c *Checker) checkIf(s *IfStmt, vals *[]Expr, want *Type) {
+	branch := func(b *Block) {
+		if vals != nil {
+			*vals = append(*vals, c.checkValueBlock(b, want))
+		} else {
+			c.checkBlock(b)
+		}
+	}
+	c.checkExpr(s.Cond)
+	if s.BindName != "" {
+		ct := s.Cond.ty()
+		c.push()
+		if ct.Kind == TResult {
+			s.BindSym = c.declare(s.BindName, ct.inner(), false, s.BindStart, s.BindStart)
+		} else if ct.Kind != TErr && !ct.Opt {
+			a, b := s.Cond.span()
+			d := c.ds.add("E0212", "type", a, b, fmt.Sprintf("`if let` needs an optional or result value, found %s", ct))
+			d.Expected, d.Actual = "T? or T!", ct.String()
+			c.declare(s.BindName, tyErr, false, s.BindStart, s.BindStart)
+		} else {
+			s.BindSym = c.declare(s.BindName, ct.nonOpt(), false, s.BindStart, s.BindStart)
+		}
+		branch(s.Then)
+		c.pop()
+	} else {
+		c.expectType(s.Cond, tyBool, "in `if` condition")
+		branch(s.Then)
+	}
+	if s.Else != nil {
+		elseStmt := func() {
+			if vals != nil {
+				switch e := s.Else.(type) {
+				case *Block:
+					branch(e)
+				case *IfStmt:
+					c.checkIf(e, vals, want)
+				}
+			} else {
+				c.checkStmt(s.Else)
+			}
+		}
+		if s.ElseBind != "" {
+			c.push()
+			if s.Cond.ty().Kind != TResult && s.Cond.ty().Kind != TErr {
+				c.ds.add("E0281", "type", s.ElseStart, s.ElseStart, "`else name` binds an Error and needs an `if let` over a `T!` value")
+			}
+			s.ElseSym = c.declare(s.ElseBind, tyError, false, s.ElseStart, s.ElseStart)
+			elseStmt()
+			c.pop()
+		} else {
+			elseStmt()
+		}
+	}
+}
+
 func (c *Checker) checkMatch(s *MatchStmt) { c.matchCore(s, false, nil) }
 
 // matchCore checks a match. In value mode the arm blocks' last expressions are collected and returned.
@@ -1677,21 +1699,14 @@ func stmtEndsValue(st Stmt) bool {
 }
 
 func toIfExpr(s *IfStmt) *IfExpr {
-	if s.BindName != "" || s.ElseBind != "" || s.Else == nil {
-		return nil
-	}
-	x := &IfExpr{exprBase: exprBase{Start: s.Start, End: s.End}, Cond: s.Cond, Then: s.Then}
-	switch e := s.Else.(type) {
-	case *Block:
-		x.Else = e
-	case *IfStmt:
-		inner := toIfExpr(e)
-		if inner == nil {
+	for cur := s; cur != nil; {
+		if cur.Else == nil {
 			return nil
 		}
-		x.Else = &Block{Start: e.Start, End: e.End, Stmts: []Stmt{&ExprStmt{X: inner, Start: e.Start, End: e.End}}}
+		next, _ := cur.Else.(*IfStmt)
+		cur = next
 	}
-	return x
+	return &IfExpr{exprBase: exprBase{Start: s.Start, End: s.End}, S: s}
 }
 
 // tailConvert turns a trailing `if`/`match` statement whose branches end in expressions into a value expression.

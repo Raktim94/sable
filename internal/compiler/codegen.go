@@ -371,54 +371,7 @@ func (f *fgen) genStmt(st Stmt) {
 		}
 		f.emit("jmp .Lf%d_ret", f.id)
 	case *IfStmt:
-		elseL, endL := f.newLabel(), f.newLabel()
-		if s.BindName == "" && s.Cond.ty().Kind == TBool {
-			f.genCond(s.Cond, elseL, false) // fused compare-and-branch
-			f.genBlock(s.Then)
-			if s.Else != nil {
-				f.emit("jmp %s", endL)
-			}
-			f.label(elseL)
-			if s.Else != nil {
-				f.genStmt(s.Else)
-				f.label(endL)
-			}
-			return
-		}
-		f.genExpr(s.Cond)
-		isRes := s.Cond.ty().Kind == TResult
-		var res slot
-		if isRes {
-			res = f.newSlot(true)
-			f.store(res)
-			f.emit("cmp QWORD PTR [rax + %d], 0", objHeader)
-			f.emit("je %s", elseL)
-			if s.BindSym != nil {
-				f.load(res, "rcx")
-				f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+8)
-				f.store(f.slotFor(s.BindSym))
-			}
-		} else {
-			f.emit("test rax, rax")
-			f.emit("jz %s", elseL)
-			if s.BindSym != nil {
-				f.store(f.slotFor(s.BindSym))
-			}
-		}
-		f.genBlock(s.Then)
-		if s.Else != nil {
-			f.emit("jmp %s", endL)
-		}
-		f.label(elseL)
-		if s.Else != nil {
-			if s.ElseSym != nil && isRes {
-				f.load(res, "rcx")
-				f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+16)
-				f.store(f.slotFor(s.ElseSym))
-			}
-			f.genStmt(s.Else)
-			f.label(endL)
-		}
+		f.genIf(s, false)
 	case *WhileStmt:
 		top, end := f.newLabel(), f.newLabel()
 		f.label(top)
@@ -608,13 +561,7 @@ func (f *fgen) genRaw(e Expr) {
 	case *ArrayLit:
 		f.genArrayLit(x)
 	case *IfExpr:
-		elseL, endL := f.newLabel(), f.newLabel()
-		f.genCond(x.Cond, elseL, false)
-		f.genValueBlock(x.Then)
-		f.emit("jmp %s", endL)
-		f.label(elseL)
-		f.genValueBlock(x.Else)
-		f.label(endL)
+		f.genIf(x.S, true)
 	case *MatchExpr:
 		f.genMatch(x.M, true)
 	case *Lambda:
@@ -995,6 +942,73 @@ func (f *fgen) genEnumLit(v *Variant, args []Expr) {
 		f.load(vals[i], "rcx")
 		f.emit("mov QWORD PTR [rax + %d], rcx", objHeader+8*(i+1))
 		f.release(vals[i])
+	}
+}
+
+func (f *fgen) genIf(s *IfStmt, value bool) {
+	blk := func(b *Block) {
+		if value {
+			f.genValueBlock(b)
+		} else {
+			f.genBlock(b)
+		}
+	}
+	els := func() {
+		if e, ok := s.Else.(*IfStmt); ok && value {
+			f.genIf(e, true)
+		} else if b, ok := s.Else.(*Block); ok && value {
+			f.genValueBlock(b)
+		} else {
+			f.genStmt(s.Else)
+		}
+	}
+	elseL, endL := f.newLabel(), f.newLabel()
+	if s.BindName == "" && s.Cond.ty().Kind == TBool {
+		f.genCond(s.Cond, elseL, false) // fused compare-and-branch
+		blk(s.Then)
+		if s.Else != nil {
+			f.emit("jmp %s", endL)
+		}
+		f.label(elseL)
+		if s.Else != nil {
+			els()
+			f.label(endL)
+		}
+		return
+	}
+	f.genExpr(s.Cond)
+	isRes := s.Cond.ty().Kind == TResult
+	var res slot
+	if isRes {
+		res = f.newSlot(true)
+		f.store(res)
+		f.emit("cmp QWORD PTR [rax + %d], 0", objHeader)
+		f.emit("je %s", elseL)
+		if s.BindSym != nil {
+			f.load(res, "rcx")
+			f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+8)
+			f.store(f.slotFor(s.BindSym))
+		}
+	} else {
+		f.emit("test rax, rax")
+		f.emit("jz %s", elseL)
+		if s.BindSym != nil {
+			f.store(f.slotFor(s.BindSym))
+		}
+	}
+	blk(s.Then)
+	if s.Else != nil {
+		f.emit("jmp %s", endL)
+	}
+	f.label(elseL)
+	if s.Else != nil {
+		if s.ElseSym != nil && isRes {
+			f.load(res, "rcx")
+			f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+16)
+			f.store(f.slotFor(s.ElseSym))
+		}
+		els()
+		f.label(endL)
 	}
 }
 

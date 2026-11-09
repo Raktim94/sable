@@ -458,12 +458,12 @@ type FieldExpr struct {
 	Field     *Field
 }
 
-// IfExpr is `if c { a } else { b }` used as a value: each block's last expression is its value.
+// IfExpr is an `if` / `if let` chain used as a value (every `if` has an `else`); each branch block's
+// last expression is its value.
 type IfExpr struct {
 	exprBase
-	Cond       Expr
-	Then, Else *Block
-	Want       *Type // result type demanded by the context, if any
+	S    *IfStmt
+	Want *Type // result type demanded by the context, if any
 }
 
 // MatchExpr is a `match` used as a value; the arm blocks' last expressions are the values.

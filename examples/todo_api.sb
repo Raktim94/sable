@@ -1,0 +1,91 @@
+// A small JSON API with in-memory state.
+//   GET    /todos        list      POST   /todos      {"title": "..."}  create
+//   GET    /todos/1      read      DELETE /todos/1    remove
+// Run:  sable run examples/todo_api.sb   (PORT=9000 to change the port)      Try:  curl -d '{"title":"write docs"}' localhost:8080/todos
+import "std/http"
+import "std/json"
+import "std/serve"
+
+struct Todo {
+    id: Int
+    title: String
+    var done: Bool
+}
+
+struct Store {
+    var next_id: Int
+    items: {Int: Todo}
+}
+
+fn todo_json(t: Todo) -> Json {
+    JObj({"id": JNum(t.id), "title": JStr(t.title), "done": JBool(t.done)})
+}
+
+fn list_json(s: Store) -> Json {
+    let out: [Json] = []
+    for id in 1..s.next_id {
+        if has(s.items, id) {
+            out.push(todo_json(s.items[id]))
+        }
+    }
+    JArr(out)
+}
+
+fn reply(code: Int, v: Json) -> String = http_json(code, json_stringify(v))
+
+fn error(code: Int, msg: String) -> String = reply(code, JObj({"error": JStr(msg)}))
+
+fn create(s: Store, body: String) -> String {
+    if let doc = json_parse(body) {
+        let title = json_str_or(json_get(doc, "title"), "")
+        if len(title) == 0 || len(title) > 200 {
+            return error(400, "title must be 1-200 characters")
+        }
+        let t = Todo { id: s.next_id, title: title, done: false }
+        s.items[t.id] = t
+        s.next_id += 1
+        reply(201, todo_json(t))
+    } else e {
+        error(400, "invalid JSON: ${err_msg(e)}")
+    }
+}
+
+fn handle(s: Store, req: String) -> String {
+    let method = http_method(req)
+    let path = http_path(req)
+    let id_text = path_seg(path, 1)
+    match path_seg(path, 0) {
+        "todos" => {
+            if len(id_text) == 0 {
+                return match method {
+                    "GET" => reply(200, list_json(s))
+                    "POST" => create(s, http_body(req))
+                    _ => error(405, "method not allowed")
+                }
+            }
+            if !is_int(id_text) || !has(s.items, parse_int(id_text)) {
+                return error(404, "no such todo")
+            }
+            let id = parse_int(id_text)
+            match method {
+                "GET" => reply(200, todo_json(s.items[id]))
+                "DELETE" => {
+                    remove(s.items, id)
+                    reply(200, JObj({"deleted": JNum(id)}))
+                }
+                _ => error(405, "method not allowed")
+            }
+        }
+        "health" => http_text(200, "ok\n")
+        _ => error(404, "not found")
+    }
+}
+
+fn main() {
+    var port = 8080
+    if is_int(env("PORT")) {
+        port = parse_int(env("PORT"))
+    }
+    let store = Store { next_id: 1, items: {} }
+    serve(port, 1, fn(req) = handle(store, req))
+}

@@ -263,9 +263,7 @@ func (in *inliner) expr(e Expr) Expr {
 			x.Args[i] = in.expr(x.Args[i])
 		}
 	case *IfExpr:
-		x.Cond = in.expr(x.Cond)
-		in.block(x.Then)
-		in.block(x.Else)
+		in.stmt(x.S)
 	case *MatchExpr:
 		x.M.X = in.expr(x.M.X)
 		for _, a := range x.M.Arms {

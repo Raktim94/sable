@@ -159,7 +159,7 @@ func cloneExpr(e Expr, sb map[string]Type) Expr {
 	case *TryExpr:
 		return &TryExpr{exprBase: base(x), X: cloneExpr(x.X, sb)}
 	case *IfExpr:
-		return &IfExpr{exprBase: base(x), Cond: cloneExpr(x.Cond, sb), Then: cloneBlock(x.Then, sb), Else: cloneBlock(x.Else, sb)}
+		return &IfExpr{exprBase: base(x), S: cloneStmt(x.S, sb).(*IfStmt)}
 	case *MatchExpr:
 		return &MatchExpr{exprBase: base(x), M: cloneStmt(x.M, sb).(*MatchStmt)}
 	case *Lambda:

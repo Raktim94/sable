@@ -713,41 +713,23 @@ func (ps *parser) parsePostfix() Expr {
 	return x
 }
 
-// parseIfExpr parses `if c { a } else { b }` in expression position (else is required).
+// parseIfExpr parses an `if` / `if let` chain in expression position (every branch needs an `else`).
 func (ps *parser) parseIfExpr() Expr {
-	t := ps.next()
-	saved := ps.noStructLit
-	ps.noStructLit = true
-	cond := ps.parseExpr()
-	ps.noStructLit = saved
-	if cond == nil {
+	tok := ps.cur()
+	st := ps.parseIf()
+	if st == nil {
 		return nil
 	}
-	then := ps.parseBlock()
-	if then == nil {
-		return nil
-	}
-	if ps.cur().Kind != KW_ELSE {
-		ps.errTok("E0109", "an `if` used as a value needs an `else` branch", ps.cur())
-		return nil
-	}
-	ps.next()
-	x := &IfExpr{exprBase: exprBase{Start: t.Start}, Cond: cond, Then: then}
-	if ps.cur().Kind == KW_IF {
-		inner := ps.parseIfExpr()
-		if inner == nil {
+	is := st.(*IfStmt)
+	for cur := is; cur != nil; {
+		if cur.Else == nil {
+			ps.errTok("E0109", "an `if` used as a value needs an `else` branch", tok)
 			return nil
 		}
-		a, b := inner.span()
-		x.Else = &Block{Start: a, End: b, Stmts: []Stmt{&ExprStmt{X: inner, Start: a, End: b}}}
-	} else {
-		x.Else = ps.parseBlock()
-		if x.Else == nil {
-			return nil
-		}
+		next, _ := cur.Else.(*IfStmt)
+		cur = next
 	}
-	x.End = x.Else.End
-	return x
+	return &IfExpr{exprBase: exprBase{Start: is.Start, End: is.End}, S: is}
 }
 
 // parseLambda parses `fn(a: A, b) -> R { ... }` or `fn(a) = expr` in expression position.

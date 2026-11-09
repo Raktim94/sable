@@ -448,3 +448,38 @@ func TestEpollServer(t *testing.T) {
 		t.Errorf("want 413, got %q", r)
 	}
 }
+
+// TestTodoAPI exercises the JSON API example: closures carry the store into the handler,
+// JSON is parsed and produced, routes use match on strings, and bad input gets 4xx answers.
+func TestTodoAPI(t *testing.T) {
+	port, stop := startServer(t, "../../examples/todo_api.sb", "SABLE_GC_STRESS=0")
+	defer stop()
+	call := func(method, path, body string) string {
+		return httpGet(t, port, fmt.Sprintf("%s %s HTTP/1.1\r\nContent-Length: %d\r\n\r\n%s", method, path, len(body), body))
+	}
+	if r := call("POST", "/todos", `{"title":"write docs"}`); !strings.HasPrefix(r, "HTTP/1.1 201") || !strings.Contains(r, `"id":1`) {
+		t.Errorf("create: %s", r)
+	}
+	call("POST", "/todos", `{"title":"ship it"}`)
+	if r := call("GET", "/todos", ""); !strings.Contains(r, "write docs") || !strings.Contains(r, "ship it") {
+		t.Errorf("list: %s", r)
+	}
+	if r := call("GET", "/todos/2", ""); !strings.HasPrefix(r, "HTTP/1.1 200") || !strings.Contains(r, "ship it") {
+		t.Errorf("get: %s", r)
+	}
+	if r := call("DELETE", "/todos/1", ""); !strings.Contains(r, `"deleted":1`) {
+		t.Errorf("delete: %s", r)
+	}
+	if r := call("GET", "/todos/1", ""); !strings.HasPrefix(r, "HTTP/1.1 404") {
+		t.Errorf("deleted todo should be 404: %s", r)
+	}
+	if r := call("POST", "/todos", `not json`); !strings.HasPrefix(r, "HTTP/1.1 400") {
+		t.Errorf("bad json should be 400: %s", r)
+	}
+	if r := call("POST", "/todos", `{"title":""}`); !strings.HasPrefix(r, "HTTP/1.1 400") {
+		t.Errorf("empty title should be 400: %s", r)
+	}
+	if r := call("PUT", "/todos", ""); !strings.HasPrefix(r, "HTTP/1.1 405") {
+		t.Errorf("PUT should be 405: %s", r)
+	}
+}
