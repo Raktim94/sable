@@ -713,10 +713,73 @@ func (ps *parser) parsePostfix() Expr {
 	return x
 }
 
+// parseLambda parses `fn(a: A, b) -> R { ... }` or `fn(a) = expr` in expression position.
+func (ps *parser) parseLambda() Expr {
+	ft := ps.next()
+	lam := &Lambda{exprBase: exprBase{Start: ft.Start}}
+	if _, ok := ps.expect(LPAREN, "`(`"); !ok {
+		return nil
+	}
+	for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+		pn, ok := ps.expect(IDENT, "a parameter name")
+		if !ok {
+			return nil
+		}
+		prm := &Param{Name: pn.Text, Start: pn.Start, End: pn.End}
+		if ps.cur().Kind == COLON {
+			ps.next()
+			tr, ok := ps.parseType()
+			if !ok {
+				return nil
+			}
+			prm.Type, prm.End = tr, tr.End
+		}
+		lam.Params = append(lam.Params, prm)
+		if ps.cur().Kind == COMMA {
+			ps.next()
+		} else {
+			break
+		}
+	}
+	if _, ok := ps.expect(RPAREN, "`)`"); !ok {
+		return nil
+	}
+	if ps.cur().Kind == ARROW {
+		ps.next()
+		tr, ok := ps.parseType()
+		if !ok {
+			return nil
+		}
+		lam.Ret = &tr
+	}
+	if ps.cur().Kind == ASSIGN {
+		eq := ps.next()
+		saved := ps.noStructLit
+		ps.noStructLit = false
+		x := ps.parseExpr()
+		ps.noStructLit = saved
+		if x == nil {
+			return nil
+		}
+		s, e := x.span()
+		lam.Body = &Block{Start: eq.Start, End: e, Stmts: []Stmt{&ExprStmt{X: x, Start: s, End: e}}}
+		lam.ExprBody = true
+	} else {
+		lam.Body = ps.parseBlock()
+		if lam.Body == nil {
+			return nil
+		}
+	}
+	lam.End = lam.Body.End
+	return lam
+}
+
 func (ps *parser) parsePrimary() Expr {
 	t := ps.cur()
 	b := exprBase{Start: t.Start, End: t.End}
 	switch t.Kind {
+	case KW_FN:
+		return ps.parseLambda()
 	case INT:
 		ps.next()
 		return &IntLit{exprBase: b, Val: t.Int}

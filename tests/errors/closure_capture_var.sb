@@ -1,0 +1,6 @@
+fn main() {
+    var n = 1
+    // expect-error: E0312
+    let f = fn(x: Int) -> Int { x + n }
+    println(f(1))
+}

@@ -129,6 +129,16 @@ type Checker struct {
 	cur          *FuncDecl
 	tail         Stmt
 	loops        int
+	lams         []*lamCtx // enclosing lambdas, outermost first
+	nlam         int
+	lookPos      [2]Pos // span of the name being looked up (for capture diagnostics)
+}
+
+// lamCtx tracks the variable captures of a lambda being checked.
+type lamCtx struct {
+	base int // index in c.scopes of the lambda's own outermost scope
+	caps []lamCap
+	seen map[*Symbol]*Symbol
 }
 
 // Check resolves names and types in f, annotating the AST in place.
@@ -314,6 +324,10 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 				return tyErr
 			}
 		}
+		if len(ps) > MaxParams-1 {
+			c.ds.add("E0313", "type", tr.Start, tr.End, fmt.Sprintf("a function value takes at most %d arguments, found %d", MaxParams-1, len(ps)))
+			return tyErr
+		}
 		t = Type{Kind: TFunc, Name: "fn(" + strings.Join(names, ",") + ")->" + ret.String()}
 		funcSigs[t.Name] = struct {
 			params []Type
@@ -411,10 +425,251 @@ func (c *Checker) pop()  { c.scopes = c.scopes[:len(c.scopes)-1] }
 func (c *Checker) lookup(n string) *Symbol {
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if s, ok := c.scopes[i][n]; ok {
+			for _, l := range c.lams { // thread the variable through every lambda boundary it crosses
+				if i < l.base {
+					s = c.capture(l, s)
+				}
+			}
 			return s
 		}
 	}
 	return nil
+}
+
+// capture returns the lambda's own copy of an outer variable (captured by value).
+func (c *Checker) capture(l *lamCtx, outer *Symbol) *Symbol {
+	if in, ok := l.seen[outer]; ok {
+		return in
+	}
+	if outer.Mutable {
+		d := c.ds.add("E0312", "type", c.lookPos[0], c.lookPos[1], fmt.Sprintf("a closure cannot capture the mutable variable `%s`", outer.Name))
+		d.Help = "copy it into an immutable `let` first (`let copy = " + outer.Name + "`) and capture that, or pass it as a parameter"
+	}
+	in := &Symbol{Name: outer.Name, Ty: outer.Ty}
+	l.seen[outer] = in
+	l.caps = append(l.caps, lamCap{outer, in})
+	return in
+}
+
+// checkLambda checks a lambda expression. want is the function type expected by the context (zero if none);
+// it supplies the types of parameters that are written without one.
+func (c *Checker) checkLambda(x *Lambda, wp []Type, wr *Type) {
+	x.T, x.done = tyErr, true
+	haveWant := wp != nil && len(wp) == len(x.Params)
+	decl := &FuncDecl{Name: fmt.Sprintf("lambda_%d", c.nlam), Sym: fmt.Sprintf("lambda_%d", c.nlam), File: c.cur.File, Start: x.Start, End: x.End,
+		NameStart: x.Start, NameEnd: x.Start, IsLambda: true}
+	c.nlam++
+	if len(x.Params) > MaxParams-1 {
+		c.ds.add("E0313", "type", x.Start, x.End, fmt.Sprintf("a function value takes at most %d arguments, found %d", MaxParams-1, len(x.Params)))
+		return
+	}
+	env := &Param{Name: "$env", Ty: tyInt}
+	decl.Params = append(decl.Params, env)
+	var ptys []Type
+	for i, p := range x.Params {
+		switch {
+		case p.Type.Name != "" || p.Type.IsFn || p.Type.Elem != nil || p.Type.Key != nil || p.Type.Fixed != nil:
+			p.Ty = c.resolveType(p.Type)
+		case haveWant:
+			p.Ty = wp[i]
+		default:
+			c.ds.add("E0314", "type", p.Start, p.End, fmt.Sprintf("cannot infer the type of parameter `%s`", p.Name))
+			d := c.ds.List[len(c.ds.List)-1]
+			d.Help = "write the type: `fn(" + p.Name + ": Int) = ...`"
+			return
+		}
+		if p.Ty.Kind == TErr {
+			return
+		}
+		ptys = append(ptys, p.Ty)
+		decl.Params = append(decl.Params, p)
+	}
+	decl.RetTy = tyUnit
+	retKnown := false
+	if x.Ret != nil {
+		decl.RetTy, retKnown = c.resolveType(*x.Ret), true
+	} else if wr != nil && x.ExprBody {
+		decl.RetTy, retKnown = *wr, true
+	}
+	if decl.RetTy.Kind == TErr {
+		return
+	}
+	// check the body in a nested function context that still sees the enclosing scopes
+	savedCur, savedTail, savedLoops := c.cur, c.tail, c.loops
+	c.cur, c.tail, c.loops = decl, nil, 0
+	c.push()
+	ctx := &lamCtx{base: len(c.scopes) - 1, seen: map[*Symbol]*Symbol{}}
+	c.lams = append(c.lams, ctx)
+	for _, p := range x.Params {
+		p.Sym = c.declare(p.Name, p.Ty, false, p.Start, p.End)
+	}
+	if x.ExprBody {
+		e := x.Body.Stmts[0].(*ExprStmt).X
+		c.checkExpr(e)
+		if !retKnown {
+			decl.RetTy = e.ty()
+			switch decl.RetTy.Kind {
+			case TNone, TEmptyArr, TEmptyMap, TFail:
+				c.ds.add("E0314", "type", x.Start, x.End, "cannot infer the result type of this function value")
+				c.ds.List[len(c.ds.List)-1].Help = "write it: `fn(x: Int) -> Int? = ...`"
+				decl.RetTy = tyErr
+			}
+		}
+		if decl.RetTy.Kind != TUnit && decl.RetTy.Kind != TErr && e.ty().Kind != TErr {
+			c.expectAssignable(e, decl.RetTy, "in the function value's result")
+			x.Body.Stmts[0] = &ReturnStmt{Value: e, Start: x.Body.Start, End: x.Body.End}
+		}
+	} else {
+		if n := len(x.Body.Stmts); n > 0 && decl.RetTy.Kind != TUnit {
+			c.tail = x.Body.Stmts[n-1]
+		}
+		c.checkBlockNoScope(x.Body)
+		if n := len(x.Body.Stmts); n > 0 && decl.RetTy.Kind != TUnit && decl.RetTy.Kind != TErr {
+			if es, ok := x.Body.Stmts[n-1].(*ExprStmt); ok && es.X.ty().Kind != TUnit && es.X.ty().Kind != TErr {
+				c.expectAssignable(es.X, decl.RetTy, "in return value")
+				x.Body.Stmts[n-1] = &ReturnStmt{Value: es.X, Start: es.Start, End: es.End}
+			}
+		}
+		if decl.RetTy.Kind != TUnit && decl.RetTy.Kind != TErr && !isUnitResult(decl.RetTy) && !blockReturns(x.Body) {
+			d := c.ds.add("E0230", "type", x.Body.End, x.Body.End, fmt.Sprintf("function value may reach its end without returning a value of type %s", decl.RetTy))
+			d.Expected, d.Actual = decl.RetTy.String(), "no value on some path"
+		}
+	}
+	c.lams = c.lams[:len(c.lams)-1]
+	c.pop()
+	c.cur, c.tail, c.loops = savedCur, savedTail, savedLoops
+	decl.Body = x.Body
+	decl.Caps = ctx.caps
+	x.Decl, x.Caps = decl, ctx.caps
+	decl.Params[0].Sym = &Symbol{Name: "$env", Ty: tyInt}
+	c.file.Funcs = append(c.file.Funcs, decl)
+	x.T = sigType(ptys, decl.RetTy)
+}
+
+// lamWantOf returns the parameter and result types of a function type, as context for a lambda.
+func lamWantOf(t Type) ([]Type, *Type) {
+	if t.Kind != TFunc {
+		return nil, nil
+	}
+	sig := funcSigs[t.Name]
+	ps := append([]Type{}, sig.params...)
+	r := sig.ret
+	return ps, &r
+}
+
+func isOpenLambda(e Expr) (*Lambda, bool) {
+	lam, ok := e.(*Lambda)
+	if !ok || lam.done {
+		return nil, false
+	}
+	for _, p := range lam.Params {
+		if p.Type.Name == "" && !p.Type.IsFn && p.Type.Elem == nil && p.Type.Key == nil && p.Type.Fixed == nil {
+			return lam, true
+		}
+	}
+	return nil, false
+}
+
+// preLambda checks lambdas nested in e that need their parameter types from the context type want
+// (a function type, or an array / struct literal containing such lambdas).
+func (c *Checker) preLambda(e Expr, want Type) {
+	switch x := e.(type) {
+	case *Lambda:
+		if lam, open := isOpenLambda(x); open {
+			wp, wr := lamWantOf(want)
+			c.checkLambda(lam, wp, wr)
+		}
+	case *ArrayLit:
+		if want.Kind == TArray {
+			for _, el := range x.Elems {
+				c.preLambda(el, want.elem())
+			}
+		}
+	case *StructLit:
+		if sd, ok := c.structs[x.Name]; ok {
+			for _, f := range x.Fields {
+				if fl := sd.field(f.Name); fl != nil {
+					c.preLambda(f.Value, fl.Ty)
+				}
+			}
+		}
+	}
+}
+
+// checkOpenLambdas checks the lambda arguments whose parameter types come from the callee's parameter types.
+func (c *Checker) checkOpenLambdas(args []Expr, want func(i int) Type) {
+	for i, a := range args {
+		if lam, ok := isOpenLambda(a); ok {
+			wp, wr := lamWantOf(want(i))
+			c.checkLambda(lam, wp, wr)
+		}
+	}
+}
+
+// freeRef reports whether tr still mentions an unbound type parameter.
+func freeRef(tr TypeRef, params map[string]bool) bool {
+	if tr.Fixed != nil {
+		return false
+	}
+	if tr.Elem != nil && freeRef(*tr.Elem, params) || tr.Key != nil && freeRef(*tr.Key, params) {
+		return true
+	}
+	for _, a := range tr.Args {
+		if freeRef(a, params) {
+			return true
+		}
+	}
+	for _, a := range tr.FnParams {
+		if freeRef(a, params) {
+			return true
+		}
+	}
+	if tr.FnRet != nil && freeRef(*tr.FnRet, params) {
+		return true
+	}
+	return tr.Elem == nil && tr.Key == nil && len(tr.Args) == 0 && !tr.IsFn && params[tr.Name]
+}
+
+// lamWantGeneric derives lambda context from a generic parameter type `fn(A, B) -> R` and the bindings so far.
+func (c *Checker) lamWantGeneric(tr TypeRef, params map[string]bool, bind map[string]Type) ([]Type, *Type) {
+	if !tr.IsFn {
+		return nil, nil
+	}
+	ps := []Type{}
+	for _, p := range tr.FnParams {
+		r := substRef(p, bind)
+		if freeRef(r, params) {
+			return nil, nil
+		}
+		t := c.resolveType(r)
+		if t.Kind == TErr {
+			return nil, nil
+		}
+		ps = append(ps, t)
+	}
+	var wr *Type
+	if tr.FnRet != nil {
+		if r := substRef(*tr.FnRet, bind); !freeRef(r, params) {
+			t := c.resolveType(r)
+			if t.Kind != TErr {
+				wr = &t
+			}
+		}
+	}
+	return ps, wr
+}
+
+func sigType(ps []Type, ret Type) Type {
+	names := make([]string, len(ps))
+	for i, p := range ps {
+		names[i] = p.String()
+	}
+	t := Type{Kind: TFunc, Name: "fn(" + strings.Join(names, ",") + ")->" + ret.String()}
+	funcSigs[t.Name] = struct {
+		params []Type
+		ret    Type
+	}{ps, ret}
+	return t
 }
 
 func (c *Checker) declare(name string, ty Type, mut bool, s, e Pos) *Symbol {
@@ -565,10 +820,15 @@ func (c *Checker) checkStmt(st Stmt) {
 	case *Block:
 		c.checkBlock(s)
 	case *LetStmt:
+		var annTy Type
+		if s.TypeAnn != nil {
+			annTy = c.resolveType(*s.TypeAnn)
+			c.preLambda(s.Init, annTy)
+		}
 		c.checkExpr(s.Init)
 		ty := s.Init.ty()
 		if s.TypeAnn != nil {
-			want := c.resolveType(*s.TypeAnn)
+			want := annTy
 			c.expectAssignable(s.Init, want, "in variable initialiser")
 			ty = want
 		} else if ty.Kind == TEmptyArr {
@@ -595,6 +855,7 @@ func (c *Checker) checkStmt(st Stmt) {
 		s.Sym = c.declare(s.Name, ty, s.Mutable, s.NameStart, s.End)
 	case *AssignStmt:
 		c.checkExpr(s.Target)
+		c.preLambda(s.Value, s.Target.ty())
 		c.checkExpr(s.Value)
 		switch t := s.Target.(type) {
 		case *Ident:
@@ -615,6 +876,9 @@ func (c *Checker) checkStmt(st Stmt) {
 		}
 		c.expectAssignable(s.Value, s.Target.ty(), "in assignment")
 	case *ExprStmt:
+		if Stmt(s) == c.tail {
+			c.preLambda(s.X, c.cur.RetTy)
+		}
 		c.checkExpr(s.X)
 		if k := s.X.ty().Kind; (k == TResult || k == TFail) && Stmt(s) != c.tail {
 			d := c.ds.add("E0282", "type", s.Start, s.End, "unused error result: the value of type "+s.X.ty().String()+" must be handled")
@@ -629,6 +893,7 @@ func (c *Checker) checkStmt(st Stmt) {
 			}
 			return
 		}
+		c.preLambda(s.Value, want)
 		c.checkExpr(s.Value)
 		if want.Kind == TUnit || (isUnitResult(want) && s.Value.ty().Kind == TUnit) {
 			a, b := s.Value.span()
@@ -755,6 +1020,7 @@ func (c *Checker) checkExpr(e Expr) {
 	case *NoneLit:
 		x.T = tyNone
 	case *Ident:
+		c.lookPos = [2]Pos{x.Start, x.End}
 		sym := c.lookup(x.Name)
 		if sym == nil {
 			if k, ok := c.consts[x.Name]; ok {
@@ -782,6 +1048,12 @@ func (c *Checker) checkExpr(e Expr) {
 				return
 			}
 			if fn, ok := c.funcs[x.Name]; ok {
+				if len(fn.Params) > MaxParams-1 {
+					d := c.ds.add("E0313", "type", x.Start, x.End, fmt.Sprintf("`%s` has %d parameters; a function value takes at most %d arguments", fn.Name, len(fn.Params), MaxParams-1))
+					d.Help = "wrap it in a function with fewer parameters"
+					x.T = tyErr
+					return
+				}
 				x.FuncRef, x.T = fn, c.funcType(fn)
 				return
 			}
@@ -870,12 +1142,25 @@ func (c *Checker) checkExpr(e Expr) {
 			return
 		}
 		x.T = xt.elem()
+	case *Lambda:
+		if !x.done {
+			c.checkLambda(x, nil, nil)
+		}
 	case *CallValue:
 		c.checkExpr(x.Fn)
 		for _, a := range x.Args {
-			c.checkExpr(a)
+			if _, open := isOpenLambda(a); !open {
+				c.checkExpr(a)
+			}
 		}
 		x.T = tyErr
+		defer func() {
+			for _, a := range x.Args {
+				if lam, open := isOpenLambda(a); open {
+					c.checkLambda(lam, nil, nil)
+				}
+			}
+		}()
 		ft := x.Fn.ty()
 		if ft.Kind == TErr {
 			return
@@ -892,6 +1177,7 @@ func (c *Checker) checkExpr(e Expr) {
 			d.Expected, d.Actual = fmt.Sprint(len(sig.params)), fmt.Sprint(len(x.Args))
 			return
 		}
+		c.checkOpenLambdas(x.Args, func(i int) Type { return sig.params[i] })
 		for i, pt := range sig.params {
 			c.expectAssignable(x.Args[i], pt, "in call through a function value")
 		}
@@ -1011,9 +1297,22 @@ func opText(k TokKind) string {
 
 func (c *Checker) checkCall(x *Call) {
 	for _, a := range x.Args {
+		if _, open := isOpenLambda(a); open {
+			continue // checked once the callee's parameter types are known
+		}
 		c.checkExpr(a)
 	}
+	c.checkCallInner(x)
+	for _, a := range x.Args { // lambdas the callee could not give context to
+		if lam, open := isOpenLambda(a); open {
+			c.checkLambda(lam, nil, nil)
+		}
+	}
+}
+
+func (c *Checker) checkCallInner(x *Call) {
 	x.T = tyErr
+	c.lookPos = [2]Pos{x.NameStart, x.NameEnd}
 	if sym := c.lookup(x.Name); sym != nil && sym.Ty.Kind == TFunc {
 		sig := funcSigs[sym.Ty.Name]
 		x.CalleeSym, x.T = sym, sig.ret
@@ -1022,6 +1321,7 @@ func (c *Checker) checkCall(x *Call) {
 			d.Expected, d.Actual = fmt.Sprint(len(sig.params)), fmt.Sprint(len(x.Args))
 			return
 		}
+		c.checkOpenLambdas(x.Args, func(i int) Type { return sig.params[i] })
 		for i, pt := range sig.params {
 			c.expectAssignable(x.Args[i], pt, "in call through `"+x.Name+"`")
 		}
@@ -1090,7 +1390,9 @@ func (c *Checker) checkCall(x *Call) {
 	}
 	fn, ok := c.funcs[x.Name]
 	if !ok {
-		if sym := c.lookup(x.Name); sym != nil && sym.Ty.Kind != TErr { // a variable that is not a function
+		if sym := c.lookup(x.Name); sym != nil && sym.Ty.Kind == TErr {
+			return // already reported where the variable was declared
+		} else if sym != nil { // a variable that is not a function
 			c.ds.add("E0311", "type", x.NameStart, x.NameEnd, fmt.Sprintf("cannot call `%s`: it is a value of type %s, not a function", x.Name, sym.Ty))
 			return
 		}
@@ -1106,6 +1408,7 @@ func (c *Checker) checkCall(x *Call) {
 		d.Expected, d.Actual = fmt.Sprint(len(fn.Params)), fmt.Sprint(len(x.Args))
 		return
 	}
+	c.checkOpenLambdas(x.Args, func(i int) Type { return fn.Params[i].Ty })
 	for i, p := range fn.Params {
 		c.expectAssignable(x.Args[i], p.Ty, fmt.Sprintf("for argument `%s` of `%s`", p.Name, x.Name))
 	}
@@ -1113,6 +1416,7 @@ func (c *Checker) checkCall(x *Call) {
 
 func (c *Checker) checkStructLit(x *StructLit) {
 	x.T = tyErr
+	c.preLambda(x, Type{})
 	for _, f := range x.Fields {
 		c.checkExpr(f.Value)
 	}

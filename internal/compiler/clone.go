@@ -158,6 +158,12 @@ func cloneExpr(e Expr, sb map[string]Type) Expr {
 		return &CallValue{exprBase: base(x), Fn: cloneExpr(x.Fn, sb), Args: cloneExprs(x.Args, sb)}
 	case *TryExpr:
 		return &TryExpr{exprBase: base(x), X: cloneExpr(x.X, sb)}
+	case *Lambda:
+		n := &Lambda{exprBase: base(x), Ret: substRefPtr(x.Ret, sb), Body: cloneBlock(x.Body, sb), ExprBody: x.ExprBody}
+		for _, p := range x.Params {
+			n.Params = append(n.Params, &Param{Name: p.Name, Type: substRef(p.Type, sb), Start: p.Start, End: p.End})
+		}
+		return n
 	}
 	return e
 }

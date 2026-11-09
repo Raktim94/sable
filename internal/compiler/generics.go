@@ -287,7 +287,16 @@ func (c *Checker) callGeneric(x *Call, g *FuncDecl) {
 	params := setOf(g.TypeParams)
 	bind := map[string]Type{}
 	for i, p := range g.Params {
-		c.unify(p.Type, x.Args[i].ty(), params, bind)
+		if _, open := isOpenLambda(x.Args[i]); !open {
+			c.unify(p.Type, x.Args[i].ty(), params, bind)
+		}
+	}
+	for i, p := range g.Params { // lambdas: parameter types from what is already bound, result type bound afterwards
+		if lam, open := isOpenLambda(x.Args[i]); open {
+			wp, wr := c.lamWantGeneric(p.Type, params, bind)
+			c.checkLambda(lam, wp, wr)
+			c.unify(p.Type, lam.ty(), params, bind)
+		}
 	}
 	targs := c.bindArgs(g.TypeParams, bind, "`"+x.Name+"`", x.Start, x.End)
 	if targs == nil {

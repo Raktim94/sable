@@ -85,7 +85,7 @@ func (t Type) String() string {
 
 // IsRef reports whether values of the type are GC-managed pointers.
 func (t Type) IsRef() bool {
-	return t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr || t.Kind == TMap || t.Kind == TEmptyMap || t.Kind == TResult || t.Kind == TError || t.Kind == TFail
+	return t.Kind == TFunc || t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr || t.Kind == TMap || t.Kind == TEmptyMap || t.Kind == TResult || t.Kind == TError || t.Kind == TFail
 }
 
 // arrElems maps an array type's canonical name to its element type.
@@ -177,6 +177,8 @@ type FuncDecl struct {
 	Start, End Pos
 	NameStart  Pos
 	NameEnd    Pos
+	Caps       []lamCap // lambdas: variables copied out of the closure object on entry
+	IsLambda   bool
 }
 
 type ImportDecl struct {
@@ -447,6 +449,23 @@ type FieldExpr struct {
 	NameStart Pos
 	Field     *Field
 }
+
+// Symbol is a resolved local variable or parameter.
+// Lambda is an anonymous function value: `fn(x: Int) -> Int { ... }` or `fn(x) = expr`.
+// Captured immutable locals are copied into a heap closure object when the lambda is evaluated.
+type Lambda struct {
+	exprBase
+	Params   []*Param // Type.Name == "" and !Type.IsFn: type to be inferred from context
+	Ret      *TypeRef
+	Body     *Block
+	ExprBody bool
+	Decl     *FuncDecl // synthesized function; Params[0] is the hidden closure pointer
+	Caps     []lamCap
+	done     bool // checkLambda has run
+}
+
+// lamCap pairs a captured variable of the enclosing function with the lambda's own copy.
+type lamCap struct{ Outer, Inner *Symbol }
 
 // Symbol is a resolved local variable or parameter.
 type Symbol struct {

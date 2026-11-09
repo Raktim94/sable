@@ -1,0 +1,7 @@
+fn six(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> Int = a + b + c + d + e + f
+
+fn main() {
+    // expect-error: E0313
+    let g = six
+    println(g(1, 2, 3, 4, 5, 6))
+}

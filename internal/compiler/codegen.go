@@ -65,6 +65,7 @@ type gen struct {
 	strList  []string
 	nfunc    int
 	structs  map[string]*StructDecl
+	fvWraps  map[*FuncDecl]string // named functions used as values -> wrapper symbol
 }
 
 type fgen struct {
@@ -181,6 +182,27 @@ func (f *fgen) load(s slot, reg string) {
 	f.emit("mov %s, %s", reg, f.mem(s))
 }
 
+// fvWrapper returns the symbol of a stub that lets a named function be called like a closure:
+// the hidden closure argument (rdi) is dropped by shifting the real arguments down.
+func (g *gen) fvWrapper(fn *FuncDecl) string {
+	if g.fvWraps == nil {
+		g.fvWraps = map[*FuncDecl]string{}
+	}
+	if w, ok := g.fvWraps[fn]; ok {
+		return w
+	}
+	w := "sable_fv_" + strings.TrimPrefix(symName(fn), "sable_")
+	g.fvWraps[fn] = w
+	var o strings.Builder
+	fmt.Fprintf(&o, "\t.globl %s\n%s:\n", w, w)
+	for i := range fn.Params {
+		fmt.Fprintf(&o, "\tmov %s, %s\n", argRegs[i], argRegs[i+1])
+	}
+	fmt.Fprintf(&o, "\tjmp %s\n", symName(fn))
+	g.funcs = append(g.funcs, funcText{w, o.String()})
+	return w
+}
+
 func (g *gen) genFunc(fn *FuncDecl) {
 	g.nfunc++
 	f := &fgen{g: g, fn: fn, id: g.nfunc, slots: map[*Symbol]slot{}, dbg: -1}
@@ -195,6 +217,11 @@ func (g *gen) genFunc(fn *FuncDecl) {
 		s := f.newSlot(p.Ty.IsRef())
 		f.slots[p.Sym] = s
 		paramSlots = append(paramSlots, s)
+	}
+	var capInit strings.Builder
+	for i, cp := range fn.Caps { // copy captured variables out of the closure object on entry
+		s := f.slotFor(cp.Inner)
+		fmt.Fprintf(&capInit, "\tmov rax, %s\n\tmov rax, QWORD PTR [rax + %d]\n\tmov %s, rax\n", f.mem(paramSlots[0]), objHeader+8*(i+1), f.mem(s))
 	}
 	f.genBlock(fn.Body)
 	if isUnitResult(fn.RetTy) {
@@ -222,6 +249,7 @@ func (g *gen) genFunc(fn *FuncDecl) {
 	for i, s := range paramSlots {
 		fmt.Fprintf(&o, "\tmov %s, %s\n", f.mem(s), argRegs[i])
 	}
+	o.WriteString(capInit.String())
 	o.WriteString(f.b.String())
 	// Falling off the end of a Unit function returns; value functions are
 	// proven to return by the checker, so rax is unspecified here.
@@ -532,8 +560,12 @@ func (f *fgen) genRaw(e Expr) {
 	case *StringLit:
 		f.emit("lea rax, [rip + %s]", f.g.strLabel(x.Val))
 	case *Ident:
-		if x.FuncRef != nil {
-			f.emit("lea rax, [rip + %s]", symName(x.FuncRef))
+		if x.FuncRef != nil { // a closure object with no captures, calling through a register-shifting wrapper
+			f.emit("mov rdi, 1")
+			f.emit("xor esi, esi")
+			f.rtcall("sable_alloc_struct")
+			f.emit("lea rcx, [rip + %s]", f.g.fvWrapper(x.FuncRef))
+			f.emit("mov QWORD PTR [rax + %d], rcx", objHeader)
 		} else if x.Const != nil {
 			f.emit("mov rax, %d", x.Const.Val)
 		} else if x.Variant != nil {
@@ -563,13 +595,31 @@ func (f *fgen) genRaw(e Expr) {
 		f.emit("mov rax, QWORD PTR [rax + %d]", objHeader+8*x.Field.Index)
 	case *ArrayLit:
 		f.genArrayLit(x)
+	case *Lambda:
+		var mask uint64
+		for i, cp := range x.Caps {
+			if cp.Inner.Ty.IsRef() {
+				mask |= 1 << uint(i+1)
+			}
+		}
+		f.emit("mov rdi, %d", 1+len(x.Caps))
+		f.emit("movabs rsi, %d", int64(mask))
+		f.rtcall("sable_alloc_struct")
+		f.emit("lea rcx, [rip + %s]", symName(x.Decl))
+		f.emit("mov QWORD PTR [rax + %d], rcx", objHeader)
+		for i, cp := range x.Caps {
+			f.load(f.slots[cp.Outer], "rcx")
+			f.emit("mov QWORD PTR [rax + %d], rcx", objHeader+8*(i+1))
+		}
 	case *CallValue:
-		fp := f.newSlot(false)
+		fp := f.newSlot(true)
 		f.genExpr(x.Fn)
 		f.store(fp)
-		done := f.passArgs(x.Args)
-		f.load(fp, "rax")
+		done := f.passArgs(x.Args, 1)
+		f.load(fp, "rdi")
+		f.emit("mov rax, QWORD PTR [rdi + %d]", objHeader)
 		f.emit("call rax")
+		f.release(fp)
 		done()
 	case *MapLit:
 		f.genMapLit(x)
@@ -732,8 +782,9 @@ func (f *fgen) genCall(x *Call) {
 		return
 	}
 	if x.CalleeSym != nil { // indirect call through a function value
-		done := f.passArgs(x.Args)
-		f.load(f.slots[x.CalleeSym], "rax")
+		done := f.passArgs(x.Args, 1)
+		f.load(f.slots[x.CalleeSym], "rdi")
+		f.emit("mov rax, QWORD PTR [rdi + %d]", objHeader)
 		f.emit("call rax")
 		done()
 		return
@@ -745,7 +796,11 @@ func (f *fgen) genCall(x *Call) {
 
 // passArgs evaluates arguments left to right into rooted temporaries, then
 // loads the argument registers. Simple arguments are loaded last.
-func (f *fgen) passArgs(args []Expr) (done func()) {
+func (f *fgen) passArgs(args []Expr, base ...int) (done func()) {
+	b0 := 0
+	if len(base) > 0 {
+		b0 = base[0]
+	}
 	tmps := make([]slot, len(args))
 	for i, a := range args {
 		if f.isSimple(a) {
@@ -757,9 +812,9 @@ func (f *fgen) passArgs(args []Expr) (done func()) {
 	}
 	for i, a := range args {
 		if f.isSimple(a) {
-			f.loadSimple(a, argRegs[i])
+			f.loadSimple(a, argRegs[i+b0])
 		} else {
-			f.load(tmps[i], argRegs[i])
+			f.load(tmps[i], argRegs[i+b0])
 		}
 	}
 	return func() {

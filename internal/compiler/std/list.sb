@@ -1,5 +1,5 @@
 // std/list: generic algorithms over arrays [T]. All functions return new arrays (inputs are not modified)
-// unless noted. `fn(T) -> U` arguments are plain function values (no captures yet).
+// unless noted. `fn(T) -> U` arguments are function values; closures that capture `let` variables work.
 import "std/option"
 
 fn first<T>(xs: [T]) -> Option<T> {

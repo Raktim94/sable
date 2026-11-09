@@ -39,3 +39,6 @@ No automatic fix is emitted yet (`help` is advice, not a patch).
 | E0281 | type | `else name` binding on something that is not a `T!` |
 | E0282 | type | unused `T!` value (errors must be handled) |
 | E0284 | type | nested results `T!!` |
+| E0312 | type | a closure captures a mutable `var` (copy it into a `let` first) |
+| E0313 | type | function value with more than 5 arguments |
+| E0314 | type | cannot infer a lambda's parameter or result type; write it |
