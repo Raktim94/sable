@@ -1,0 +1,5 @@
+fn down(n: Int) -> Int {
+    if n == 0 { return 0 }
+    1 + down(n + 1)
+}
+fn main() { println(down(1)) }

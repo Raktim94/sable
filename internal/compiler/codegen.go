@@ -108,8 +108,17 @@ func GenerateOpts(f *File, o Options) string {
 	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n\t.globl sable_divzero_trap\nsable_divzero_trap:\n\tcall sable_panic_divzero\n")
 	// Process entry: no libc. rt_start(argc, argv) never returns (it exits via syscall).
 	fmt.Fprintf(&g.out, "\t.globl _start\n_start:\n\txor ebp, ebp\n\tmov rdi, QWORD PTR [rsp]\n\tlea rsi, [rsp + 8]\n\tand rsp, -16\n"+
-		"\tlea rax, [rip + .Ldbgfile]\n\tmov QWORD PTR [rip + sable_rt_state + 16], rax\n\tmov QWORD PTR [rip + sable_rt_state + 32], %d\n\tcall sable_start\n\tud2\n", mf)
+		"\tlea rax, [rip + .Ldbgfile]\n\tmov QWORD PTR [rip + sable_rt_state + 16], rax\n\tmov QWORD PTR [rip + sable_rt_state + 32], %d\n"+
+		// Fatal-signal handler on its own stack, so stack overflow reports an error instead of a bare SIGSEGV.
+		"\tlea rax, [rip + sable_altstack]\n\tmov QWORD PTR [rip + sable_sigdata], rax\n\tmov QWORD PTR [rip + sable_sigdata + 8], 0\n\tmov QWORD PTR [rip + sable_sigdata + 16], 65536\n"+
+		"\tmov rax, 131\n\tlea rdi, [rip + sable_sigdata]\n\txor esi, esi\n\tsyscall\n"+
+		"\tlea rax, [rip + sable_segv]\n\tmov QWORD PTR [rip + sable_sigdata + 32], rax\n\tmov QWORD PTR [rip + sable_sigdata + 48], rax\n\tmov rax, 201326592\n\tmov QWORD PTR [rip + sable_sigdata + 40], rax\n\tmov QWORD PTR [rip + sable_sigdata + 56], 0\n"+
+		"\tmov rdi, 11\n\tlea rsi, [rip + sable_sigdata + 32]\n\txor edx, edx\n\tmov r10, 8\n\tmov rax, 13\n\tsyscall\n"+
+		"\tmov rdi, 7\n\tlea rsi, [rip + sable_sigdata + 32]\n\txor edx, edx\n\tmov r10, 8\n\tmov rax, 13\n\tsyscall\n"+
+		"\tmov rdi, QWORD PTR [rsp]\n\tlea rsi, [rsp + 8]\n\tcall sable_start\n\tud2\n"+
+		"\t.globl sable_segv\nsable_segv:\n\tmov rax, 1\n\tmov rdi, 2\n\tlea rsi, [rip + .Lsegvmsg]\n\tmov rdx, %d\n\tsyscall\n\tmov rax, 231\n\tmov rdi, 101\n\tsyscall\n\tud2\n", mf, len(segvMsg))
 	g.out.WriteString("\t.section .rodata\n\t.balign 8\n")
+	fmt.Fprintf(&g.out, ".Lsegvmsg:\n\t.byte %s\n\t.balign 8\n", byteList(segvMsg))
 	for i, n := range g.dbgNames {
 		fmt.Fprintf(&g.out, ".Ldbgname%d:\n\t.asciz %q\n", i, n)
 	}
@@ -123,8 +132,11 @@ func GenerateOpts(f *File, o Options) string {
 		g.out.WriteString("\t.balign 8\n")
 	}
 	g.out.WriteString("\t.bss\n\t.balign 4096\n\t.globl sable_rt_state\nsable_rt_state:\n\t.zero 8192\n")
+	g.out.WriteString("sable_sigdata:\n\t.zero 64\n\t.balign 16\nsable_altstack:\n\t.zero 65536\n")
 	return g.out.String()
 }
+
+const segvMsg = "fatal: stack overflow or invalid memory access (exit 101)\n"
 
 func byteList(s string) string {
 	parts := make([]string, len(s))
