@@ -5,5 +5,5 @@ fn biggest<T>(a: T, b: T) -> T {
     b
 }
 fn main() {
-    println(biggest("a", "b"))
+    println(biggest(true, false))
 }

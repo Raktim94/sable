@@ -739,6 +739,15 @@ func (f *fgen) genBinary(x *Binary) {
 			return
 		}
 		cc := map[TokKind]string{EQ: "e", NE: "ne", LT: "l", LE: "le", GT: "g", GE: "ge"}[x.Op]
+		if isStr { // ordering: sable_str_cmp returns -1, 0 or 1 (bytewise, then by length)
+			f.emit("mov rdi, rax")
+			f.emit("mov rsi, rcx")
+			f.rtcall("sable_str_cmp")
+			f.emit("cmp rax, 0")
+			f.emit("set%s al", cc)
+			f.emit("movzx eax, al")
+			return
+		}
 		f.emit("cmp rax, rcx")
 		f.emit("set%s al", cc)
 		f.emit("movzx eax, al")

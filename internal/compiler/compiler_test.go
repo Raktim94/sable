@@ -634,3 +634,17 @@ func TestRequestSmugglingRejected(t *testing.T) {
 		t.Errorf("huge body: want 413, got %q", r)
 	}
 }
+
+// TestWordfreqExample runs the stdin/args CLI example end to end.
+func TestWordfreqExample(t *testing.T) {
+	exe := build(t, "../../examples/wordfreq.sb")
+	cmd := exec.Command(exe, "2")
+	cmd.Stdin = strings.NewReader("b a b c b a")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "    3  b\n    2  a\n" {
+		t.Fatalf("got %q", out)
+	}
+}

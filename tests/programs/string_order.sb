@@ -1,0 +1,22 @@
+import "std/list"
+
+fn main() {
+    println("apple" < "banana")
+    println("b" < "a")
+    println("a" < "ab")
+    println("ab" <= "ab")
+    println("Z" < "a")
+    println("" < "a")
+    println("x" >= "y")
+    if "abc" > "abb" {
+        println("branch ok")
+    }
+    var n = 0
+    while "a" < "b" && n < 3 {
+        n += 1
+    }
+    println(n)
+    let words = ["pear", "apple", "fig", "banana"]
+    let sorted = words.sort(fn(a, b) = a < b)
+    println("${sorted[0]} ${sorted[1]} ${sorted[2]} ${sorted[3]}")
+}

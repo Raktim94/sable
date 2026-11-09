@@ -1,0 +1,51 @@
+// Word frequencies from standard input:  echo "a b a" | sable run examples/wordfreq.sb [top-N]
+import "std/list"
+import "std/str"
+
+struct Count {
+    word: String
+    n: Int
+}
+
+fn is_letter(c: Int) -> Bool = (c >= 'a' && c <= 'z') || c == '\''
+
+fn words(text: String) -> [String] {
+    let out: [String] = []
+    var cur = ""
+    for i in 0..len(text) {
+        let c = char_at(text, i)
+        if is_letter(c) {
+            cur = cur + chr(c)
+        } else if len(cur) > 0 {
+            out.push(cur)
+            cur = ""
+        }
+    }
+    if len(cur) > 0 {
+        out.push(cur)
+    }
+    out
+}
+
+fn main() {
+    var top = 10
+    let a = args()
+    if a.len() > 0 && is_int(a[0]) {
+        top = parse_int(a[0])
+    }
+    let freq: {String: Int} = {}
+    for w in words(to_lower(read_stdin())) {
+        freq[w] = get_or(freq, w, 0) + 1
+    }
+    let counts: [Count] = []
+    for w in keys(freq) {
+        counts.push(Count { word: w, n: freq[w] })
+    }
+    let sorted = counts.sort(fn(a, b) = a.n > b.n || (a.n == b.n && a.word < b.word))
+    for i, c in sorted {
+        if i >= top {
+            break
+        }
+        println("${pad_left(str(c.n), 5, " ")}  ${c.word}")
+    }
+}

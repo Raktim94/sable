@@ -57,6 +57,35 @@ fn rt_str_eq(a: Int, b: Int) -> Int {
     0
 }
 
+// rt_str_cmp orders strings bytewise (unsigned), then by length: -1, 0 or 1.
+fn rt_str_cmp(a: Int, b: Int) -> Int {
+    let na = slen(a)
+    let nb = slen(b)
+    var n = na
+    if nb < n {
+        n = nb
+    }
+    var i = 0
+    while i < n {
+        let x = peek8(a + 8 + i)
+        let y = peek8(b + 8 + i)
+        if x != y {
+            if x < y {
+                return -1
+            }
+            return 1
+        }
+        i += 1
+    }
+    if na < nb {
+        return -1
+    }
+    if na > nb {
+        return 1
+    }
+    0
+}
+
 fn rt_str_from_int(v: Int) -> Int {
     let b = state_addr() + ST_SCRATCH + SC_NUM
     let n = itoa(v, b)

@@ -9,7 +9,7 @@ struct Node { var value: Int, var next: Node? }      // fields immutable unless 
 fn fib(n: Int) -> Int { if n < 2 { return n }; return fib(n-1) + fib(n-2) }
 fn main() { let x = 5; var i = 0; while i < x { i = i + 1 }; println(i) }
 ```
-Types: `Int` (64-bit signed, overflow/div-by-zero panic with exit 101), `Bool`, `String` (immutable, `+` concatenates),
+Strings compare with `== != < <= > >=` (bytewise, then by length). Types: `Int` (64-bit signed, overflow/div-by-zero panic with exit 101), `Bool`, `String` (immutable, `+` concatenates),
 structs (GC heap), `T?` for String/struct only (non-null otherwise; `none`, `x == none`, `if let v = x { } else { }`).
 Enums (tagged unions, heap-allocated): `enum Shape { Circle(Int)\n Rect(Int, Int)\n Empty }`; construct with `Circle(2)` / `Empty`;
 consume with `match s { Circle(r) => { ... } Empty => 0 }`. Matches must be exhaustive (or have `_`);

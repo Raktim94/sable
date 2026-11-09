@@ -1285,6 +1285,10 @@ func (c *Checker) checkBinary(x *Binary) {
 		c.expectType(x.R, tyInt, "for arithmetic")
 	case LT, LE, GT, GE:
 		x.T = tyBool
+		if lt.Kind == TString && !lt.Opt {
+			c.expectType(x.R, tyString, "for string comparison")
+			return
+		}
 		c.expectType(x.L, tyInt, "for comparison")
 		c.expectType(x.R, tyInt, "for comparison")
 	case ANDAND, OROR:
