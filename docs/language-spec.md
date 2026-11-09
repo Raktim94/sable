@@ -1,4 +1,6 @@
-# Sable language v0.1 (implemented subset)
+# Sable language reference (implemented subset)
+
+For a guided introduction read [tour.md](tour.md); this file is the terse reference.
 
 Everything below compiles and is tested. Anything else in the project brief is **planned, not implemented**.
 
@@ -10,11 +12,11 @@ fn main() { let x = 5; var i = 0; while i < x { i = i + 1 }; println(i) }
 Types: `Int` (64-bit signed, overflow/div-by-zero panic with exit 101), `Bool`, `String` (immutable, `+` concatenates),
 structs (GC heap), `T?` for String/struct only (non-null otherwise; `none`, `x == none`, `if let v = x { } else { }`).
 Enums (tagged unions, heap-allocated): `enum Shape { Circle(Int)\n Rect(Int, Int)\n Empty }`; construct with `Circle(2)` / `Empty`;
-consume with statement-form `match s { Circle(r) => { ... } Empty => { ... } _ => { ... } }`. Matches must be exhaustive (or have `_`);
-variant names are global in v0.1; no `match` expressions, nested patterns or guards yet.
+consume with `match s { Circle(r) => { ... } Empty => 0 }`. Matches must be exhaustive (or have `_`);
+variant names are global; no nested patterns or guards yet.
 Statements: `let`/`var`, assignment, `if`/`else`/`else if`, `while`, `break`, `continue`, `return`, calls.
 Built-ins: `print println str len gc heap_objects heap_bytes gc_cycles assert`. Newline ends a statement (Go rule).
-Limits: <=6 params, <=64 fields, no generics/traits/arrays/maps/closures/modules/errors-as-values/async.
+Limits: <=6 params, <=64 fields; no traits/`impl` blocks, tuples, sized ints, async or modules with visibility.
 Struct `==` is rejected (identity vs structural undecided). Diagnostics: docs/diagnostics.md.
 
 Arrays: type `[T]`, literal `[1, 2]`, `let xs: [Int] = []`, `xs[i]` (bounds-checked, panic exit 101), `xs[i] = v`, `push(xs, v)`, `len(xs)`.
@@ -38,9 +40,21 @@ Implemented by monomorphization: each distinct instantiation is compiled like ha
 There are no trait bounds: operations are checked per instance, so `biggest<String>` using `>` is an error that names the instance.
 Limits: no explicit call-site type arguments, generic functions cannot be used as values, at most 2000 instances per program (E0302).
 
-## Function values (implemented)
-Type `fn(A, B) -> R`. A named top-level function is a value (`apply(double, 21)`, `{"d": double}`, struct fields); call through
-a variable or expression (`f(x)`, `op.run(10)`). **No closures yet**: function values cannot capture local variables.
+## Expressions: `if`, `match`, method calls (implemented)
+`if c { a } else { b }`, `if let v = f() { a } else e { b }` and `match x { ... }` are expressions when every branch ends in an
+expression (an `else` is then required); all branches must have one type (or the context's type, e.g. the declared
+return type). A function whose body ends in an `if`/`match` returns it. `match` arms may be `Pattern => expr` or
+`Pattern => { block }`; patterns are variants, `_`, or Int / String / Bool literals (`1 | 2 => ...`, `-1`, `"en"`, `true`).
+Literal matches need `_` unless both Bool values appear. Compound assignment: `+= -= *= /= %=`.
+`x.f(a, b)` is sugar for `f(x, a, b)` when `x` has no field `f` (works for user functions, generics and built-ins:
+`xs.push(1)`, `s.len()`, `xs.map(g)`).
+
+## Function values and closures (implemented)
+Type `fn(A, B) -> R` (at most 5 parameters). A named top-level function is a value (`apply(double, 21)`, `{"d": double}`, struct fields); call through
+a variable or expression (`f(x)`, `op.run(10)`). Lambdas: `fn(x: Int) -> Int { x + n }`, `fn(x) = x * k`; parameter and result types
+may be omitted where the context fixes them (call arguments, annotated `let`, struct fields, array elements, returns).
+A lambda **captures `let` variables and parameters by value**; capturing a `var` is error E0312. Implementation: a function value is a
+GC-managed closure object `[code, captures...]`, called with the object in `rdi` (named functions go through a tiny shim).
 `panic(msg)` stops the program (exit 101, trace in `-g`) and counts as never returning.
 
 ## Errors (implemented)

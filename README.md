@@ -43,27 +43,35 @@ Building the compiler needs Go 1.26+. **Compiling Sable programs needs nothing e
 
 ```sh
 git clone https://github.com/Raktim94/sable && cd sable
-go build -o sable ./cmd/sable
+go build -o sable ./cmd/sable                # or: sh install.sh  (builds and installs to ~/.local/bin)
 
-./sable run examples/hello.sb              # compile to a temp binary and run it
-./sable build -o hello examples/hello.sb   # 13 KB static executable
-./sable run -g file.sb                     # debug build: panics print a stack trace with file:line
-./sable check --json file.sb               # machine-readable diagnostics for tools and AI agents
-./sable asm file.sb                        # inspect generated assembly
+./sable new myapp && cd myapp                # project with a web handler and tests
+../sable test                                # run test_* functions in *_test.sb files
+../sable run main.sb                         # serve on http://127.0.0.1:8080
 
-go test ./...                              # full suite (also builds and runs programs with an empty PATH)
+./sable run examples/hello.sb                # compile to a temp binary and run it
+./sable build -o hello examples/hello.sb     # 13 KB static executable
+./sable run -g file.sb                       # debug build: panics print a stack trace with file:line
+./sable fmt                                  # format; `sable fmt --check` for CI
+./sable check --json file.sb                 # machine-readable diagnostics for tools and AI agents
+
+go test ./...                                # full suite (also builds and runs programs with an empty PATH)
 ```
+
+New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program see the
+[JSON todo API](examples/todo_api.sb).
 
 ## What works today
 
 | Area | Details |
 |---|---|
-| Language | `Int` `Float` `Bool` `String`, structs, enums with payloads + exhaustive `match`, **generics** (`Option<T>`, `fn map<T, U>`, inferred, zero runtime cost), **function values** `fn(A) -> B`, arrays `[T]`, hash maps `{K: V}`, optionals `T?`, `if let` / `while let`, `for` over ranges and arrays, `const`, bit operators, string interpolation `"${x}"`, tail-expression returns, `import` |
+| Language | `Int` `Float` `Bool` `String`, structs, enums with payloads + exhaustive `match` (also on Int/String/Bool literals, and as an expression), `if` / `if let` as expressions, **generics** (`Option<T>`, `fn map<T, U>`, inferred, zero runtime cost), **closures** `fn(x) = x * k` (capture `let` variables), method-call syntax `xs.map(f)`, arrays `[T]`, hash maps `{K: V}`, optionals `T?`, `if let` / `while let`, `for` over ranges and arrays, `const`, bit operators, string interpolation `"${x}"`, tail-expression returns, `import` |
 | Errors | `T!` results, `fail`/`fail_code`, `?` propagation with automatic traces, `if let v = f() { } else e { }`; **ignoring a result is a compile error** |
 | Safety | non-null by default, bounds-checked arrays/strings, overflow and divide-by-zero panic (exit 101), no unsafe code outside the runtime |
 | Memory | precise, non-moving mark-sweep GC (cycles handled), 16-byte object headers, size-class heap: **about half the memory** of the earlier malloc-based runtime |
 | Toolchain | own x86-64 assembler + ELF64 writer, small-function inliner, dead-function elimination, ELF symbols (works with `gdb`, `objdump`, `nm`) |
-| Libraries (all written in Sable) | `std/list` (map, filter, fold, sort, reverse, ...), `std/option`, `std/json`, `std/http`, `std/html`, `std/serve`, `std/tensor` |
+| Tooling | `sable new` / `run` / `build` / `test` / `fmt` / `check --json`; `std/test` assertions; stack overflow reports a clear error (exit 101) |
+| Libraries (all written in Sable) | `std/list` (map, filter, fold, sort, reverse, ...), `std/str` (split, join, trim, replace, ...), `std/math`, `std/option`, `std/json`, `std/http`, `std/html`, `std/serve`, `std/tensor` |
 | AI foundation | `Float` + `exp`/`ln`/`sqrt`, `std/tensor` (CPU tensors: matmul, transpose, softmax, relu, dense layer) with shape errors as values; no SIMD/GPU yet, so slow |
 | Data | `std/json`: strict JSON parser with depth/size limits and serializer (integers only so far) |
 | Scale | `std/serve`: epoll event loop (thousands of connections per worker process, idle-timeout and size limits) + pre-fork workers; measured 113k req/s at 3000 concurrent clients with 0 errors |
@@ -85,16 +93,17 @@ go test ./...                              # full suite (also builds and runs pr
 |---|---|
 | Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run) |
 | x86-64 backend + runtime | working, unoptimised (stack-slot code, no register allocation) |
-| Traits/methods, closures that capture variables, sized ints, modules/visibility | not started |
+| Traits / `impl` blocks, closures capturing `var`, sized ints, tuples, modules/visibility | not started (functions + method-call syntax cover most uses) |
 | Threads, TLS, keep-alive, database drivers | not started (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |
-| Formatter, language server, package manager, `sable test` | not started |
+| Language server, package manager, editor plugins | not started (a TextMate grammar is in `editors/`) |
 
 The full ordered plan (about 100 items) is in [docs/TODO.md](docs/TODO.md); detailed status in [docs/STATUS.md](docs/STATUS.md).
 
 ## Documentation
 
+- **[Tour of the language (start here)](docs/tour.md)**
 - **[Handoff: architecture, conventions, pitfalls, numbers, next-round plan](docs/HANDOFF.md)**
 - [Language spec (implemented subset)](docs/language-spec.md) and [diagnostic codes](docs/diagnostics.md)
 - [Design goals: AI-token efficiency, memory, CPU/GPU](docs/design-goals.md)

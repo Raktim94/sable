@@ -1,0 +1,13 @@
+{
+  "name": "sable-language",
+  "displayName": "Sable",
+  "description": "Syntax highlighting for the Sable language",
+  "version": "0.1.0",
+  "publisher": "sable",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{ "id": "sable", "aliases": ["Sable", "sable"], "extensions": [".sb"], "configuration": "./language-configuration.json" }],
+    "grammars": [{ "language": "sable", "scopeName": "source.sable", "path": "./syntaxes/sable.tmLanguage.json" }]
+  }
+}

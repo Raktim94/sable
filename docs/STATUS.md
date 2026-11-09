@@ -1,17 +1,18 @@
-# Status (updated 2026-11-09)
+# Status (updated 2026-11-09, after the closures / expressions / tooling round)
 
 What exists and is tested (all programs under `tests/programs` also run under GC stress and as `-g` builds; `go test ./...`):
 
 | Area | State | Limits |
 |---|---|---|
 | Front end: lexer, parser, checker, JSON diagnostics | working; stable error codes (docs/diagnostics.md) | fuzzed only in short runs (45 s + 40 s) |
-| Types | Int, Float, Bool, String, structs, enums, arrays, maps, optionals `T?`, results `T!`, function values, **generics** | no traits/methods, no closures capturing variables, no sized ints, map keys Int/String only |
+| Types | Int, Float, Bool, String, structs, enums, arrays, maps, optionals `T?`, results `T!`, function values, closures (capture `let` by value), **generics**; `if`/`match` as expressions, literal patterns, method-call syntax | no traits/`impl`, closures cannot capture `var`, no tuples, no sized ints, map keys Int/String only |
 | Errors / debugging | `T!`, `fail`, `?` with traces, unused-result check, `panic`, `-g` stack traces | no error kinds / matching on type |
 | Native toolchain | own x86-64 assembler + ELF writer, no gcc/libc; inliner; dead-function elimination; symbols for gdb/objdump | Linux x86-64 only; no register allocation (fib 0.64 s vs Go 0.46 s, C -O2 0.21 s) |
 | Runtime (written in Sable) | size-class heap, mark-sweep GC (cycles), strings, arrays, maps, floats, math, files, sockets, epoll | single-threaded, non-generational, no weak refs/finalizers |
 | Standard library (in Sable) | http, html, json, serve (epoll), tensor (CPU), list, option | JSON ints only; tensors are plain loops; no TLS, no keep-alive |
 | Scale | epoll event loop + pre-fork workers: 113k req/s at 3000 clients, 0 errors (benchmarks/load) | no threads; no shared state across workers |
-| Security | static PIE, NX stack, bounds/overflow checks, size limits, escaping helpers, E0290 confines unsafe intrinsics to the runtime | no external audit; no stack canaries; deep recursion segfaults |
+| Security | static PIE, NX stack, bounds/overflow checks, size limits, escaping helpers, E0290 confines unsafe intrinsics to the runtime, stack overflow caught (exit 101 + message) | no external audit; no stack canaries |
 
-Not started: threads, TLS, database drivers, ARM64, GPU/CUDA, ONNX/DLPack, formatter, language server, package manager, `sable test`.
+Tooling now: `sable new/run/build/test/fmt/check/asm`, `std/test`, VS Code grammar (`editors/`), `install.sh`, release workflow.
+Not started: threads, TLS, keep-alive, database drivers, ARM64, GPU/CUDA, ONNX/DLPack, language server, package manager.
 Ordered plan: docs/TODO.md. Measurements: benchmarks/.

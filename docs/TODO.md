@@ -7,8 +7,8 @@
 - [x] results `T!`, `fail`, `?`, error traces, unused-result error
 - [x] string interpolation `"${x}"`
 - [x] `+=` `-=` `*=`, tail-expression returns, `fn f() = expr`
-- [ ] A1 `/=` `%=` compound ops; `&&=`-style not needed
-- [ ] A2 `match` as an expression; `match` on Int/String/Bool values
+- [x] A1 `/=` `%=` compound ops
+- [x] A2 `match` as an expression; `match` on Int/String/Bool values (`if`/`if let` as expressions too)
 - [ ] A3 modules: `import "path.sb"` with per-file diagnostics
 - [ ] A4 visibility (`pub`) and namespaced names
 - [x] A5 float type (`Float`, 64-bit IEEE, no implicit conversions)
@@ -17,7 +17,9 @@
 - [x] A8 generics for functions, structs, enums (monomorphisation, inference, instance limit)
 - [ ] A9 traits/interfaces + impl blocks, methods `x.f()`
 - [x] A10a function values (named functions, indirect calls)
-- [ ] A10 closures that capture variables
+- [x] A10 closures that capture `let` variables by value (capturing `var` is rejected, E0312)
+- [ ] A10b closures capturing `var` (needs heap cells)
+- [x] A21 method-call syntax `x.f(a)` = `f(x, a)` (UFCS)
 - [x] A11 `Option<T>` for any type via generics (std/option); the `T?` sugar still only covers reference types
 - [ ] A12 tuples, destructuring `let (a, b) = ...`
 - [ ] A13 char literals, UTF-8 string iteration, Unicode-safe `len`
@@ -27,7 +29,7 @@
 - [ ] A17 nested match patterns, guards, literals in patterns
 - [ ] A18 `defer` / `using` deterministic cleanup
 - [ ] A19 integer wrap/saturate/checked explicit ops
-- [ ] A20 `assert_eq`, test blocks `test "name" { }` + `sable test`
+- [x] A20 `assert_eq` (std/test) + `sable test` (test_* functions in *_test.sb)
 
 ## B. Errors and debugging
 - [x] stack traces on panics (`-g`), error traces through `?`
@@ -116,16 +118,16 @@
 - [x] G7 CI workflow (test, vet, race)
 
 ## H. Tooling
-- [ ] H1 `sable fmt` canonical formatter
-- [ ] H2 `sable test` runner
+- [x] H1 `sable fmt` (conservative re-indenter; not an AST pretty-printer)
+- [x] H2 `sable test` runner
 - [ ] H3 language server (diagnostics, hover, go-to-def)
 - [ ] H4 package manager + manifest
 - [ ] H5 `sable doc`
-- [ ] H6 `sable new` project template
+- [x] H6 `sable new` project template
 - [ ] H7 MCP/agent tool interface
-- [ ] H8 syntax highlighting grammar (TextMate/VS Code)
+- [x] H8 syntax highlighting grammar (TextMate/VS Code) in editors/
 - [ ] H9 playground
-- [ ] H10 installer / release binaries
+- [~] H10 `install.sh` (builds from source) + release workflow (untested until a tag is pushed)
 
 ## I. Docs and project
 - [ ] I1 re-verify research sources against official docs

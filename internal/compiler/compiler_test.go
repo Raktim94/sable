@@ -483,3 +483,23 @@ func TestTodoAPI(t *testing.T) {
 		t.Errorf("PUT should be 405: %s", r)
 	}
 }
+
+// TestTourCompiles type-checks every ```sable block in docs/tour.md (docs must not rot).
+func TestTourCompiles(t *testing.T) {
+	b, err := os.ReadFile("../../docs/tour.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := regexp.MustCompile("(?s)```sable\n(.*?)```").FindAllStringSubmatch(string(b), -1)
+	if len(blocks) < 8 {
+		t.Fatalf("expected many sable blocks, found %d", len(blocks))
+	}
+	for i, m := range blocks {
+		_, ds := compiler.Frontend(fmt.Sprintf("tour_%d.sb", i), m[1])
+		if ds.HasErrors() {
+			var sb strings.Builder
+			ds.WriteText(&sb)
+			t.Errorf("tour block %d does not compile:\n%s\n%s", i, m[1], sb.String())
+		}
+	}
+}
