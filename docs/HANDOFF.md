@@ -1,4 +1,4 @@
-# Handoff: everything needed to continue Sable (written 2026-11-09)
+# Handoff: everything needed to continue Sable (written 2026-11-09, updated after the "make it usable" round)
 
 Read this first in a new session. It is the single place that records how the project works, the conventions and pitfalls
 learned, the measured numbers, and the detailed plan for the next round. Companion files: `docs/TODO.md` (ordered backlog),
@@ -69,10 +69,34 @@ emits Intel-syntax text) -> `BuildELF` (asm.go: own x86-64 assembler + ELF64 wri
 `serve` (epoll loop: `serve(port, workers, handler)`; 10k conns/worker, 15 s idle, 1 MiB body, no keep-alive), `tensor` (CPU Float tensors), `list`, `option`.
 Examples: `examples/{hello,http_server,ssr_app,ssg_site,epoll_server}.sb`.
 
+## 3b. What changed in the "make it usable" round (read with section 3)
+- **Closures**: `Lambda` AST node; `checkLambda` synthesizes a `FuncDecl` (appended to `c.file.Funcs`, name `lambda_N`) whose first parameter is the
+  hidden closure pointer `$env`. Captures are by value of immutable symbols (`c.lams` stack + `lookup` threading through lambda boundaries, E0312 for `var`).
+  A function value is now a **GC struct `[code, captures...]`** (`TFunc` is `IsRef`); calls pass it in `rdi` and shift real args by one (`passArgs(args, 1)`),
+  max 5 declared params (E0313). Named functions used as values get a heap closure pointing at a register-shifting stub `sable_fv_<name>` (`gen.fvWrapper`).
+  Parameter types are inferred from context via `preLambda` (let annotation, return/tail, assignment, struct fields, array elements) and
+  `checkOpenLambdas`/`lamWantGeneric` (call arguments, including generics: lambdas are checked after the other arguments bind type parameters).
+- **Expressions**: `IfExpr{S *IfStmt}` and `MatchExpr{M *MatchStmt}`; `tailConvert` turns a trailing `if`/`match` statement into a value in value-returning
+  functions/lambdas/branches; `checkValueBlock` + `joinBranches` give branches one type (context type via `Want`, else first concrete). Codegen: `genIf(s, value)`,
+  `genMatch(s, value)`, `genValueBlock`. `match` also takes Int/String/Bool literal patterns (`MatchArm.Lits`, `|` alternatives).
+- **Method-call syntax** (UFCS): `CallValue.UFCS` holds the rewritten `Call`; `exprBase.checked` makes `checkExpr` idempotent (the compound-assign target node
+  is shared, and UFCS re-uses already-checked argument nodes). Inliner replaces such nodes by their `UFCS` call.
+- **Runtime/OS**: `rt/os.sb` (args, stdin, exit, file ops, list_dir, getrandom-based `random_int/random_hex`, `consttime_eq`); `_start` installs a SIGSEGV/SIGBUS
+  handler on an alternate stack (`sable_segv`, exit 101 + message) — requires `SA_RESTORER` or the kernel kills the process instead.
+  **`_start` must keep rdi/rsi (argc/argv) intact for `sable_start`** (a past regression: syscalls in `_start` clobber them).
+- **std**: `str` (split/join/trim/replace/...), `math`, `test` (assert_eq...), JSON floats (`JFloat`), `serve` with HTTP/1.1 keep-alive + pipelining and
+  smuggling-safe framing (rejects Transfer-Encoding / duplicate Content-Length). `http_response` no longer sends `Connection: close`; `serve` closes when the
+  client asks, speaks HTTP/1.0, or the response lacks Content-Length. Tests that read to EOF must send `Connection: close` (see `httpGet` helper).
+- **Tooling**: `cmd/sable/{main,tools}.go`: `new`, `test` (discovers `test_*` in `*_test.sb`, generates a `main` dispatching on env `SABLE_TEST`, one process per test),
+  `fmt` (`internal/format`, conservative re-indenter, raw-string/char-literal aware), `version`. Diagnostics print a source snippet with carets (`Diagnostics.Sources`).
+  `docs/tour.md` code blocks are compiled by `TestTourCompiles`. `install.sh`, `.github/workflows/release.yml` (untested until a tag is pushed), `editors/vscode`.
+- Small syntax: char literals (`'a'` -> Int), backtick raw strings, `P { x, y }`, `for i, x in xs`, string `< <= > >=`, `/=` `%=`.
+- Pitfall (again): `pkill -f <pattern>` killed the calling shell. Use `pgrep -x name` / PIDs.
+
 ## 4. Conventions that keep the suite meaningful
 - Every program in `tests/programs/*.sb` needs `.out` (stdout) and optionally `.exit`; the harness runs it normally, under `SABLE_GC_STRESS=1` (except `deep_list`),
   and as a `-g` build. Every file in `tests/errors/*.sb` lists the exact expected codes as `// expect-error: Exxxx` comments (one per expected diagnostic, in order).
-- New diagnostics get a stable code in `docs/diagnostics.md`; never reuse codes. Highest used so far: E0311 (see the file).
+- New diagnostics get a stable code in `docs/diagnostics.md`; never reuse codes. Highest used so far: E0316 (see the file).
 - Performance/safety claims must be backed by a measurement committed under `benchmarks/`.
 
 ## 5. Pitfalls learned (do not repeat)
@@ -99,7 +123,7 @@ interp/dynamic), build+run with an **empty PATH** (`TestNoExternalToolchain`), d
 connections and a split request), plus `FuzzFrontend` seeds. Not covered by a test: idle-timeout sweep (15 s), SSE/keep-alive (not implemented), TLS (not implemented).
 
 ## 8. Detailed plan for the next round (in recommended order)
-1. **Closures with captures** (A10). Design: capture by value for immutable `let` locals and by reference for `var` via heap "cells" is the safe rule; simplest first
+1. ~~Closures with captures (A10)~~ DONE (by-value captures; capturing `var` needs heap cells, A10b). Original notes: Design: capture by value for immutable `let` locals and by reference for `var` via heap "cells" is the safe rule; simplest first
    version = capture by value only (reject captured `var` with a clear error). Representation: a function value becomes a pointer to a heap object `[code, captured...]`
    (a struct-like object with a pointer mask) so the GC traces captures; calls pass the closure object in a hidden first argument (`rdi`); named functions get a tiny
    wrapper or a static closure object. Lambda syntax suggestion: `|x| x * 2` or `fn(x: Int) -> Int { ... }`. Touches: parser (lambda), checker (free variable analysis,
