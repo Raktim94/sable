@@ -253,6 +253,12 @@ std/math: small numeric helpers (Int unless the name says otherwise).
     fn pow(base: Int, exp: Int) -> Int
     fn fmin(a: Float, b: Float) -> Float
     fn fmax(a: Float, b: Float) -> Float
+    fn round(x: Float) -> Float
+        round rounds half away from zero.
+    fn fmt_float(f: Float, decimals: Int) -> String
+        fmt_float formats f with exactly `decimals` digits after the point (0..15), rounding half away from zero:
+        fmt_float(3.14159, 2) == "3.14". Printing a Float with println / "${f}" keeps up to 6 fractional digits.
+        Values with magnitude beyond about 9e15 / 10^decimals fall back to the default formatting.
 
 ## std/net
 
