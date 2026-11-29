@@ -1,0 +1,64 @@
+# Sable for coding agents
+
+Sable compiles `.sb` source straight to a static x86-64 Linux executable (no gcc, no libc). Use this page as the quick reference
+when writing Sable; the full details are in [docs/tour.md](docs/tour.md), [docs/language-spec.md](docs/language-spec.md) and the
+generated standard library reference [docs/stdlib.md](docs/stdlib.md).
+
+## Loop
+```sh
+go build -o sable ./cmd/sable            # once
+sable check --json app.sb                # machine-readable diagnostics: code, span, expected/actual, help
+sable explain E0210                      # what a diagnostic code means
+sable run app.sb                         # build to a temp file and run
+sable test                               # runs test_* functions in *_test.sb files
+sable fmt                                # formats in place
+sable doc all                            # signatures of the whole standard library
+```
+Fix errors by their `code` and `help`; warnings (`W0001` unused variable) never fail a build; silence one by naming the variable `_x`.
+
+## Language in one screen
+```text
+import "std/http"                          // std modules; "other.sb" imports a file next to this one
+struct User { id: Int, name: String }      // fields immutable unless `var`
+enum Shape { Circle(Int), Rect(Int, Int) }
+fn area(s: Shape) -> Int { match s { Circle(r) => 3 * r * r, Rect(w, h) => w * h } }   // match is exhaustive
+fn parse(s: String) -> Int! {              // T! = value or Error
+    if !is_int(s) { return fail_code(400, "bad number: ${s}") }
+    parse_int(s)
+}
+fn use() -> Int! { let n = parse("5")?; n * 2 }          // ? returns the error early (with a trace)
+let u2 = User { ..u, name: "x" }           // struct update
+let xs = [1, 2, 3]; let m: {String: Int} = {}; let o: Int? = none     // arrays, maps, optionals
+if let v = parse("1") { ... } else e { println(err_msg(e)) }
+let f = fn(x: Int) -> Int = x + 1          // closures capture let by value, var by reference
+```
+Types: `Int` (64-bit, overflow panics), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int or String),
+`T?`, `T!`, function types, generics (`fn first<T>(xs: [T]) -> Option<T>`, inferred from arguments or the expected type).
+Errors: `fail`, `fail_code(code, msg)`, `fail_err(e)`, `err_wrap(e, "context")`, `err_msg`, `err_code`, `err_trace`.
+Ignoring a `T!` result is a compile error.
+
+## Web service skeleton
+```text
+import "std/http"
+import "std/router"
+import "std/serve"
+
+fn handle(req: String) -> String {
+    let path = http_path(req)
+    if route_is(req, "GET", "/users/:id") { return http_json(200, "{\"id\":\"${route_param("/users/:id", path, "id")}\"}") }
+    http_text(404, "not found\n")
+}
+fn main() { serve(8080, 1, fn(r) = handle(r)) }     // port, worker processes, handler
+```
+See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `examples/http_server.sb`. Handlers are synchronous; scale with worker
+processes. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
+
+## Not available yet (do not generate code that needs these)
+Tuples, traits/`impl`, sized ints (`U8`, `I32`), nested match patterns and guards, `defer`, `format()`, printing arrays/structs,
+automatic JSON for structs, threads, TLS, databases, WebSockets/SSE, regex, time zones, namespaces/`pub`, a package manager.
+Work around: structs instead of tuples, plain functions instead of traits, a reverse proxy for TLS, files or an HTTP service instead of a database.
+Each gap is tracked as an issue: https://github.com/Raktim94/sable/issues
+
+## Rules when changing the compiler
+`go vet ./... && gofmt -l . && go test ./...` must pass; every behaviour needs a program in `tests/programs/` (+`.out`) or
+`tests/errors/`; regenerate `docs/stdlib.md` after std changes; keep the self-hosted lexer/parser (`selfhost/`) in sync with the Go ones. See CONTRIBUTING.md.

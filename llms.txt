@@ -1,0 +1,9 @@
+# Sable
+> A native programming language and compiler for fast, memory-lean, secure web servers. Compiles to static x86-64 Linux binaries with no gcc, no libc; runtime and standard library are written in Sable.
+
+- [Agent guide](AGENTS.md): commands, syntax cheat sheet, web skeleton, what is not available yet
+- [Tour](docs/tour.md): 15-minute introduction (compiled by the test suite)
+- [Language spec](docs/language-spec.md)
+- [Standard library reference](docs/stdlib.md): generated, always current
+- [Diagnostics](docs/diagnostics.md): stable error and warning codes
+- [Examples](examples/): JSON API, SSR app, HTTP server, CLI tools
