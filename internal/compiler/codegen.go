@@ -116,6 +116,13 @@ func GenerateOpts(f *File, o Options) string {
 		"\tmov rdi, 11\n\tlea rsi, [rip + sable_sigdata + 32]\n\txor edx, edx\n\tmov r10, 8\n\tmov rax, 13\n\tsyscall\n"+
 		"\tmov rdi, 7\n\tlea rsi, [rip + sable_sigdata + 32]\n\txor edx, edx\n\tmov r10, 8\n\tmov rax, 13\n\tsyscall\n"+
 		"\tmov rdi, QWORD PTR [rsp]\n\tlea rsi, [rsp + 8]\n\tcall sable_start\n\tud2\n"+
+		"\t.globl sable_sigterm\nsable_sigterm:\n\tmov QWORD PTR [rip + sable_rt_state + 1088], 1\n\tret\n"+
+		"\t.globl sable_sigret\nsable_sigret:\n\tmov rax, 15\n\tsyscall\n\tud2\n"+
+		// catch_shutdown(): SIGTERM and SIGINT set the shutdown flag instead of killing the process (no SA_RESTART, so blocking calls return).
+		"\t.globl sable_catch_shutdown\nsable_catch_shutdown:\n\tlea rax, [rip + sable_sigterm]\n\tmov QWORD PTR [rip + sable_sigdata + 64], rax\n\tmov QWORD PTR [rip + sable_sigdata + 72], 67108864\n"+
+		"\tlea rax, [rip + sable_sigret]\n\tmov QWORD PTR [rip + sable_sigdata + 80], rax\n\tmov QWORD PTR [rip + sable_sigdata + 88], 0\n"+
+		"\tmov rdi, 15\n\tlea rsi, [rip + sable_sigdata + 64]\n\txor edx, edx\n\tmov r10, 8\n\tmov rax, 13\n\tsyscall\n"+
+		"\tmov rdi, 2\n\tlea rsi, [rip + sable_sigdata + 64]\n\txor edx, edx\n\tmov r10, 8\n\tmov rax, 13\n\tsyscall\n\tret\n"+
 		"\t.globl sable_segv\nsable_segv:\n\tmov rax, 1\n\tmov rdi, 2\n\tlea rsi, [rip + .Lsegvmsg]\n\tmov rdx, %d\n\tsyscall\n\tmov rax, 231\n\tmov rdi, 101\n\tsyscall\n\tud2\n", mf, len(segvMsg))
 	g.out.WriteString("\t.section .rodata\n\t.balign 8\n")
 	fmt.Fprintf(&g.out, ".Lsegvmsg:\n\t.byte %s\n\t.balign 8\n", byteList(segvMsg))
@@ -132,7 +139,7 @@ func GenerateOpts(f *File, o Options) string {
 		g.out.WriteString("\t.balign 8\n")
 	}
 	g.out.WriteString("\t.bss\n\t.balign 4096\n\t.globl sable_rt_state\nsable_rt_state:\n\t.zero 8192\n")
-	g.out.WriteString("sable_sigdata:\n\t.zero 64\n\t.balign 16\nsable_altstack:\n\t.zero 65536\n")
+	g.out.WriteString("sable_sigdata:\n\t.zero 96\n\t.balign 16\nsable_altstack:\n\t.zero 65536\n")
 	return g.out.String()
 }
 

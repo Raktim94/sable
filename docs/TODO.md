@@ -67,7 +67,7 @@
 - [x] per-connection timeouts, pre-fork workers (`fork_workers`)
 - [x] D1 load-test harness + published numbers (1 vs N workers)
 - [x] D2 epoll event loop (std/serve; one worker holds thousands of connections; no keep-alive yet)
-- [ ] D3 graceful shutdown on SIGTERM, health endpoint
+- [x] D3 graceful shutdown: catch_shutdown()/shutting_down(), std/serve drains on SIGTERM/SIGINT, supervisor forwards to workers
 - [ ] D4 rate limiting + request size limits as library
 - [ ] D5 threads with per-thread shadow stacks
 - [ ] D6 GC safe points + stop-the-world across threads

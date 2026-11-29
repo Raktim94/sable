@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1128,5 +1129,50 @@ func TestSelfHostedFormatter(t *testing.T) {
 	}
 	if checked < 400 {
 		t.Fatalf("only %d inputs compared", checked)
+	}
+}
+
+// TestGracefulShutdown: SIGTERM (and SIGINT) make a std/serve server stop accepting, close idle keep-alive connections,
+// and exit with status 0 within a moment, with its workers gone too.
+func TestGracefulShutdown(t *testing.T) {
+	exe := build(t, "../../examples/epoll_server.sb")
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		ln, _ := net.Listen("tcp", "127.0.0.1:0")
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		cmd := exec.Command(exe)
+		cmd.Env = append(os.Environ(), "PORT="+strconv.Itoa(port), "WORKERS=2")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if r := httpGet(t, port, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.HasPrefix(r, "HTTP/1.1 200") {
+			cmd.Process.Kill()
+			t.Fatalf("server not healthy: %s", r)
+		}
+		idle, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port)) // an idle connection must not delay shutdown
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer idle.Close()
+		start := time.Now()
+		cmd.Process.Signal(sig)
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("%v: server should exit 0, got %v", sig, err)
+			}
+			if d := time.Since(start); d > 3*time.Second {
+				t.Errorf("%v: shutdown took %v", sig, d)
+			}
+		case <-time.After(8 * time.Second):
+			cmd.Process.Kill()
+			t.Fatalf("%v: server did not exit", sig)
+		}
+		if c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second); err == nil {
+			c.Close()
+			t.Errorf("%v: port still accepting after shutdown", sig)
+		}
 	}
 }

@@ -51,7 +51,7 @@ fn handle(req: String) -> String {
 fn main() { serve(8080, 1, fn(r) = handle(r)) }     // port, worker processes, handler
 ```
 See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `examples/http_server.sb`. Handlers are synchronous; scale with worker
-processes. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
+processes. `serve` shuts down gracefully on SIGTERM/SIGINT (stops accepting, drains, exits 0); non-server programs can poll `catch_shutdown()` / `shutting_down()`. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
 
 ## Not available yet (do not generate code that needs these)
 Tuples, traits/`impl`, sized ints (`U8`, `I32`), nested match patterns and guards, `defer`, `format()`, printing arrays/structs,

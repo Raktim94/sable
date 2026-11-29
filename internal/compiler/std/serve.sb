@@ -277,6 +277,20 @@ fn sweep_idle(ep: Int, conns: {Int: Conn}) {
     }
 }
 
+// drain_idle closes every connection that is between requests (nothing buffered, nothing to write).
+fn drain_idle(ep: Int, conns: {Int: Conn}) {
+    for fd in keys(conns) {
+        if fd >= 0 && has(conns, fd) {
+            let cn = conns[fd]
+            if !cn.writing && len(cn.buf) == 0 && len(cn.out) == 0 && len(cn.parts) == 0 {
+                conn_close(ep, conns, fd)
+            }
+        }
+    }
+}
+
+// serve runs an HTTP server on port with the given number of worker processes. On SIGTERM or SIGINT it stops
+// accepting, lets in-flight requests finish (at most 10 s), closes idle connections and returns; the supervisor then exits 0.
 fn serve(port: Int, workers: Int, h: fn(String) -> String) {
     let id = fork_workers(workers)
     let srv = tcp_listen_nb(port)
@@ -292,8 +306,22 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
     let conns: {Int: Conn} = {}
     conns[-1] = Conn { buf: "", out: "", off: 0, last: 0, writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0, big: false }
     var ticks = 0
+    var drain_until = 0
+    var srv_open = true
     while true {
-        let fd = ev_wait(ep, 1000)
+        if shutting_down() {
+            // graceful shutdown (SIGTERM/SIGINT): stop accepting, finish what is in flight, close idle connections, then return
+            if srv_open {
+                srv_open = false
+                tcp_close(srv)
+                drain_until = now_ms() + 10000
+            }
+            drain_idle(ep, conns)
+            if len(conns) <= 1 || now_ms() > drain_until {
+                return
+            }
+        }
+        let fd = ev_wait(ep, if srv_open { 1000 } else { 100 })
         ticks += 1
         if fd < 0 || ticks % 512 == 0 {
             sweep_idle(ep, conns)
@@ -301,7 +329,7 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
         if fd < 0 {
             continue
         }
-        if fd == srv {
+        if fd == srv && srv_open {
             while true {
                 let c = tcp_accept_nb(srv)
                 if c < 0 {

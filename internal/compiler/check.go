@@ -123,6 +123,8 @@ var builtins = map[string]*builtin{
 	"eprintln":          {"eprintln", []Type{tyString}, tyUnit, "sable_eprintln"},
 	"unix_time":         {"unix_time", nil, tyInt, "sable_unix_time"},
 	"now_ms":            {"now_ms", nil, tyInt, "sable_now_ms"},
+	"catch_shutdown":    {"catch_shutdown", nil, tyUnit, "sable_catch_shutdown"},
+	"shutting_down":     {"shutting_down", nil, tyBool, "sable_shutting_down"},
 	"sleep_ms":          {"sleep_ms", []Type{tyInt}, tyUnit, "sable_sleep_ms"},
 	"tcp_listen":        {"tcp_listen", []Type{tyInt}, tyInt, "sable_tcp_listen"},
 	"tcp_accept":        {"tcp_accept", []Type{tyInt}, tyInt, "sable_tcp_accept"},

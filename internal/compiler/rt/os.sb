@@ -6,6 +6,10 @@ const ST_STDIN_BUF = 1040
 const ST_STDIN_POS = 1048
 const ST_STDIN_LEN = 1056
 const ST_LINEBUF = 1064
+const ST_SHUTDOWN = 1088 // set to 1 by the SIGTERM/SIGINT handler (sable_sigterm in codegen.go) after catch_shutdown()
+
+// rt_shutting_down reports whether a termination signal has arrived since catch_shutdown().
+fn rt_shutting_down() -> Int = gget(ST_SHUTDOWN)
 const LINE_MAX = 1048576
 
 fn rt_args() -> Int {
