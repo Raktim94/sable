@@ -1,0 +1,1071 @@
+// Self-hosted assembler and ELF64 writer (stage 5 of docs/selfhost.md). A port of internal/compiler/asm.go: it reads the
+// Intel-syntax assembly text the code generator emits and writes the same static x86-64 Linux executable, byte for byte
+// (checked by TestSelfHostedAssembler). Usage: asm input.s output-elf
+import "std/str"
+
+const SEC_TEXT = 0
+const SEC_RODATA = 1
+const SEC_BSS = 2
+const PAGE = 4096
+
+// Registers are looked up by name; the value is size * 32 + number (sizes: 8, 4, 1 bytes; 16 for xmm).
+fn reg_table() -> {String: Int} {
+    let m: {String: Int} = {}
+    let r64 = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"]
+    let r32 = ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"]
+    let r8 = ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil"]
+    for i in 0..8 {
+        m[r64[i]] = 8 * 32 + i
+        m[r32[i]] = 4 * 32 + i
+        m[r8[i]] = 32 + i
+    }
+    for i in 0..16 {
+        m["xmm${i}"] = 16 * 32 + i
+    }
+    for i in 8..16 {
+        m["r${i}"] = 8 * 32 + i
+        m["r${i}d"] = 4 * 32 + i
+        m["r${i}b"] = 32 + i
+    }
+    m
+}
+
+// An operand. kind: 'r' register, 'i' immediate, 'm' memory, 'l' label.
+struct Operand {
+    var kind: Int
+    var rnum: Int
+    var rsize: Int
+    var imm: Int
+    var label: String
+    var base: Int
+    var rip: Bool
+    var disp: Int
+    var msize: Int
+    var mlabel: String
+}
+
+fn new_operand(kind: Int) -> Operand {
+    Operand { kind: kind, rnum: 0, rsize: 0, imm: 0, label: "", base: 0 - 2, rip: false, disp: 0, msize: 0, mlabel: "" }
+}
+
+struct Asm {
+    var cur: Int
+    var bss_len: Int
+    var line: Int
+    var err: String
+    text: [Int]
+    rodata: [Int]
+    regs: {String: Int}
+    lab_sec: {String: Int}
+    lab_off: {String: Int}
+    fx_sec: [Int]
+    fx_off: [Int]
+    fx_end: [Int]
+    fx_label: [String]
+    fx_add: [Int]
+}
+
+fn new_asm() -> Asm {
+    Asm {
+        cur: 0, bss_len: 0, line: 0, err: "", text: [], rodata: [], regs: reg_table(),
+        lab_sec: {}, lab_off: {}, fx_sec: [], fx_off: [], fx_end: [], fx_label: [], fx_add: []
+    }
+}
+
+fn fail_at(a: Asm, msg: String) {
+    if len(a.err) == 0 {
+        a.err = "asm line ${a.line}: ${msg}"
+    }
+}
+
+fn buf(a: Asm, sec: Int) -> [Int] = if sec == SEC_TEXT { a.text } else { a.rodata }
+
+fn emit(a: Asm, b: Int) {
+    push(buf(a, a.cur), b & 255)
+}
+
+fn emit_all(a: Asm, bs: [Int]) {
+    for b in bs {
+        emit(a, b)
+    }
+}
+
+fn pos(a: Asm) -> Int = if a.cur == SEC_BSS { a.bss_len } else { len(buf(a, a.cur)) }
+
+// ---- numbers ----
+
+fn digit_val(c: Int) -> Int {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55
+    }
+    -1
+}
+
+// parse_num parses decimal or 0x hexadecimal with an optional sign; None-like failure is reported through ok.
+struct Num {
+    ok: Bool
+    v: Int
+}
+
+fn parse_num(s: String) -> Num {
+    var i = 0
+    var neg = false
+    if len(s) > 0 && char_at(s, 0) == 45 {
+        neg = true
+        i = 1
+    } else if len(s) > 0 && char_at(s, 0) == 43 {
+        i = 1
+    }
+    var radix = 10
+    if i + 1 < len(s) && char_at(s, i) == 48 && (char_at(s, i + 1) == 120 || char_at(s, i + 1) == 88) {
+        radix = 16
+        i += 2
+    }
+    if i >= len(s) {
+        return Num { ok: false, v: 0 }
+    }
+    var acc = 0
+    while i < len(s) {
+        let d = digit_val(char_at(s, i))
+        if d < 0 || d >= radix {
+            return Num { ok: false, v: 0 }
+        }
+        // accumulate towards the sign so that -9223372036854775808 does not overflow
+        if neg {
+            acc = acc * radix - d
+        } else {
+            acc = acc * radix + d
+        }
+        i += 1
+    }
+    Num { ok: true, v: acc }
+}
+
+// ---- operand parsing ----
+
+fn tokenize(s: String) -> [String] {
+    let out: [String] = []
+    var i = 0
+    while i < len(s) {
+        let c = char_at(s, i)
+        if c == 32 {
+            i += 1
+        } else if c == 43 || c == 45 || c == 40 || c == 41 {
+            out.push(substr(s, i, 1))
+            i += 1
+        } else {
+            var j = i
+            while j < len(s) {
+                let d = char_at(s, j)
+                if d == 32 || d == 43 || d == 45 || d == 40 || d == 41 {
+                    break
+                }
+                j += 1
+            }
+            out.push(substr(s, i, j - i))
+            i = j
+        }
+    }
+    out
+}
+
+// walk evaluates ts[lo..hi) as a sum of terms and returns its numeric value; registers and labels are recorded in m.
+fn walk(a: Asm, m: Operand, ts: [String], lo: Int, hi: Int) -> Int {
+    var total = 0
+    var sign = 1
+    var i = lo
+    while i < hi {
+        let t = ts[i]
+        if t == "+" {
+            sign = 1
+        } else if t == "-" {
+            sign = 0 - 1
+        } else if t == "(" {
+            var depth = 1
+            var j = i + 1
+            while j < hi && depth > 0 {
+                if ts[j] == "(" {
+                    depth += 1
+                } else if ts[j] == ")" {
+                    depth -= 1
+                }
+                j += 1
+            }
+            total += sign * walk(a, m, ts, i + 1, j - 1)
+            i = j - 1
+            sign = 1
+        } else {
+            let n = parse_num(t)
+            if n.ok {
+                total += sign * n.v
+            } else if t == "rip" {
+                m.rip = true
+            } else if has(a.regs, t) && a.regs[t] / 32 == 8 {
+                m.base = a.regs[t] % 32
+            } else {
+                m.mlabel = t
+            }
+            sign = 1
+        }
+        i += 1
+    }
+    total
+}
+
+fn parse_mem(a: Asm, expr: String, size: Int) -> Operand {
+    let m = new_operand(109)
+    m.msize = size
+    let toks = tokenize(expr)
+    m.disp = walk(a, m, toks, 0, len(toks))
+    if !m.rip && m.base == 0 - 2 {
+        fail_at(a, "memory operand without base: [${expr}]")
+    }
+    m
+}
+
+fn parse_operand(a: Asm, raw: String) -> Operand {
+    var s = trim(raw)
+    var size = 0
+    for p in ["QWORD PTR ", "DWORD PTR ", "BYTE PTR "] {
+        if starts_with(s, p) {
+            size = if p == "QWORD PTR " { 8 } else if p == "DWORD PTR " { 4 } else { 1 }
+            s = trim(substr(s, len(p), len(s) - len(p)))
+        }
+    }
+    if starts_with(s, "[") && ends_with(s, "]") {
+        return parse_mem(a, substr(s, 1, len(s) - 2), size)
+    }
+    if has(a.regs, s) {
+        let r = new_operand(114)
+        r.rnum = a.regs[s] % 32
+        r.rsize = a.regs[s] / 32
+        return r
+    }
+    let n = parse_num(s)
+    if n.ok {
+        let o = new_operand(105)
+        o.imm = n.v
+        return o
+    }
+    if len(s) == 0 {
+        fail_at(a, "empty operand")
+    }
+    let l = new_operand(108)
+    l.label = s
+    l
+}
+
+// ---- encoding helpers ----
+
+fn fits_i8(v: Int) -> Bool = v >= 0 - 128 && v <= 127
+fn fits_i32(v: Int) -> Bool = v >= 0 - 2147483648 && v <= 2147483647
+
+fn rex(a: Asm, w: Bool, reg: Int, base: Int, force: Bool) {
+    var b = 64
+    if w {
+        b = b | 8
+    }
+    if reg >= 8 {
+        b = b | 4
+    }
+    if base >= 8 {
+        b = b | 1
+    }
+    if b != 64 || force {
+        emit(a, b)
+    }
+}
+
+fn is8_needing(r: Operand) -> Bool = r.rsize == 1 && r.rnum >= 4 && r.rnum < 8
+
+fn put_le(a: Asm, v: Int, n: Int) {
+    for i in 0..n {
+        emit(a, (v >> (8 * i)) & 255)
+    }
+}
+
+fn imm32(a: Asm, v: Int) {
+    put_le(a, v, 4)
+}
+
+fn patch32(b: [Int], at: Int, v: Int) {
+    for i in 0..4 {
+        b[at + i] = (v >> (8 * i)) & 255
+    }
+}
+
+fn add_fixup(a: Asm, off: Int, inst_end: Int, label: String, addend: Int) {
+    a.fx_sec.push(a.cur)
+    a.fx_off.push(off)
+    a.fx_end.push(inst_end)
+    a.fx_label.push(label)
+    a.fx_add.push(addend)
+}
+
+// emit_rm emits [REX] opcode modrm [sib] [disp] for (reg field, r/m operand). trailing is the number of immediate
+// bytes that follow, needed for rip-relative fixups.
+fn emit_rm(a: Asm, w: Bool, op: [Int], reg_field: Int, rm: Operand, flags: Int) {
+    let force = flags % 2 == 1
+    let trailing = flags / 2
+    if rm.kind == 114 {
+        rex(a, w, reg_field, rm.rnum, force || is8_needing(rm))
+        emit_all(a, op)
+        emit(a, 192 | ((reg_field & 7) << 3) | (rm.rnum & 7))
+        return
+    }
+    if rm.kind != 109 {
+        fail_at(a, "expected register or memory operand")
+        return
+    }
+    var base_num = 0
+    if !rm.rip {
+        base_num = rm.base
+    }
+    rex(a, w, reg_field, base_num, force)
+    emit_all(a, op)
+    let reg = (reg_field & 7) << 3
+    if rm.rip {
+        emit(a, reg | 5)
+        let off = pos(a)
+        emit_all(a, [0, 0, 0, 0])
+        if len(rm.mlabel) > 0 {
+            add_fixup(a, off, off + 4 + trailing, rm.mlabel, rm.disp)
+        } else {
+            patch32(buf(a, a.cur), off, rm.disp)
+        }
+        return
+    }
+    if len(rm.mlabel) > 0 {
+        fail_at(a, "label in non-rip memory operand")
+    }
+    let low = rm.base & 7
+    var mod = 128
+    if rm.disp == 0 && low != 5 {
+        mod = 0
+    } else if fits_i8(rm.disp) {
+        mod = 64
+    }
+    emit(a, mod | reg | low)
+    if low == 4 {
+        emit(a, 36)
+    }
+    if mod == 64 {
+        emit(a, rm.disp)
+    } else if mod == 128 {
+        imm32(a, rm.disp)
+    }
+}
+
+fn rel_fixup(a: Asm, label: String) {
+    let off = pos(a)
+    emit_all(a, [0, 0, 0, 0])
+    add_fixup(a, off, off + 4, label, 0)
+}
+
+// ---- instruction encoding ----
+
+fn arith_base(mn: String) -> Int {
+    match mn {
+        "add" => 0
+        "or" => 8
+        "and" => 32
+        "sub" => 40
+        "xor" => 48
+        _ => 56
+    }
+}
+
+fn arith_digit(mn: String) -> Int {
+    match mn {
+        "add" => 0
+        "or" => 1
+        "and" => 4
+        "sub" => 5
+        "xor" => 6
+        _ => 7
+    }
+}
+
+// cc_code returns the condition-code nibble for a suffix such as "ne", or -1.
+fn cc_code(s: String) -> Int {
+    match s {
+        "a" => 7
+        "ae" => 3
+        "p" => 10
+        "np" => 11
+        "o" => 0
+        "e" => 4
+        "z" => 4
+        "ne" => 5
+        "nz" => 5
+        "l" => 12
+        "ge" => 13
+        "le" => 14
+        "g" => 15
+        _ => 0 - 1
+    }
+}
+
+fn arith(a: Asm, mn: String, dst: Operand, src: Operand) {
+    let base = arith_base(mn)
+    let digit = arith_digit(mn)
+    if src.kind == 105 {
+        let w = !(dst.kind == 114 && dst.rsize == 4)
+        if fits_i8(src.imm) {
+            emit_rm(a, w, [131], digit, dst, 1 * 2)
+            emit(a, src.imm)
+        } else if fits_i32(src.imm) {
+            emit_rm(a, w, [129], digit, dst, 4 * 2)
+            imm32(a, src.imm)
+        } else {
+            fail_at(a, "immediate does not fit in 32 bits")
+        }
+    } else if src.kind == 114 && (dst.kind == 114 || dst.kind == 109) {
+        var op = base + 1
+        if src.rsize == 1 {
+            op = base
+        }
+        emit_rm(a, src.rsize == 8, [op], src.rnum, dst, if is8_needing(src) { 1 } else { 0 })
+    } else if dst.kind == 114 && src.kind == 109 {
+        emit_rm(a, dst.rsize == 8, [base + 3], dst.rnum, src, 0)
+    } else {
+        fail_at(a, "unsupported ${mn} operands")
+    }
+}
+
+fn mov(a: Asm, abs: Bool, dst: Operand, src: Operand) {
+    if dst.kind == 114 && src.kind == 105 {
+        if dst.rsize == 4 {
+            rex(a, false, 0, dst.rnum, false)
+            emit(a, 184 + (dst.rnum & 7))
+            imm32(a, src.imm)
+        } else if !abs && fits_i32(src.imm) {
+            emit_rm(a, true, [199], 0, dst, 4 * 2)
+            imm32(a, src.imm)
+        } else {
+            rex(a, true, 0, dst.rnum, false)
+            emit(a, 184 + (dst.rnum & 7))
+            put_le(a, src.imm, 8)
+        }
+    } else if dst.kind == 114 && src.kind == 114 {
+        if dst.rsize != src.rsize {
+            fail_at(a, "mov between different register sizes")
+            return
+        }
+        emit_rm(a, dst.rsize == 8, [137], src.rnum, dst, 0)
+    } else if dst.kind == 114 && src.kind == 109 {
+        if dst.rsize != 8 {
+            fail_at(a, "only 64-bit register loads are supported")
+            return
+        }
+        emit_rm(a, true, [139], dst.rnum, src, 0)
+    } else if dst.kind == 109 && src.kind == 114 {
+        if src.rsize == 1 {
+            emit_rm(a, false, [136], src.rnum, dst, if is8_needing(src) { 1 } else { 0 })
+        } else {
+            emit_rm(a, src.rsize == 8, [137], src.rnum, dst, 0)
+        }
+    } else if dst.kind == 109 && src.kind == 105 {
+        if dst.msize != 8 {
+            fail_at(a, "mov [mem], imm needs QWORD PTR")
+            return
+        }
+        emit_rm(a, true, [199], 0, dst, 4 * 2)
+        imm32(a, src.imm)
+    } else {
+        fail_at(a, "unsupported mov operand combination")
+    }
+}
+
+fn need(a: Asm, mn: String, ops: [Operand], n: Int) -> Bool {
+    if len(ops) != n {
+        fail_at(a, "${mn} expects ${n} operand(s), got ${len(ops)}")
+        return false
+    }
+    true
+}
+
+fn instr(a: Asm, mn: String, ops: [Operand]) {
+    match mn {
+        "ret" => { emit(a, 195) }
+        "leave" => { emit(a, 201) }
+        "syscall" => { emit_all(a, [15, 5]) }
+        "ud2" => { emit_all(a, [15, 11]) }
+        "cqo" => { emit_all(a, [72, 153]) }
+        "push" => {
+            if need(a, mn, ops, 1) && ops[0].kind == 114 && ops[0].rnum < 8 {
+                emit(a, 80 + ops[0].rnum)
+            }
+        }
+        "call" | "jmp" => { instr_jump(a, mn, ops) }
+        "mov" | "movabs" => {
+            if need(a, mn, ops, 2) {
+                mov(a, mn == "movabs", ops[0], ops[1])
+            }
+        }
+        "movzx" => {
+            if need(a, mn, ops, 2) && ops[0].kind == 114 && ops[0].rsize == 4 {
+                let force = ops[1].kind == 114 && is8_needing(ops[1])
+                emit_rm(a, false, [15, 182], ops[0].rnum, ops[1], if force { 1 } else { 0 })
+            } else {
+                fail_at(a, "unsupported movzx")
+            }
+        }
+        "lea" => {
+            if need(a, mn, ops, 2) && ops[0].kind == 114 && ops[1].kind == 109 {
+                emit_rm(a, true, [141], ops[0].rnum, ops[1], 0)
+            } else {
+                fail_at(a, "unsupported lea")
+            }
+        }
+        "test" => {
+            if need(a, mn, ops, 2) && ops[0].kind == 114 && ops[1].kind == 114 {
+                emit_rm(a, true, [133], ops[1].rnum, ops[0], 0)
+            } else {
+                fail_at(a, "unsupported test")
+            }
+        }
+        "imul" => {
+            if need(a, mn, ops, 2) && ops[0].kind == 114 {
+                emit_rm(a, true, [15, 175], ops[0].rnum, ops[1], 0)
+            }
+        }
+        "neg" | "idiv" => {
+            if need(a, mn, ops, 1) {
+                emit_rm(a, true, [247], if mn == "idiv" { 7 } else { 3 }, ops[0], 0)
+            }
+        }
+        "shl" | "sar" => {
+            if need(a, mn, ops, 2) && ops[1].kind == 114 && ops[1].rsize == 1 && ops[1].rnum == 1 {
+                emit_rm(a, true, [211], if mn == "sar" { 7 } else { 4 }, ops[0], 0)
+            } else {
+                fail_at(a, "${mn} only supports a CL count")
+            }
+        }
+        "add" | "or" | "and" | "sub" | "xor" | "cmp" => {
+            if need(a, mn, ops, 2) {
+                arith(a, mn, ops[0], ops[1])
+            }
+        }
+        "movq" => { instr_movq(a, mn, ops) }
+        "addsd" | "subsd" | "mulsd" | "divsd" | "sqrtsd" => {
+            if need(a, mn, ops, 2) && ops[0].kind == 114 && ops[1].kind == 114 {
+                let op = match mn {
+                    "addsd" => 88
+                    "subsd" => 92
+                    "mulsd" => 89
+                    "divsd" => 94
+                    _ => 81
+                }
+                emit(a, 242)
+                emit_rm(a, false, [15, op], ops[0].rnum, ops[1], 0)
+            }
+        }
+        "ucomisd" => {
+            if need(a, mn, ops, 2) && ops[0].kind == 114 && ops[1].kind == 114 {
+                emit(a, 102)
+                emit_rm(a, false, [15, 46], ops[0].rnum, ops[1], 0)
+            }
+        }
+        "cvtsi2sd" => {
+            if need(a, mn, ops, 2) && ops[0].kind == 114 && ops[1].kind == 114 {
+                emit(a, 242)
+                emit_rm(a, true, [15, 42], ops[0].rnum, ops[1], 0)
+            }
+        }
+        "cvttsd2si" => {
+            if need(a, mn, ops, 2) && ops[0].kind == 114 && ops[1].kind == 114 {
+                emit(a, 242)
+                emit_rm(a, true, [15, 44], ops[0].rnum, ops[1], 0)
+            }
+        }
+        _ => { instr_cc(a, mn, ops) }
+    }
+}
+
+fn instr_jump(a: Asm, mn: String, ops: [Operand]) {
+    if !need(a, mn, ops, 1) {
+        return
+    }
+    if mn == "call" && ops[0].kind == 114 && ops[0].rsize == 8 {
+        emit_rm(a, false, [255], 2, ops[0], 0)
+        return
+    }
+    if ops[0].kind != 108 {
+        fail_at(a, "${mn} needs a label")
+        return
+    }
+    emit(a, if mn == "call" { 232 } else { 233 })
+    rel_fixup(a, ops[0].label)
+}
+
+fn instr_movq(a: Asm, mn: String, ops: [Operand]) {
+    if !need(a, mn, ops, 2) {
+        return
+    }
+    if ops[0].kind == 114 && ops[0].rsize == 16 && ops[1].kind == 114 && ops[1].rsize == 8 {
+        emit(a, 102)
+        emit_rm(a, true, [15, 110], ops[0].rnum, ops[1], 0)
+    } else if ops[0].kind == 114 && ops[0].rsize == 8 && ops[1].kind == 114 && ops[1].rsize == 16 {
+        emit(a, 102)
+        emit_rm(a, true, [15, 126], ops[1].rnum, ops[0], 0)
+    } else {
+        fail_at(a, "unsupported movq")
+    }
+}
+
+// instr_cc handles setcc and jcc.
+fn instr_cc(a: Asm, mn: String, ops: [Operand]) {
+    if starts_with(mn, "set") {
+        let cc = cc_code(substr(mn, 3, len(mn) - 3))
+        if cc >= 0 && need(a, mn, ops, 1) {
+            emit_rm(a, false, [15, 144 + cc], 0, ops[0], 0)
+            return
+        }
+    }
+    if char_at(mn, 0) == 106 {
+        let cc = cc_code(substr(mn, 1, len(mn) - 1))
+        if cc >= 0 && need(a, mn, ops, 1) && ops[0].kind == 108 {
+            emit_all(a, [15, 128 + cc])
+            rel_fixup(a, ops[0].label)
+            return
+        }
+    }
+    fail_at(a, "unsupported instruction \"${mn}\"")
+}
+
+// ---- directives and driver ----
+
+// split_operands splits on commas that are not inside brackets or parentheses.
+fn split_operands(s: String) -> [String] {
+    let out: [String] = []
+    var depth = 0
+    var start = 0
+    for i in 0..len(s) {
+        let c = char_at(s, i)
+        if c == 91 || c == 40 {
+            depth += 1
+        } else if c == 93 || c == 41 {
+            depth -= 1
+        } else if c == 44 && depth == 0 {
+            out.push(substr(s, start, i - start))
+            start = i + 1
+        }
+    }
+    out.push(substr(s, start, len(s) - start))
+    out
+}
+
+fn align(a: Asm, n: Int) {
+    while pos(a) % n != 0 {
+        if a.cur == SEC_BSS {
+            a.bss_len += 1
+        } else {
+            emit(a, 0)
+        }
+    }
+}
+
+// unquote decodes the double-quoted string of an .asciz directive (Go %q escapes).
+fn unquote(a: Asm, s: String) -> [Int] {
+    let out: [Int] = []
+    if len(s) < 2 || char_at(s, 0) != 34 || char_at(s, len(s) - 1) != 34 {
+        fail_at(a, "bad .asciz: not a quoted string")
+        return out
+    }
+    var i = 1
+    while i < len(s) - 1 {
+        let c = char_at(s, i)
+        if c != 92 {
+            out.push(c)
+            i += 1
+        } else {
+            let e = char_at(s, i + 1)
+            i += 2
+            match e {
+                110 => { out.push(10) }
+                116 => { out.push(9) }
+                114 => { out.push(13) }
+                48 => { out.push(0) }
+                120 => {
+                    out.push(digit_val(char_at(s, i)) * 16 + digit_val(char_at(s, i + 1)))
+                    i += 2
+                }
+                _ => { out.push(e) }
+            }
+        }
+    }
+    out
+}
+
+fn directive(a: Asm, name: String, rest: String) {
+    match name {
+        ".intel_syntax" | ".globl" => {}
+        ".text" => { a.cur = SEC_TEXT }
+        ".bss" => { a.cur = SEC_BSS }
+        ".section" => {
+            let sec = trim(split(rest, ",")[0])
+            if sec == ".rodata" {
+                a.cur = SEC_RODATA
+            } else if sec == ".text" {
+                a.cur = SEC_TEXT
+            } else if sec == ".bss" {
+                a.cur = SEC_BSS
+            } else {
+                fail_at(a, "unknown section \"${rest}\"")
+            }
+        }
+        ".balign" => {
+            let n = parse_num(trim(rest))
+            if !n.ok || n.v <= 0 {
+                fail_at(a, "bad .balign")
+                return
+            }
+            align(a, n.v)
+        }
+        ".zero" => {
+            let n = parse_num(trim(rest))
+            if !n.ok {
+                fail_at(a, "bad .zero")
+                return
+            }
+            if a.cur == SEC_BSS {
+                a.bss_len += n.v
+            } else {
+                for _i in 0..n.v {
+                    emit(a, 0)
+                }
+            }
+        }
+        ".quad" => {
+            let n = parse_num(trim(rest))
+            if !n.ok {
+                fail_at(a, "bad .quad (labels not supported)")
+                return
+            }
+            put_le(a, n.v, 8)
+        }
+        ".byte" => {
+            for p in split(rest, ",") {
+                let n = parse_num(trim(p))
+                if !n.ok {
+                    fail_at(a, "bad .byte")
+                    return
+                }
+                emit(a, n.v)
+            }
+        }
+        ".asciz" => {
+            emit_all(a, unquote(a, trim(rest)))
+            emit(a, 0)
+        }
+        _ => { fail_at(a, "unsupported directive ${name}") }
+    }
+}
+
+fn first_space(line: String) -> Int {
+    for i in 0..len(line) {
+        let c = char_at(line, i)
+        if c == 32 || c == 9 {
+            return i
+        }
+    }
+    -1
+}
+
+// assemble translates the generated assembly text into section bytes and label addresses.
+fn assemble(src: String) -> Asm {
+    let a = new_asm()
+    let all = split(src, "\n")
+    for i in 0..len(all) {
+        a.line = i + 1
+        let line = trim(all[i])
+        if len(line) == 0 || len(a.err) > 0 {
+            continue
+        }
+        if ends_with(line, ":") && first_space(line) < 0 {
+            let name = substr(line, 0, len(line) - 1)
+            if has(a.lab_sec, name) {
+                fail_at(a, "duplicate label ${name}")
+            }
+            a.lab_sec[name] = a.cur
+            a.lab_off[name] = pos(a)
+            continue
+        }
+        var mn = line
+        var rest = ""
+        let k = first_space(line)
+        if k >= 0 {
+            mn = substr(line, 0, k)
+            rest = trim(substr(line, k, len(line) - k))
+        }
+        if starts_with(mn, ".") {
+            directive(a, mn, rest)
+            continue
+        }
+        let ops: [Operand] = []
+        if len(rest) > 0 {
+            for p in split_operands(rest) {
+                ops.push(parse_operand(a, p))
+            }
+        }
+        instr(a, mn, ops)
+    }
+    a
+}
+
+// ---- linking: lay out sections and write an ELF64 static PIE ----
+
+fn align_up(v: Int, n: Int) -> Int = (v + n - 1) / n * n
+
+fn elf_put(out: [Int], at: Int, v: Int, n: Int) {
+    for i in 0..n {
+        out[at + i] = (v >> (8 * i)) & 255
+    }
+}
+
+fn pad_to(out: [Int], n: Int) {
+    while len(out) < n {
+        out.push(0)
+    }
+}
+
+fn append_n(out: [Int], v: Int, n: Int) {
+    for i in 0..n {
+        out.push((v >> (8 * i)) & 255)
+    }
+}
+
+fn append_str(b: [Int], s: String) -> Int {
+    let at = len(b)
+    for i in 0..len(s) {
+        b.push(char_at(s, i))
+    }
+    b.push(0)
+    at
+}
+
+// merge_sort orders strings bytewise (like Go's sort.Strings).
+fn merge_sort(xs: [String]) -> [String] {
+    if len(xs) <= 1 {
+        return xs
+    }
+    let mid = len(xs) / 2
+    let l: [String] = []
+    let r: [String] = []
+    for i in 0..len(xs) {
+        if i < mid {
+            l.push(xs[i])
+        } else {
+            r.push(xs[i])
+        }
+    }
+    let ls = merge_sort(l)
+    let rs = merge_sort(r)
+    let out: [String] = []
+    var i = 0
+    var j = 0
+    while i < len(ls) && j < len(rs) {
+        if rs[j] < ls[i] {
+            out.push(rs[j])
+            j += 1
+        } else {
+            out.push(ls[i])
+            i += 1
+        }
+    }
+    while i < len(ls) {
+        out.push(ls[i])
+        i += 1
+    }
+    while j < len(rs) {
+        out.push(rs[j])
+        j += 1
+    }
+    out
+}
+
+struct Layout {
+    text_off: Int
+    rodata_off: Int
+    bss_addr: Int
+    text_end: Int
+    rodata_end: Int
+}
+
+fn sec_base(l: Layout, sec: Int) -> Int = if sec == SEC_TEXT { l.text_off } else if sec == SEC_RODATA { l.rodata_off } else { l.bss_addr }
+
+fn label_addr(a: Asm, l: Layout, name: String) -> Int! {
+    if !has(a.lab_sec, name) {
+        return fail("undefined symbol \"${name}\"")
+    }
+    sec_base(l, a.lab_sec[name]) + a.lab_off[name]
+}
+
+fn program_header(out: [Int], i: Int, v: [Int]) {
+    let typ = v[0]
+    let flags = v[1]
+    let off = v[2]
+    let filesz = v[3]
+    let memsz = v[4]
+    let al = v[5]
+    let p = 64 + i * 56
+    elf_put(out, p, typ, 4)
+    elf_put(out, p + 4, flags, 4)
+    elf_put(out, p + 8, off, 8)
+    elf_put(out, p + 16, off, 8)
+    elf_put(out, p + 24, off, 8)
+    elf_put(out, p + 32, filesz, 8)
+    elf_put(out, p + 40, memsz, 8)
+    elf_put(out, p + 48, al, 8)
+}
+
+fn section_header(out: [Int], v: [Int]) {
+    let name = v[0]
+    let typ = v[1]
+    let flags = v[2]
+    let addr = v[3]
+    let off = v[4]
+    let size = v[5]
+    let link = v[6]
+    let info = v[7]
+    let al = v[8]
+    let entsize = v[9]
+    append_n(out, name, 4)
+    append_n(out, typ, 4)
+    append_n(out, flags, 8)
+    append_n(out, addr, 8)
+    append_n(out, off, 8)
+    append_n(out, size, 8)
+    append_n(out, link, 4)
+    append_n(out, info, 4)
+    append_n(out, al, 8)
+    append_n(out, entsize, 8)
+}
+
+// build_elf assembles src and returns a complete static x86-64 Linux executable as bytes.
+fn build_elf(src: String) -> [Int]! {
+    let a = assemble(src)
+    if len(a.err) > 0 {
+        return fail(a.err)
+    }
+    let hdr_size = 64 + 4 * 56
+    let text_end = hdr_size + len(a.text)
+    let rodata_off = align_up(text_end, PAGE)
+    let rodata_end = rodata_off + len(a.rodata)
+    let lay = Layout { text_off: hdr_size, rodata_off: rodata_off, bss_addr: align_up(rodata_end, PAGE), text_end: text_end, rodata_end: rodata_end }
+
+    for i in 0..len(a.fx_label) {
+        let t = label_addr(a, lay, a.fx_label[i])?
+        let rel = t + a.fx_add[i] - (sec_base(lay, a.fx_sec[i]) + a.fx_end[i])
+        if !fits_i32(rel) {
+            return fail("relocation to ${a.fx_label[i]} out of range")
+        }
+        patch32(buf(a, a.fx_sec[i]), a.fx_off[i], rel)
+    }
+    let entry = label_addr(a, lay, "_start")?
+
+    let out: [Int] = []
+    pad_to(out, rodata_end)
+    out[0] = 127
+    out[1] = 69
+    out[2] = 76
+    out[3] = 70
+    out[4] = 2
+    out[5] = 1
+    out[6] = 1
+    elf_put(out, 16, 3, 2)
+    elf_put(out, 18, 62, 2)
+    elf_put(out, 20, 1, 4)
+    elf_put(out, 24, entry, 8)
+    elf_put(out, 32, 64, 8)
+    elf_put(out, 52, 64, 2)
+    elf_put(out, 54, 56, 2)
+    elf_put(out, 56, 4, 2)
+    elf_put(out, 58, 64, 2)
+    program_header(out, 0, [1, 5, 0, text_end, text_end, PAGE])
+    program_header(out, 1, [1, 4, rodata_off, len(a.rodata), len(a.rodata), PAGE])
+    program_header(out, 2, [1, 6, lay.bss_addr, 0, a.bss_len, PAGE])
+    program_header(out, 3, [1685382481, 6, 0, 0, 0, 16])
+    for i in 0..len(a.text) {
+        out[hdr_size + i] = a.text[i]
+    }
+    for i in 0..len(a.rodata) {
+        out[rodata_off + i] = a.rodata[i]
+    }
+    append_sections(a, lay, out)
+    out
+}
+
+// append_sections adds section headers and a symbol table (not needed to run) so gdb, objdump, nm and perf can name functions.
+fn append_sections(a: Asm, lay: Layout, out: [Int]) {
+    let shstr: [Int] = [0]
+    let n_text = append_str(shstr, ".text")
+    let n_ro = append_str(shstr, ".rodata")
+    let n_bss = append_str(shstr, ".bss")
+    let n_sym = append_str(shstr, ".symtab")
+    let n_str = append_str(shstr, ".strtab")
+    let n_shs = append_str(shstr, ".shstrtab")
+    let strtab: [Int] = [0]
+    let syms: [Int] = []
+    pad_to(syms, 24)
+    let all: [String] = []
+    for n in keys(a.lab_sec) {
+        if !starts_with(n, ".L") {
+            all.push(n)
+        }
+    }
+    for n in merge_sort(all) {
+        let sec = a.lab_sec[n]
+        append_n(syms, append_str(strtab, n), 4)
+        var info = 16
+        if sec == SEC_TEXT && (starts_with(n, "sable_") || n == "_start") {
+            info = 18
+        }
+        syms.push(info)
+        syms.push(0)
+        append_n(syms, sec + 1, 2)
+        append_n(syms, sec_base(lay, sec) + a.lab_off[n], 8)
+        append_n(syms, 0, 8)
+    }
+    pad_to(out, align_up(len(out), 8))
+    let sym_off = len(out)
+    for b in syms {
+        out.push(b)
+    }
+    let str_off = len(out)
+    for b in strtab {
+        out.push(b)
+    }
+    let shs_off = len(out)
+    for b in shstr {
+        out.push(b)
+    }
+    pad_to(out, align_up(len(out), 8))
+    let sh_off = len(out)
+    section_header(out, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    section_header(out, [n_text, 1, 6, lay.text_off, lay.text_off, len(a.text), 0, 0, 16, 0])
+    section_header(out, [n_ro, 1, 2, lay.rodata_off, lay.rodata_off, len(a.rodata), 0, 0, 16, 0])
+    section_header(out, [n_bss, 8, 3, lay.bss_addr, lay.bss_addr, a.bss_len, 0, 0, 4096, 0])
+    section_header(out, [n_sym, 2, 0, 0, sym_off, len(syms), 5, 1, 8, 24])
+    section_header(out, [n_str, 3, 0, 0, str_off, len(strtab), 0, 0, 1, 0])
+    section_header(out, [n_shs, 3, 0, 0, shs_off, len(shstr), 0, 0, 1, 0])
+    elf_put(out, 40, sh_off, 8)
+    elf_put(out, 60, 7, 2)
+    elf_put(out, 62, 6, 2)
+}
+
+fn main() -> Unit! {
+    let a = args()
+    if len(a) != 2 {
+        return fail("usage: asm input.s output")
+    }
+    let elf = build_elf(read_file(a[0]))?
+    write_file(a[1], string_from_bytes(elf))?
+}

@@ -1042,3 +1042,50 @@ func TestUnusedVariableWarning(t *testing.T) {
 		t.Fatalf("counts: %d warnings, %d errors", ds.Warnings(), ds.Errors())
 	}
 }
+
+// TestSelfHostedAssembler: the assembler and ELF writer written in Sable (selfhost/asm.sb) must produce exactly the
+// same executable bytes as the Go assembler for the code generator's output, plain and with -g debug data.
+func TestSelfHostedAssembler(t *testing.T) {
+	exe := build(t, "../../selfhost/asm.sb")
+	var files []string
+	for _, pat := range []string{"../../tests/programs/*.sb", "../../examples/*.sb", "../../selfhost/*.sb"} {
+		m, _ := filepath.Glob(pat)
+		files = append(files, m...)
+	}
+	dir := t.TempDir()
+	checked := 0
+	for i, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, debug := range []bool{false, true} {
+			if debug && i%4 != 0 {
+				continue // -g adds the .asciz name tables; sample a quarter of the programs
+			}
+			asm, ds := compiler.EmitAsmOpts(f, string(b), compiler.Options{Debug: debug})
+			if ds.HasErrors() || asm == "" {
+				continue
+			}
+			want, err := compiler.BuildELF(asm)
+			if err != nil {
+				t.Fatalf("%s: go assembler: %v", f, err)
+			}
+			in, outp := filepath.Join(dir, "in.s"), filepath.Join(dir, "out.elf")
+			os.WriteFile(in, []byte(asm), 0o644)
+			os.Remove(outp)
+			if out, err := exec.Command(exe, in, outp).CombinedOutput(); err != nil {
+				t.Fatalf("%s: sable assembler: %v\n%s", f, err, out)
+			}
+			got, _ := os.ReadFile(outp)
+			if !bytes.Equal(got, want) {
+				n := 0
+				for n < len(got) && n < len(want) && got[n] == want[n] {
+					n++
+				}
+				t.Fatalf("%s (debug=%v): ELF differs: %d vs %d bytes, first difference at offset %d", f, debug, len(got), len(want), n)
+			}
+			checked++
+		}
+	}
+	if checked < 50 {
+		t.Fatalf("only %d programs compared", checked)
+	}
+}

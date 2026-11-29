@@ -10,7 +10,7 @@ each component must match the Go one exactly (checked by tests) before it replac
 | 2 | Parser + AST (`selfhost/parser.sb`) | 1,400 | **done for valid programs**: same syntax tree (s-expression dump) as the Go parser on all 136 error-free repo sources, including itself (`TestSelfHostedParser`). Still Go-only: error recovery and diagnostics with spans; the tree is a generic `Node` (kind, text, kids), a typed AST comes with the checker |
 | 3 | Checker, generics, closures, inliner | 3,500 | next; compare diagnostics (`tests/errors` already lists the expected codes) |
 | 4 | Code generator | 1,300 | compare emitted assembly text byte for byte |
-| 5 | Assembler + ELF writer | 900 | compare output binaries byte for byte |
+| 5 | Assembler + ELF writer (`selfhost/asm.sb`, ~1,000 lines) | 900 | **done**: byte-identical executables to the Go assembler on all 74 sampled programs, plain and `-g` (`TestSelfHostedAssembler`); assembles hello world in 8 ms |
 | 6 | Driver, formatter, test runner, LSP | 800 | last |
 
 Then: build the Sable compiler with Go (stage 1 binary), use it to build itself (stage 2), and require stage 2 == stage 3 output.
