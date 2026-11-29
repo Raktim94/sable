@@ -173,7 +173,7 @@ examples/  benchmarks/  docs/
 ## Contributing
 
 Contributors are very welcome: this is an early project and almost every area is open (language features, standard library, tooling, docs, benchmarks).
-Coding agents: read [AGENTS.md](AGENTS.md). Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labelled [good first issue](https://github.com/Raktim94/sable/labels/good%20first%20issue).
+Why Sable exists, with benchmarks and the full story: [the blog post](https://www.raktimranjit.com/blog/sable-programming-language-native-compiler-no-libc). Coding agents: read [AGENTS.md](AGENTS.md). Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labelled [good first issue](https://github.com/Raktim94/sable/labels/good%20first%20issue).
 `go vet ./... && go test ./...` must pass; new behaviour needs a test program. Questions and ideas: [Discussions](https://github.com/Raktim94/sable/discussions).
 
 ## License
