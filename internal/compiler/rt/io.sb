@@ -406,6 +406,16 @@ fn rt_unix_time() -> Int {
     peek(ts)
 }
 
+// rt_sleep_ms blocks the calling process for at least ms milliseconds (nanosleep; an interrupting signal ends it early).
+fn rt_sleep_ms(ms: Int) {
+    if ms > 0 {
+        let ts = scratch() + SC_TIMEVAL
+        poke(ts, ms / 1000)
+        poke(ts + 8, (ms % 1000) * 1000000)
+        sys(35, ts, 0, 0, 0, 0)
+    }
+}
+
 fn rt_now_ms() -> Int {
     let ts = scratch() + SC_TIMEVAL
     sys(228, 1, ts, 0, 0, 0)

@@ -1,5 +1,7 @@
-// std/time: calendar conversion for Unix timestamps (UTC, proleptic Gregorian).
-//   iso_time(unix_time())  ->  "2026-11-09T12:34:56Z"       weekday(t) -> 0 (Sunday) .. 6
+// std/time: calendar and clock helpers for Unix timestamps (UTC, proleptic Gregorian, fixed UTC offsets). IANA time zone
+// names are not supported (no tz database); use iso_time_offset with a fixed offset in minutes.
+//   iso_time(unix_time()) -> "2026-11-09T12:34:56Z"   parse_iso_time("2026-11-09T12:34:56+05:30")   weekday(t) -> 0 (Sunday) .. 6
+//   make_time, add_days, add_months, days_in_month, is_leap, duration_text, and the builtin sleep_ms(ms) / now_ms() / unix_time().
 
 fn pad2(n: Int) -> String {
     if n < 10 {
@@ -49,4 +51,182 @@ fn weekday(t: Int) -> Int {
         days -= 1
     }
     ((days % 7) + 11) % 7
+}
+
+// ---- more calendar helpers (all UTC unless an offset is given) ----
+
+fn is_leap(y: Int) -> Bool = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+
+fn days_in_month(y: Int, m: Int) -> Int {
+    if m == 2 {
+        if is_leap(y) {
+            return 29
+        }
+        return 28
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30
+    }
+    31
+}
+
+// days_from_civil: (year, month, day) -> days since 1970-01-01 (Howard Hinnant's algorithm).
+fn days_from_civil(y0: Int, m: Int, d: Int) -> Int {
+    var y = y0
+    if m <= 2 {
+        y -= 1
+    }
+    var era = y / 400
+    if y < 0 {
+        era = (y - 399) / 400
+    }
+    let yoe = y - era * 400
+    var mp = m - 3
+    if m <= 2 {
+        mp = m + 9
+    }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+// make_time builds a Unix timestamp from UTC calendar fields.
+fn make_time(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int) -> Int = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s
+
+fn time_year(t: Int) -> Int = civil_from_days(floor_div(t, 86400)) / 10000
+fn time_month(t: Int) -> Int = (civil_from_days(floor_div(t, 86400)) / 100) % 100
+fn time_day(t: Int) -> Int = civil_from_days(floor_div(t, 86400)) % 100
+fn time_hour(t: Int) -> Int = (t - floor_div(t, 86400) * 86400) / 3600
+fn time_minute(t: Int) -> Int = ((t - floor_div(t, 86400) * 86400) / 60) % 60
+fn time_second(t: Int) -> Int = (t - floor_div(t, 86400) * 86400) % 60
+
+fn floor_div(a: Int, b: Int) -> Int {
+    if a % b < 0 {
+        return a / b - 1
+    }
+    a / b
+}
+
+fn date_only(t: Int) -> String = "${time_year(t)}-${pad2(time_month(t))}-${pad2(time_day(t))}"
+
+fn add_days(t: Int, n: Int) -> Int = t + n * 86400
+
+// add_months moves by calendar months, clamping the day (Jan 31 + 1 month = Feb 28/29).
+fn add_months(t: Int, n: Int) -> Int {
+    let total = time_year(t) * 12 + (time_month(t) - 1) + n
+    let y = floor_div(total, 12)
+    let m = total - y * 12 + 1
+    var d = time_day(t)
+    if d > days_in_month(y, m) {
+        d = days_in_month(y, m)
+    }
+    make_time(y, m, d, time_hour(t), time_minute(t), time_second(t))
+}
+
+// iso_time_offset formats t in a fixed UTC offset given in minutes, e.g. 330 for +05:30 (India).
+fn iso_time_offset(t: Int, offset_min: Int) -> String {
+    let local = t + offset_min * 60
+    var sign = "+"
+    var o = offset_min
+    if o < 0 {
+        sign = "-"
+        o = 0 - o
+    }
+    let z = if offset_min == 0 { "Z" } else { "${sign}${pad2(o / 60)}:${pad2(o % 60)}" }
+    "${date_only(local)}T${pad2(time_hour(local))}:${pad2(time_minute(local))}:${pad2(time_second(local))}${z}"
+}
+
+// parse_iso_time parses "2026-11-09T12:34:56Z", "...+05:30", "...-0800" or a plain "2026-11-09" into a Unix timestamp.
+fn parse_iso_time(s: String) -> Int! {
+    if len(s) < 10 || char_at(s, 4) != 45 || char_at(s, 7) != 45 {
+        return fail("bad date: ${s}")
+    }
+    let ys = substr(s, 0, 4)
+    let ms = substr(s, 5, 2)
+    let ds = substr(s, 8, 2)
+    if !is_int(ys) || !is_int(ms) || !is_int(ds) {
+        return fail("bad date: ${s}")
+    }
+    let y = parse_int(ys)
+    let mo = parse_int(ms)
+    let d = parse_int(ds)
+    if mo < 1 || mo > 12 || d < 1 || d > days_in_month(y, mo) {
+        return fail("date out of range: ${s}")
+    }
+    var h = 0
+    var mi = 0
+    var sec = 0
+    var off = 0
+    if len(s) > 10 {
+        if len(s) < 19 || (char_at(s, 10) != 84 && char_at(s, 10) != 32) || char_at(s, 13) != 58 || char_at(s, 16) != 58 {
+            return fail("bad time: ${s}")
+        }
+        let hs = substr(s, 11, 2)
+        let mins = substr(s, 14, 2)
+        let ss = substr(s, 17, 2)
+        if !is_int(hs) || !is_int(mins) || !is_int(ss) {
+            return fail("bad time: ${s}")
+        }
+        h = parse_int(hs)
+        mi = parse_int(mins)
+        sec = parse_int(ss)
+        if h > 23 || mi > 59 || sec > 60 {
+            return fail("time out of range: ${s}")
+        }
+        var rest = substr(s, 19, len(s) - 19)
+        if len(rest) > 0 && char_at(rest, 0) == 46 { // fractional seconds are ignored
+            var k = 1
+            while k < len(rest) && char_at(rest, k) >= 48 && char_at(rest, k) <= 57 {
+                k += 1
+            }
+            rest = substr(rest, k, len(rest) - k)
+        }
+        if rest != "" && rest != "Z" {
+            let sg = char_at(rest, 0)
+            var digits = substr(rest, 1, len(rest) - 1)
+            if (sg != 43 && sg != 45) || !(len(digits) == 5 || len(digits) == 4) {
+                return fail("bad time zone: ${s}")
+            }
+            if len(digits) == 5 {
+                digits = substr(digits, 0, 2) + substr(digits, 3, 2)
+            }
+            if !is_int(digits) {
+                return fail("bad time zone: ${s}")
+            }
+            let hhmm = parse_int(digits)
+            off = (hhmm / 100) * 60 + hhmm % 100
+            if sg == 45 {
+                off = 0 - off
+            }
+        }
+    }
+    make_time(y, mo, d, h, mi, sec) - off * 60
+}
+
+// duration_text renders seconds as "1d 2h 3m 4s" (zero units are skipped; 0 -> "0s").
+fn duration_text(secs: Int) -> String {
+    if secs == 0 {
+        return "0s"
+    }
+    var n = secs
+    var out = ""
+    if n < 0 {
+        out = "-"
+        n = 0 - n
+    }
+    var first = true
+    let units = [86400, 3600, 60, 1]
+    let names = ["d", "h", "m", "s"]
+    for i in 0..4 {
+        let q = n / units[i]
+        n = n % units[i]
+        if q > 0 {
+            if !first {
+                out = out + " "
+            }
+            out = out + "${q}${names[i]}"
+            first = false
+        }
+    }
+    out
 }

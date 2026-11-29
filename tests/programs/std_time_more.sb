@@ -1,0 +1,49 @@
+import "std/time"
+import "std/test"
+
+fn main() {
+    assert_eq(make_time(2026, 11, 9, 12, 34, 56), 1794227696)
+    assert_eq(make_time(2000, 2, 29, 0, 0, 0), 951782400)
+    assert_eq(make_time(1969, 12, 31, 23, 59, 59), -1)
+    let t = 1794227696
+    assert_eq(time_year(t), 2026)
+    assert_eq(time_month(t), 11)
+    assert_eq(time_day(t), 9)
+    assert_eq(time_hour(t), 12)
+    assert_eq(time_minute(t), 34)
+    assert_eq(time_second(t), 56)
+    assert_eq(time_year(-1), 1969)
+    assert_eq(time_hour(-1), 23)
+    assert_eq(date_only(t), "2026-11-09")
+    assert_eq(iso_time(add_days(t, 25)), "2026-12-04T12:34:56Z")
+    assert_eq(date_only(add_months(make_time(2024, 1, 31, 8, 0, 0), 1)), "2024-02-29")
+    assert_eq(date_only(add_months(make_time(2023, 1, 31, 8, 0, 0), 1)), "2023-02-28")
+    assert_eq(date_only(add_months(make_time(2026, 11, 15, 0, 0, 0), 3)), "2027-02-15")
+    assert_eq(date_only(add_months(make_time(2026, 1, 15, 0, 0, 0), -2)), "2025-11-15")
+    assert_eq(is_leap(1900), false)
+    assert_eq(is_leap(2000), true)
+    assert_eq(days_in_month(2100, 2), 28)
+    assert_eq(iso_time_offset(t, 330), "2026-11-09T18:04:56+05:30")
+    assert_eq(iso_time_offset(t, -480), "2026-11-09T04:34:56-08:00")
+    assert_eq(iso_time_offset(t, 0), "2026-11-09T12:34:56Z")
+    if let p = parse_iso_time("2026-11-09T12:34:56Z") { assert_eq(p, t) } else e { panic(err_msg(e)) }
+    if let p = parse_iso_time("2026-11-09T18:04:56+05:30") { assert_eq(p, t) } else e { panic(err_msg(e)) }
+    if let p = parse_iso_time("2026-11-09T04:34:56-0800") { assert_eq(p, t) } else e { panic(err_msg(e)) }
+    if let p = parse_iso_time("2026-11-09T12:34:56.789Z") { assert_eq(p, t) } else e { panic(err_msg(e)) }
+    if let p = parse_iso_time("2026-11-09") { assert_eq(p, make_time(2026, 11, 9, 0, 0, 0)) } else e { panic(err_msg(e)) }
+    var bad = 0
+    for s in ["", "2026-13-01", "2026-02-30", "hello world", "2026-11-09T25:00:00Z", "2026-11-09T12:00:00+9"] {
+        if let _p = parse_iso_time(s) { bad += 1 }
+    }
+    assert_eq(bad, 0)
+    assert_eq(duration_text(0), "0s")
+    assert_eq(duration_text(93784), "1d 2h 3m 4s")
+    assert_eq(duration_text(3600), "1h")
+    assert_eq(duration_text(-61), "-1m 1s")
+    let t0 = now_ms()
+    sleep_ms(30)
+    let waited = now_ms() - t0
+    assert(waited >= 30 && waited < 500)
+    sleep_ms(0)
+    println("time more ok")
+}
