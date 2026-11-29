@@ -178,4 +178,4 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labelled [good firs
 
 ## License
 
-[BSD 3-Clause](LICENSE), the same license as Go. Copyright 2026 The Sable Authors.
+Sable is released under the [BSD 3-Clause License](LICENSE). Copyright (c) 2026 The Sable Authors.
