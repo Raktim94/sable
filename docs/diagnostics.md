@@ -12,7 +12,8 @@ No automatic fix is emitted yet (`help` is advice, not a patch). Warnings (codes
 | E0201 / E0205 / E0208 / E0215 | name | duplicate struct / function / field / local |
 | E0202 / E0213 / E0242 / E0243 | name | unknown type / name / field; field set twice |
 | E0203 | type | optional of a value type (Int?, Bool?) unsupported in v0.1 |
-| E0204 / E0207 | resolution | too many fields (>64) / parameters (>6) |
+| E0204 | resolution | too many fields (>64) |
+| E0207 | - | retired: functions may have more than six parameters (the rest are passed on the stack) |
 | E0206 | resolution | missing or malformed `main` |
 | E0210 | type | type mismatch (carries expected/actual) |
 | E0211 / E0212 / E0214 | type | bad return / `if let` on non-optional / bad comparison |

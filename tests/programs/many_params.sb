@@ -1,0 +1,30 @@
+struct Box { name: String, n: Int }
+
+fn sum8(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int {
+    a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8
+}
+
+fn mix9(s: String, a: Int, b: Int, c: Int, d: Int, e: Int, t: String, x: Float, bx: Box) -> String {
+    "${s}-${a + b + c + d + e}-${t}-${x}-${bx.name}${bx.n}"
+}
+
+fn deep(n: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> Int {
+    if n == 0 {
+        return a + b + c + d + e + f
+    }
+    deep(n - 1, b, c, d, e, f, a + 1)
+}
+
+fn main() {
+    println(sum8(1, 2, 3, 4, 5, 6, 7, 8))
+    println(mix9("s" + "1", 1, 2, 3, 4, 5, "t" + "2", 1.5, Box { name: "bx", n: 7 }))
+    println(deep(100, 1, 2, 3, 4, 5, 6))
+    // heavy allocation while evaluating arguments: earlier arguments must stay alive
+    var i = 0
+    var total = 0
+    while i < 3000 {
+        total += mix9("a${i}", i, 1, 1, 1, 1, "b${i}", 2.5, Box { name: "n${i}", n: i }).len()
+        i += 1
+    }
+    println(total)
+}

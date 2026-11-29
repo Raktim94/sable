@@ -259,7 +259,11 @@ func (g *gen) genFunc(fn *FuncDecl) {
 		fmt.Fprintf(&o, "\tlea rax, [rbp - .Lf%d_b]\n\tmov QWORD PTR [rip + sable_rt_state], rax\n", f.id)
 	}
 	for i, s := range paramSlots {
-		fmt.Fprintf(&o, "\tmov %s, %s\n", f.mem(s), argRegs[i])
+		if i < len(argRegs) {
+			fmt.Fprintf(&o, "\tmov %s, %s\n", f.mem(s), argRegs[i])
+		} else { // arguments beyond the sixth were pushed by the caller: [rbp+16] is the seventh
+			fmt.Fprintf(&o, "\tmov rax, QWORD PTR [rbp + %d]\n\tmov %s, rax\n", 16+8*(i-len(argRegs)), f.mem(s))
+		}
 	}
 	o.WriteString(capInit.String())
 	o.WriteString(f.b.String())
@@ -807,9 +811,54 @@ func (f *fgen) genCall(x *Call) {
 		done()
 		return
 	}
+	if len(x.Args) > len(argRegs) {
+		f.genCallStackArgs(x)
+		return
+	}
 	done := f.passArgs(x.Args)
 	f.emit("call %s", symName(x.Fn))
 	done()
+}
+
+// genCallStackArgs calls a function with more than six parameters: the first six travel in registers, the rest are
+// pushed (last first) so the callee finds argument 7 at [rbp+16]. All arguments are evaluated into rooted temporaries
+// first, so a collection while evaluating a later argument cannot lose an earlier one.
+func (f *fgen) genCallStackArgs(x *Call) {
+	tmps := make([]slot, len(x.Args))
+	for i, a := range x.Args {
+		if f.isSimple(a) {
+			continue
+		}
+		f.genExpr(a)
+		tmps[i] = f.newSlot(a.ty().IsRef())
+		f.store(tmps[i])
+	}
+	extra := len(x.Args) - len(argRegs)
+	if extra%2 == 1 {
+		f.emit("sub rsp, 8") // keep the stack 16-byte aligned at the call
+	}
+	for i := len(x.Args) - 1; i >= len(argRegs); i-- {
+		if f.isSimple(x.Args[i]) {
+			f.loadSimple(x.Args[i], "rax")
+		} else {
+			f.load(tmps[i], "rax")
+		}
+		f.emit("push rax")
+	}
+	for i := 0; i < len(argRegs); i++ {
+		if f.isSimple(x.Args[i]) {
+			f.loadSimple(x.Args[i], argRegs[i])
+		} else {
+			f.load(tmps[i], argRegs[i])
+		}
+	}
+	f.emit("call %s", symName(x.Fn))
+	f.emit("add rsp, %d", 8*(extra+extra%2))
+	for i, a := range x.Args {
+		if !f.isSimple(a) {
+			f.release(tmps[i])
+		}
+	}
 }
 
 // passArgs evaluates arguments left to right into rooted temporaries, then

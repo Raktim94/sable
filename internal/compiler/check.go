@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// MaxParams is the v0.1 limit on function parameters (register-passed only).
+// MaxParams is the register-passed argument count: functions may have more parameters (the rest go on the stack),
+// but a function VALUE (closure) takes at most MaxParams-1 arguments because the closure object occupies the first register.
 const MaxParams = 6
 
 // MaxFields is the v0.1 limit on struct fields (pointer bitmap is 64 bits).
@@ -315,9 +316,6 @@ func Check(f *File, ds *Diagnostics) {
 		fn.RetTy = tyUnit
 		if fn.Ret != nil {
 			fn.RetTy = c.resolveType(*fn.Ret)
-		}
-		if len(fn.Params) > MaxParams {
-			ds.add("E0207", "resolution", fn.NameStart, fn.NameEnd, fmt.Sprintf("function `%s` has %d parameters; v0.1 supports at most %d", fn.Name, len(fn.Params), MaxParams))
 		}
 	}
 	ds.File = mainFile
