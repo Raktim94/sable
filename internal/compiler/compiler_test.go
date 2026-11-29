@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/raktim94/sable/internal/compiler"
+	"github.com/raktim94/sable/internal/format"
 )
 
 const progDir = "../../tests/programs"
@@ -1087,5 +1088,45 @@ func TestSelfHostedAssembler(t *testing.T) {
 	}
 	if checked < 50 {
 		t.Fatalf("only %d programs compared", checked)
+	}
+}
+
+// TestSelfHostedFormatter: the formatter written in Sable (selfhost/fmt.sb) must print exactly what the Go formatter does,
+// for every source file in the repository and for deliberately mangled versions of it (no indentation, CRLF, extra blank
+// lines and trailing spaces).
+func TestSelfHostedFormatter(t *testing.T) {
+	exe := build(t, "../../selfhost/fmt.sb")
+	var files []string
+	for _, pat := range []string{"../../tests/programs/*.sb", "../../tests/errors/*.sb", "../../examples/*.sb", "std/*.sb", "rt/*.sb", "../../selfhost/*.sb"} {
+		m, _ := filepath.Glob(pat)
+		files = append(files, m...)
+	}
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in.sb")
+	checked := 0
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		src := string(b)
+		stripped := regexp.MustCompile(`(?m)^[ \t]+`).ReplaceAllString(src, "")
+		variants := []string{
+			src,
+			stripped,
+			strings.ReplaceAll(src, "\n", "\r\n"),
+			"\n\n" + strings.ReplaceAll(stripped, "\n", "  \n\n\n") + "\n\n",
+		}
+		for vi, v := range variants {
+			os.WriteFile(in, []byte(v), 0o644)
+			got, err := exec.Command(exe, in).Output()
+			if err != nil {
+				t.Fatalf("%s variant %d: %v", f, vi, err)
+			}
+			if want := format.Source(v); string(got) != want {
+				t.Fatalf("%s variant %d: formatter output differs from the Go formatter (%d vs %d bytes)", f, vi, len(got), len(want))
+			}
+			checked++
+		}
+	}
+	if checked < 400 {
+		t.Fatalf("only %d inputs compared", checked)
 	}
 }

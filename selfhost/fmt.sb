@@ -1,0 +1,173 @@
+// Self-hosted formatter (stage 6 of docs/selfhost.md): a port of internal/format/format.go. It re-indents by bracket depth
+// (4 spaces), removes trailing whitespace, collapses runs of blank lines, and ends the file with one newline. It never
+// changes tokens, so it cannot change the meaning of a program. Usage: fmt file.sb   (prints the formatted source)
+import "std/str"
+
+// char_lit_end returns the index of the closing quote of a character literal starting at i, or -1.
+fn char_lit_end(line: String, i: Int) -> Int {
+    var j = i + 2
+    while j < len(line) && j <= i + 6 {
+        if char_at(line, j) == 39 && char_at(line, j - 1) != 92 {
+            return j
+        }
+        if char_at(line, j) == 39 && j - 2 > i && char_at(line, j - 2) == 92 {
+            return j
+        }
+        j += 1
+    }
+    -1
+}
+
+// raw_open_after reports whether a raw string (backticks) is still open at the end of line, given the state at its start.
+fn raw_open_after(line: String, start_open: Bool) -> Bool {
+    var open = start_open
+    var in_str = false
+    var i = 0
+    while i < len(line) {
+        let c = char_at(line, i)
+        if open {
+            if c == 96 {
+                open = false
+            }
+        } else if in_str {
+            if c == 92 {
+                i += 1
+            } else if c == 34 {
+                in_str = false
+            }
+        } else if c == 34 {
+            in_str = true
+        } else if c == 96 {
+            open = true
+        } else if c == 47 && i + 1 < len(line) && char_at(line, i + 1) == 47 {
+            return false
+        } else if c == 39 {
+            let j = char_lit_end(line, i)
+            if j > 0 {
+                i = j
+            }
+        }
+        i += 1
+    }
+    open
+}
+
+struct Scan {
+    opens: Int
+    closes: Int
+    lead_close: Int
+}
+
+// scan counts bracket opens/closes outside strings and comments, and the closers that start the line.
+fn scan(line: String) -> Scan {
+    var opens = 0
+    var closes = 0
+    var lead = 0
+    var leading = true
+    var in_str = false
+    var i = 0
+    while i < len(line) {
+        let c = char_at(line, i)
+        if in_str {
+            if c == 92 {
+                i += 1
+            } else if c == 34 {
+                in_str = false
+            }
+            i += 1
+            continue
+        }
+        if c == 34 {
+            in_str = true
+            leading = false
+        } else if c == 96 {
+            leading = false
+            let j = index_from(line, "`", i + 1)
+            if j < 0 {
+                return Scan { opens: opens, closes: closes, lead_close: lead }
+            }
+            i = j
+        } else if c == 39 {
+            leading = false
+            let j = char_lit_end(line, i)
+            if j > 0 {
+                i = j
+            }
+        } else if c == 47 {
+            if i + 1 < len(line) && char_at(line, i + 1) == 47 {
+                return Scan { opens: opens, closes: closes, lead_close: lead }
+            }
+            leading = false
+        } else if c == 123 || c == 40 || c == 91 {
+            opens += 1
+            leading = false
+        } else if c == 125 || c == 41 || c == 93 {
+            if leading {
+                lead += 1
+            }
+            closes += 1
+        } else if c == 32 || c == 9 {
+        } else {
+            leading = false
+        }
+        i += 1
+    }
+    Scan { opens: opens, closes: closes, lead_close: lead }
+}
+
+fn format_source(input: String) -> String {
+    let lines = split(replace(input, "\r\n", "\n"), "\n")
+    let out: [String] = []
+    var depth = 0
+    var blank = 0
+    var in_raw = false
+    for raw in lines {
+        if in_raw {
+            while blank > 0 {
+                out.push("")
+                blank -= 1
+            }
+            out.push(raw)
+            in_raw = raw_open_after(raw, true)
+            continue
+        }
+        let line = trim(raw)
+        if len(line) == 0 {
+            blank += 1
+            continue
+        }
+        if blank > 0 && len(out) > 0 {
+            let prev = out[len(out) - 1]
+            let after_open = ends_with(prev, "{") || ends_with(prev, "(") || ends_with(prev, "[")
+            let c0 = char_at(line, 0)
+            let before_close = c0 == 125 || c0 == 41 || c0 == 93
+            if !after_open && !before_close {
+                out.push("")
+            }
+        }
+        blank = 0
+        let sc = scan(line)
+        in_raw = raw_open_after(line, false)
+        var d = depth - sc.lead_close
+        if d < 0 {
+            d = 0
+        }
+        out.push(repeat("    ", d) + line)
+        depth += sc.opens - sc.closes
+        if depth < 0 {
+            depth = 0
+        }
+    }
+    if len(out) == 0 {
+        return ""
+    }
+    join_strings(out, "\n") + "\n"
+}
+
+fn main() -> Unit! {
+    let a = args()
+    if len(a) != 1 {
+        return fail("usage: fmt file.sb")
+    }
+    print(format_source(read_file(a[0])))
+}

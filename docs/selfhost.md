@@ -11,7 +11,7 @@ each component must match the Go one exactly (checked by tests) before it replac
 | 3 | Checker, generics, closures, inliner | 3,500 | next; compare diagnostics (`tests/errors` already lists the expected codes) |
 | 4 | Code generator | 1,300 | compare emitted assembly text byte for byte |
 | 5 | Assembler + ELF writer (`selfhost/asm.sb`, ~1,000 lines) | 900 | **done**: byte-identical executables to the Go assembler on all 74 sampled programs, plain and `-g` (`TestSelfHostedAssembler`); assembles hello world in 8 ms |
-| 6 | Driver, formatter, test runner, LSP | 800 | last |
+| 6 | Driver, formatter, test runner, LSP | 800 | formatter **done** (`selfhost/fmt.sb`, identical output to the Go formatter on every repo file and on mangled variants, `TestSelfHostedFormatter`); driver, test runner and LSP still Go |
 
 Then: build the Sable compiler with Go (stage 1 binary), use it to build itself (stage 2), and require stage 2 == stage 3 output.
 Go stays in the repository only as the bootstrap seed. Missing language features that will matter on the way: a faster string
