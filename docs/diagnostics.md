@@ -2,7 +2,8 @@
 
 `sable check --json file.sb` prints `{"version":1,"diagnostics":[...]}`. Each diagnostic has: `code`, `category`, `file`,
 `start`/`end` (`off`,`line`,`col`), `message`, optional `expected`, `actual`, `help`. Codes are stable; never reused.
-No automatic fix is emitted yet (`help` is advice, not a patch).
+No automatic fix is emitted yet (`help` is advice, not a patch). Warnings (codes `Wxxxx`) carry `"severity":"warning"` and never fail a build.
+`sable explain E0210` prints a code's entry from this table.
 
 | Code | Category | Meaning |
 |---|---|---|
@@ -46,3 +47,4 @@ No automatic fix is emitted yet (`help` is advice, not a patch).
 | E0313 | type | function value with more than 5 arguments |
 | E0314 | type | cannot infer a lambda's parameter or result type; write it |
 | E0316 | syntax | `for i, x in` over a range (the index form needs an array) |
+| W0001 | name (warning) | unused `let`/`var` variable; non-fatal, silence by renaming it `_name` |

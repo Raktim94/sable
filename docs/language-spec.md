@@ -61,7 +61,7 @@ GC-managed closure object `[code, captures...]`, called with the object in `rdi`
 `T!` is "a `T` or an `Error`" (`Unit!` for procedures). `fail("msg")` / `fail_code(code, "msg")` create failures; returning a plain
 `T` from a `T!` function succeeds. `x?` unwraps or returns the error to the caller, appending `at fn (file:line)` to the error's
 trace. Handle with `if let v = f() { ... } else e { ... }`. `err_msg(e)`, `err_code(e)`, `err_trace(e)` inspect an `Error`;
-`fail_err(e)` re-raises. **Ignoring a `T!` value is a compile error (E0282).** `fn main() -> Unit!` exits 1 and prints
+`fail_err(e)` re-raises; `err_wrap(e, "context")` returns a new Error with message `context: <old message>` (trace and code kept). **Ignoring a `T!` value is a compile error (E0282).** `fn main() -> Unit!` exits 1 and prints
 `error: msg (code N)` plus the trace to stderr. No exceptions, no hidden control flow. Panics (overflow, bounds, divide by zero,
 `assert`) are for bugs and exit 101.
 

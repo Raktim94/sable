@@ -40,12 +40,16 @@ func cmdLSP(in io.Reader, out io.Writer) int {
 			if d.Help != "" {
 				msg += "\nhelp: " + d.Help
 			}
+			sev := 1
+			if d.IsWarning() {
+				sev = 2
+			}
 			diags = append(diags, map[string]any{
 				"range": map[string]any{
 					"start": map[string]any{"line": max(d.Start.Line-1, 0), "character": max(d.Start.Col-1, 0)},
 					"end":   map[string]any{"line": max(d.End.Line-1, 0), "character": max(d.End.Col-1, 0)},
 				},
-				"severity": 1, "code": d.Code, "source": "sable", "message": msg,
+				"severity": sev, "code": d.Code, "source": "sable", "message": msg,
 			})
 		}
 		send(map[string]any{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": map[string]any{"uri": uri, "diagnostics": diags}})

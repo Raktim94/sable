@@ -72,6 +72,7 @@ var builtins = map[string]*builtin{
 	"fail":              {"fail", []Type{tyString}, tyFail, "sable_fail"},
 	"fail_code":         {"fail_code", []Type{tyInt, tyString}, tyFail, "sable_fail_code"},
 	"fail_err":          {"fail_err", []Type{tyError}, tyFail, "sable_fail_err"},
+	"err_wrap":          {"err_wrap", []Type{tyError, tyString}, tyError, "sable_err_wrap"},
 	"err_msg":           {"err_msg", []Type{tyError}, tyString, "sable_err_msg"},
 	"err_trace":         {"err_trace", []Type{tyError}, tyString, "sable_err_trace_of"},
 	"err_code":          {"err_code", []Type{tyError}, tyInt, "sable_err_code"},
@@ -145,7 +146,37 @@ var intrinsics = map[string]*builtin{
 	"to_str":     {"to_str", []Type{tyInt}, tyString, ""},
 }
 
+// letInfo remembers where a `let`/`var` binding was declared.
+type letInfo struct {
+	sym        *Symbol
+	file       string
+	start, end Pos
+}
+
+// warnUnused reports bindings that are never read. Names starting with `_` and code in the embedded
+// standard library or runtime are exempt; generic instances share one source position, so they are reported once.
+func (c *Checker) warnUnused() {
+	seen := map[string]bool{}
+	for _, l := range c.lets {
+		n := l.sym.Name
+		if l.sym.Used || strings.HasPrefix(n, "_") || strings.HasPrefix(l.file, "std/") || strings.HasPrefix(l.file, "rt/") {
+			continue
+		}
+		key := fmt.Sprintf("%s:%d", l.file, l.start.Off)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		keep := c.ds.File
+		c.ds.File = l.file
+		d := c.ds.warn("W0001", "name", l.start, l.end, fmt.Sprintf("unused variable `%s`", n))
+		d.Help = fmt.Sprintf("remove it, or rename it `_%s` to silence this warning", n)
+		c.ds.File = keep
+	}
+}
+
 type Checker struct {
+	lets         []letInfo // every `let`/`var` binding, for the unused-variable warning
 	file         *File
 	genFuncs     map[string]*FuncDecl
 	genStructs   map[string]*StructDecl
@@ -316,6 +347,9 @@ func Check(f *File, ds *Diagnostics) {
 			}
 		}
 	}
+	if !ds.HasErrors() {
+		c.warnUnused()
+	}
 }
 
 func (c *Checker) resolveType(tr TypeRef) Type {
@@ -461,6 +495,7 @@ func (c *Checker) pop()  { c.scopes = c.scopes[:len(c.scopes)-1] }
 func (c *Checker) lookup(n string) *Symbol {
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if s, ok := c.scopes[i][n]; ok {
+			s.Used = true
 			for _, l := range c.lams { // thread the variable through every lambda boundary it crosses
 				if i < l.base {
 					s = c.capture(l, s)
@@ -904,6 +939,7 @@ func (c *Checker) checkStmt(st Stmt) {
 			ty = tyErr
 		}
 		s.Sym = c.declare(s.Name, ty, s.Mutable, s.NameStart, s.End)
+		c.lets = append(c.lets, letInfo{s.Sym, c.ds.File, s.NameStart, Pos{s.NameStart.Off + len(s.Name), s.NameStart.Line, s.NameStart.Col + len(s.Name)}})
 	case *AssignStmt:
 		c.checkExpr(s.Target)
 		c.preLambda(s.Value, s.Target.ty())

@@ -26,6 +26,7 @@ usage:
   sable check [--json] file.sb     type-check only; --json gives machine-readable diagnostics
   sable asm file.sb                print the generated x86-64 assembly
   sable doc [module|all]           list the standard library (signatures and comments)
+  sable explain E0210              describe a diagnostic code
   sable lsp                        language server on stdin/stdout (live diagnostics)
   sable version
 
@@ -55,6 +56,8 @@ func main() {
 		os.Exit(cmdTest(args))
 	case "doc":
 		os.Exit(cmdDoc(args, os.Stdout))
+	case "explain":
+		os.Exit(cmdExplain(args, os.Stdout))
 	case "lsp":
 		os.Exit(cmdLSP(os.Stdin, os.Stdout))
 	case "check", "asm", "build", "run":
@@ -98,13 +101,13 @@ func cmdCompile(cmd string, args []string) int {
 			ds.WriteJSON(os.Stdout)
 		} else {
 			ds.WriteText(os.Stderr)
-			fmt.Fprintf(os.Stderr, "%d error(s)\n", len(ds.List))
+			summary(ds)
 		}
 	}
 	switch cmd {
 	case "check":
 		_, ds := compiler.Frontend(file, src)
-		if jsonOut || ds.HasErrors() {
+		if jsonOut || len(ds.List) > 0 {
 			report(ds)
 		}
 		if ds.HasErrors() {
@@ -112,8 +115,10 @@ func cmdCompile(cmd string, args []string) int {
 		}
 	case "asm":
 		asm, ds := compiler.EmitAsm(file, src)
-		if ds.HasErrors() {
+		if len(ds.List) > 0 {
 			report(ds)
+		}
+		if ds.HasErrors() {
 			return 1
 		}
 		fmt.Print(asm)
@@ -131,8 +136,10 @@ func cmdCompile(cmd string, args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return 3
 		}
-		if ds.HasErrors() {
+		if len(ds.List) > 0 {
 			report(ds)
+		}
+		if ds.HasErrors() {
 			return 1
 		}
 		if cmd == "run" {
@@ -151,4 +158,16 @@ func cmdCompile(cmd string, args []string) int {
 		}
 	}
 	return 0
+}
+
+// summary prints the "N error(s), M warning(s)" line after text diagnostics.
+func summary(ds *compiler.Diagnostics) {
+	switch e, w := ds.Errors(), ds.Warnings(); {
+	case e > 0 && w > 0:
+		fmt.Fprintf(os.Stderr, "%d error(s), %d warning(s)\n", e, w)
+	case e > 0:
+		fmt.Fprintf(os.Stderr, "%d error(s)\n", e)
+	default:
+		fmt.Fprintf(os.Stderr, "%d warning(s)\n", w)
+	}
 }

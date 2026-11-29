@@ -27,10 +27,18 @@ type Diagnostic struct {
 	Expected string `json:"expected,omitempty"`
 	Actual   string `json:"actual,omitempty"`
 	Help     string `json:"help,omitempty"`
+	Severity string `json:"severity,omitempty"` // "warning"; empty means error
 }
 
+// IsWarning reports whether d is a non-fatal warning.
+func (d Diagnostic) IsWarning() bool { return d.Severity == "warning" }
+
 func (d Diagnostic) Error() string {
-	return fmt.Sprintf("%s:%d:%d: error[%s]: %s", d.File, d.Start.Line, d.Start.Col, d.Code, d.Message)
+	kind := "error"
+	if d.IsWarning() {
+		kind = "warning"
+	}
+	return fmt.Sprintf("%s:%d:%d: %s[%s]: %s", d.File, d.Start.Line, d.Start.Col, kind, d.Code, d.Message)
 }
 
 // Diagnostics collects errors; the checker keeps going after the first error.
@@ -92,7 +100,29 @@ func (ds *Diagnostics) add(code, cat string, s, e Pos, msg string) *Diagnostic {
 	return &ds.List[len(ds.List)-1]
 }
 
-func (ds *Diagnostics) HasErrors() bool { return len(ds.List) > 0 }
+// warn records a non-fatal warning; it never makes a build fail.
+func (ds *Diagnostics) warn(code, cat string, s, e Pos, msg string) *Diagnostic {
+	d := ds.add(code, cat, s, e, msg)
+	d.Severity = "warning"
+	return d
+}
+
+// HasErrors reports whether any diagnostic is an error (warnings do not count).
+func (ds *Diagnostics) HasErrors() bool { return ds.Errors() > 0 }
+
+// Errors counts the error diagnostics.
+func (ds *Diagnostics) Errors() int {
+	n := 0
+	for _, d := range ds.List {
+		if !d.IsWarning() {
+			n++
+		}
+	}
+	return n
+}
+
+// Warnings counts the warning diagnostics.
+func (ds *Diagnostics) Warnings() int { return len(ds.List) - ds.Errors() }
 
 // WriteText prints human-readable diagnostics.
 func (ds *Diagnostics) WriteText(w io.Writer) {

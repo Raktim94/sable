@@ -436,6 +436,24 @@ fn rt_fail_err(e: Int) -> Int {
     r
 }
 
+// rt_err_wrap returns a new Error whose message is "<ctx>: <old message>"; trace and code are kept.
+fn rt_err_wrap(e: Int, ctx: Int) -> Int {
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1)
+    let old = peek(e + 16)
+    let cn = slen(ctx)
+    let on = slen(old)
+    let m = new_str_raw(cn + 2 + on)
+    memcpy(m + 8, ctx + 8, cn)
+    memcpy(m + 8 + cn, str_addr(": ") + 8, 2)
+    memcpy(m + 8 + cn + 2, old + 8, on)
+    let n = rt_alloc_struct(3, 3)
+    poke(n + 16, m)
+    poke(n + 24, peek(e + 24))
+    poke(n + 32, peek(e + 32))
+    gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
+    n
+}
+
 fn rt_err_msg(e: Int) -> Int = peek(e + 16)
 fn rt_err_trace_of(e: Int) -> Int = peek(e + 24)
 fn rt_err_code(e: Int) -> Int = peek(e + 32)

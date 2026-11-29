@@ -1,0 +1,22 @@
+fn read_config(path: String) -> Int! {
+    return fail_code(404, "no such file: ${path}")
+}
+
+fn load() -> Int! {
+    if let v = read_config("app.conf") {
+        return v
+    } else e {
+        return fail_err(err_wrap(e, "loading config"))
+    }
+}
+
+fn main() {
+    if let v = load() {
+        println(v)
+    } else e {
+        println(err_msg(e))
+        println(err_code(e))
+        let w = err_wrap(err_wrap(e, "starting"), "boot")
+        println(err_msg(w))
+    }
+}

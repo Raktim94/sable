@@ -70,3 +70,18 @@ func TestStdlibReferenceIsCurrent(t *testing.T) {
 		t.Fatal("docs/stdlib.md is out of date: run `go run ./cmd/sable doc reference > docs/stdlib.md`")
 	}
 }
+
+func TestExplain(t *testing.T) {
+	var b strings.Builder
+	if code := cmdExplain([]string{"E0210"}, &b); code != 0 || !strings.Contains(b.String(), "type mismatch") {
+		t.Fatalf("E0210: exit %d, output %q", code, b.String())
+	}
+	b.Reset()
+	if code := cmdExplain([]string{"e0003"}, &b); code != 0 || !strings.Contains(b.String(), "unterminated string") {
+		t.Fatalf("range lookup e0003: exit %d, output %q", code, b.String())
+	}
+	b.Reset()
+	if code := cmdExplain([]string{"E9999"}, &b); code != 1 {
+		t.Fatalf("unknown code should exit 1, got %d", code)
+	}
+}

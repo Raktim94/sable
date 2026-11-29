@@ -1028,3 +1028,17 @@ fn main() {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+func TestUnusedVariableWarning(t *testing.T) {
+	src := "fn main() {\n    let unused = 1\n    let _ignored = 2\n    var n = 0\n    n += 1\n    let f = fn(x: Int) -> Int = x + n\n    println(f(1))\n}\n"
+	_, ds := compiler.Frontend("w.sb", src)
+	if ds.HasErrors() {
+		t.Fatalf("warnings must not be errors: %v", ds.List)
+	}
+	if len(ds.List) != 1 || ds.List[0].Code != "W0001" || ds.List[0].Start.Line != 2 || !ds.List[0].IsWarning() {
+		t.Fatalf("want exactly one W0001 at line 2, got %+v", ds.List)
+	}
+	if ds.Warnings() != 1 || ds.Errors() != 0 {
+		t.Fatalf("counts: %d warnings, %d errors", ds.Warnings(), ds.Errors())
+	}
+}

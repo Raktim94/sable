@@ -502,4 +502,5 @@ type Symbol struct {
 	Mutable bool
 	Boxed   bool // a `var` captured by a closure lives in a heap cell shared with the closure
 	Slot    int  // assigned by codegen
+	Used    bool // read (or assigned) at least once; drives the unused-variable warning
 }

@@ -53,7 +53,7 @@ fn main() {
     // garbage arrays are reclaimed
     var k = 0
     while k < 20000 {
-        let tmp = [k, k, k, k, k]
+        let _tmp = [k, k, k, k, k]
         k = k + 1
     }
     gc()

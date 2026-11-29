@@ -36,12 +36,12 @@
 ## B. Errors and debugging
 - [x] stack traces on panics (`-g`), error traces through `?`
 - [ ] B1 error kinds / typed errors, `match` on error code
-- [ ] B2 `err_wrap(e, "context")`
+- [x] B2 `err_wrap(e, "context")`
 - [ ] B3 DWARF line info so gdb works
 - [x] B4 source-line snippet + caret in text diagnostics
 - [ ] B5 `sable check --json` fix suggestions (safe ones only)
-- [ ] B6 warnings: unused variable, unreachable code, shadowing
-- [ ] B7 `sable explain E0210` long-form docs
+- [x] B6 warnings: unused variable (W0001); unreachable code and shadowing still open
+- [x] B7 `sable explain E0210` long-form docs
 - [ ] B8 allocation profiler `sable profile`
 
 ## C. Web: SSR, SSG, APIs
