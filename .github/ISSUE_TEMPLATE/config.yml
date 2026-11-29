@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/Raktim94/sable/discussions
+    about: Ask questions or discuss design here
+  - name: Security issue
+    url: https://github.com/Raktim94/sable/security/advisories/new
+    about: Report vulnerabilities privately

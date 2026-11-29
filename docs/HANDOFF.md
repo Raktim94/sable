@@ -6,12 +6,12 @@ learned, the measured numbers, and the detailed plan for the next round. Compani
 
 ## 1. Owner requirements (from the conversation, in the owner's words, tidied)
 - A **new native language** "Sable", not based on anyone else's toolchain: **no external dependencies** (no gcc/ld/libc/C runtime;
-  the runtime is written in Sable). Repo name stays `sable` (https://github.com/Raktim94/sable, private).
+  the runtime is written in Sable). Repo name stays `sable` (https://github.com/Raktim94/sable, public, BSD-3-Clause).
 - Goals: easy and cheap (few tokens) for AI to write; powerful; **memory-optimised**; fast CPU; GPU later; good for backend, SSR/SSG,
   APIs and front end; **highly scalable** (handle more users than anyone); **secure**; **best error handling and debugging**.
 - Working style: make smart decisions, keep working without asking, long jobs are welcome. Save work to disk/repo (not only in
   chat memory). **Commit locally as you go; push to GitHub only when the owner says "push"** (they usually ask for push + README
-  update at the end of a round). Never add Co-Authored-By/Claude trailers; commits use the owner's identity (Raktim / raktim@nodedr.com).
+  update at the end of a round). Never add Co-Authored-By/Claude trailers; commits use the owner's identity (Raktim / mail@raktimranjit.com).
 - Honesty rules from the original brief: do not claim performance or security that is not measured; mark what is implemented,
   experimental, or missing; publish numbers including bad ones.
 - Two logos are in `assets/` (wordmark `sable-logo.png`, icon `sable-icon-512.png`); the README header uses the wordmark.

@@ -2,6 +2,12 @@
   <img src="assets/sable-logo.png" alt="Sable" width="520">
 </p>
 
+<p align="center">
+  <a href="https://github.com/Raktim94/sable/actions/workflows/ci.yml"><img src="https://github.com/Raktim94/sable/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-blue.svg" alt="License: BSD-3-Clause"></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs welcome"></a>
+</p>
+
 <h1 align="center">Sable: a native programming language and compiler for fast, memory-lean, secure web servers</h1>
 
 <p align="center">
@@ -162,8 +168,14 @@ examples/  benchmarks/  docs/
 - Performance claims are limited to the numbers above. The code generator is naive (no register allocation).
 - The runtime and compiler have had no external audit. See [SECURITY.md](SECURITY.md).
 - No TLS (terminate it at a reverse proxy or tunnel such as Caddy, nginx or Cloudflare Tunnel), no threads (scale with worker processes), no database drivers (use files, or a service over HTTP), x86-64 Linux only.
-- No license has been chosen yet; until one is added, all rights are reserved by the author.
+- "Sable" is a working name and has not been legally cleared; it may change before 1.0.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). `go vet ./... && go test ./...` must pass; new behaviour needs a test program.
+Contributors are very welcome: this is an early project and almost every area is open (language features, standard library, tooling, docs, benchmarks).
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labelled [good first issue](https://github.com/Raktim94/sable/labels/good%20first%20issue).
+`go vet ./... && go test ./...` must pass; new behaviour needs a test program. Questions and ideas: [Discussions](https://github.com/Raktim94/sable/discussions).
+
+## License
+
+[BSD 3-Clause](LICENSE), the same license as Go. Copyright 2026 The Sable Authors.

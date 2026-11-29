@@ -1,0 +1,11 @@
+name: Feature request
+description: Language feature, stdlib function or tooling idea
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes: {label: What do you want to do and why, description: Show example code you wish worked}
+    validations: {required: true}
+  - type: textarea
+    id: alt
+    attributes: {label: Alternatives or workarounds you tried}

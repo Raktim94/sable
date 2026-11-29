@@ -1,0 +1,16 @@
+name: Bug report
+description: The compiler, runtime or stdlib does something wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: program
+    attributes: {label: Minimal .sb program, description: The smallest program that shows the problem, render: text}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: Expected vs actual output}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: "`sable version` and OS"}
+    validations: {required: true}
