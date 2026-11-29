@@ -22,7 +22,7 @@ fn main() {
     // accumulate through a closure that mutates an outer var
     var sum = 0
     each([1, 2, 3, 4], fn(x) {
-        sum += x
+            sum += x
     })
     println(sum)
 
@@ -56,8 +56,8 @@ fn main() {
     for i in 0..3 {
         var c = i * 10
         fs.push(fn() -> Int {
-            c += 1
-            c
+                c += 1
+                c
         })
     }
     println("${fs[0]()} ${fs[1]()} ${fs[2]()} ${fs[0]()}")
@@ -89,7 +89,7 @@ fn main() {
     println(f(21))
     let acc = Acc { total: 0 }
     each([5, 6], fn(x) {
-        acc.total += x
+            acc.total += x
     })
     println(acc.total)
 }

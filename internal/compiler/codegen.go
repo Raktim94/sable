@@ -961,6 +961,27 @@ func (f *fgen) genBuiltin(x *Call) {
 func (f *fgen) genStructLit(x *StructLit) {
 	n := len(x.Decl.Fields)
 	vals := make([]slot, n)
+	var base slot
+	if x.Base != nil { // `..base`: evaluate once, keep it rooted, copy the unlisted fields from it
+		f.genExpr(x.Base)
+		base = f.newSlot(true)
+		f.store(base)
+		listed := map[int]bool{}
+		for _, fi := range x.Fields {
+			if fl := x.Decl.field(fi.Name); fl != nil {
+				listed[fl.Index] = true
+			}
+		}
+		defer func() { f.release(base) }()
+		for _, fl := range x.Decl.Fields {
+			if !listed[fl.Index] {
+				f.load(base, "rax")
+				f.emit("mov rax, QWORD PTR [rax + %d]", objHeader+8*fl.Index)
+				vals[fl.Index] = f.newSlot(fl.Ty.IsRef())
+				f.store(vals[fl.Index])
+			}
+		}
+	}
 	// Evaluate in source order into rooted temps (evaluation may allocate).
 	for _, fi := range x.Fields {
 		fl := x.Decl.field(fi.Name)

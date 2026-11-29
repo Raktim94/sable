@@ -1,0 +1,38 @@
+struct Point { x: Int, y: Int, label: String, scale: Float }
+
+struct Pair<A, B> { a: A, b: B }
+
+fn origin() -> Point {
+    println("origin called")
+    Point { x: 0, y: 0, label: "origin", scale: 1.5 }
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2, label: "p", scale: 2.0 }
+    let q = Point { ..p, x: 10 }
+    println("${q.x} ${q.y} ${q.label} ${q.scale}")
+    println("${p.x} ${p.y} ${p.label}")
+
+    // the base is evaluated exactly once, and may be any expression
+    let r = Point { ..origin(), label: "moved", y: 7 }
+    println("${r.x} ${r.y} ${r.label} ${r.scale}")
+
+    // all fields overridden, or none
+    let s = Point { ..p, x: 3, y: 4, label: "s", scale: 0.5 }
+    let t = Point { ..p }
+    println("${s.x} ${s.y} ${s.label} ${s.scale} / ${t.x} ${t.y} ${t.label}")
+
+    // generic structs take their type from the base
+    let g = Pair { a: 1, b: "one" }
+    let h = Pair { ..g, a: 2 }
+    println("${h.a} ${h.b}")
+
+    // many updates in a loop (exercises the GC with rooted bases)
+    var cur = p
+    var i = 0
+    while i < 2000 {
+        cur = Point { ..cur, x: cur.x + 1, label: "n${i}" }
+        i += 1
+    }
+    println("${cur.x} ${cur.y} ${cur.label}")
+}

@@ -27,7 +27,7 @@
 - [x] A14 raw multi-line strings (backticks)
 - [x] A15 constants `const X = 5`
 - [x] A16a struct shorthand `P { x, y }`
-- [ ] A16 struct update `P { ..p, x: 1 }`
+- [x] A16 struct update `P { ..p, x: 1 }`
 - [ ] A17 nested match patterns, guards, literals in patterns
 - [ ] A18 `defer` / `using` deterministic cleanup
 - [ ] A19 integer wrap/saturate/checked explicit ops

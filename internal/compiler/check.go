@@ -1530,7 +1530,16 @@ func (c *Checker) checkStructLit(x *StructLit) {
 	for _, f := range x.Fields {
 		c.checkExpr(f.Value)
 	}
+	if x.Base != nil {
+		c.checkExpr(x.Base)
+	}
 	sd, ok := c.structs[x.Name]
+	if x.Base != nil && x.Base.ty().Kind == TStruct && !ok {
+		// `Pair { ..p, a: 1 }` on a generic struct: the type comes from the base value
+		if bsd := c.structs[x.Base.ty().Name]; bsd != nil && c.genStructs[x.Name] != nil && strings.HasPrefix(bsd.Name, x.Name+"<") {
+			sd, ok = bsd, true
+		}
+	}
 	if !ok {
 		if g := c.genStructs[x.Name]; g != nil {
 			if sd = c.genericStructLit(x, g); sd == nil {
@@ -1557,8 +1566,15 @@ func (c *Checker) checkStructLit(x *StructLit) {
 		seen[f.Name] = true
 		c.expectAssignable(f.Value, fl.Ty, fmt.Sprintf("for field `%s`", f.Name))
 	}
+	if x.Base != nil {
+		if bt := x.Base.ty(); bt.Kind != TErr && (bt.Kind != TStruct || bt.Name != sd.Name || bt.Opt) {
+			a, b := x.Base.span()
+			d := c.ds.add("E0210", "type", a, b, fmt.Sprintf("the `..` base of a `%s` initialiser must be a `%s`, found %s", x.Name, sd.Name, bt))
+			d.Expected, d.Actual = sd.Name, bt.String()
+		}
+	}
 	for _, fl := range sd.Fields {
-		if !seen[fl.Name] {
+		if !seen[fl.Name] && x.Base == nil {
 			d := c.ds.add("E0244", "name", x.Start, x.End, fmt.Sprintf("missing field `%s` in initialiser of `%s`", fl.Name, x.Name))
 			d.Help = "all fields must be initialised; there are no implicit defaults or nulls"
 		}

@@ -957,6 +957,17 @@ func (ps *parser) parseStructLit(name Token) Expr {
 	saved := ps.noStructLit
 	ps.noStructLit = false
 	defer func() { ps.noStructLit = saved }()
+	ps.skipSemis()
+	if ps.cur().Kind == DOTDOT { // struct update: `P { ..base, x: 1 }`
+		ps.next()
+		sl.Base = ps.parseExpr()
+		if sl.Base == nil {
+			return nil
+		}
+		if ps.cur().Kind == COMMA || ps.cur().Kind == SEMI {
+			ps.next()
+		}
+	}
 	for {
 		ps.skipSemis()
 		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {

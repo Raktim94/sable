@@ -140,6 +140,9 @@ func cloneExpr(e Expr, sb map[string]Type) Expr {
 		return &Call{exprBase: base(x), Name: x.Name, NameStart: x.NameStart, NameEnd: x.NameEnd, Args: cloneExprs(x.Args, sb)}
 	case *StructLit:
 		n := &StructLit{exprBase: base(x), Name: x.Name}
+		if x.Base != nil {
+			n.Base = cloneExpr(x.Base, sb)
+		}
 		for _, f := range x.Fields {
 			n.Fields = append(n.Fields, &FieldInit{Name: f.Name, Value: cloneExpr(f.Value, sb), Start: f.Start, End: f.End})
 		}

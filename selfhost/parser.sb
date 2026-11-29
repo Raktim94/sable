@@ -875,6 +875,14 @@ fn parse_struct_lit(ps: Parser, name: String) -> Node! {
     let sl = mk("StructLit", name)
     let saved = ps.nostruct
     ps.nostruct = false
+    skip_semis(ps)
+    if kind(ps) == "DOTDOT" {                       // struct update: P { ..base, x: 1 }
+        advance(ps)
+        sl.kids.push(mk1("Base", "", parse_expr(ps)?))
+        if kind(ps) == "COMMA" || kind(ps) == "SEMI" {
+            advance(ps)
+        }
+    }
     while true {
         skip_semis(ps)
         if kind(ps) == "RBRACE" || kind(ps) == "EOF" {

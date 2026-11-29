@@ -77,4 +77,4 @@ call stack. Cost: a few stores per statement (use for development). `SABLE_GC_ST
 ## Small syntax (implemented)
 Character literals `'a'`, `'\n'`, `'é'` are `Int` code points (compare with `char_at(s, i)`, which returns a byte). Raw strings
 use backticks, may span lines and have no escapes or interpolation. Struct literals accept the shorthand `P { x, y }` for
-`P { x: x, y: y }`. `for i, x in xs { }` binds the index too (arrays only).
+`P { x: x, y: y }`. Struct update copies the unlisted fields from another value of the same type: `P { ..p, x: 1 }` (the base is evaluated once; listed fields override; generic structs take their type arguments from the base). `for i, x in xs { }` binds the index too (arrays only).

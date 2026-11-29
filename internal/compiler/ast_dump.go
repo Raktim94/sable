@@ -295,6 +295,9 @@ func (d *astDumper) expr(x Expr) *dnode {
 		return dn("ArrayLit", "", d.exprs(t.Elems)...)
 	case *StructLit:
 		n := dn("StructLit", t.Name)
+		if t.Base != nil {
+			n.kids = append(n.kids, dn("Base", "", d.expr(t.Base)))
+		}
 		for _, f := range t.Fields {
 			n.kids = append(n.kids, dn("FieldInit", f.Name, d.expr(f.Value)))
 		}

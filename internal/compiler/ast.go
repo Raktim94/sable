@@ -453,6 +453,7 @@ type StructLit struct {
 	exprBase
 	Name   string
 	Fields []*FieldInit
+	Base   Expr // `P { ..base, x: 1 }`: fields not listed are copied from base (nil when absent)
 	Decl   *StructDecl
 }
 type FieldExpr struct {

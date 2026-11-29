@@ -280,6 +280,9 @@ func (in *inliner) expr(e Expr) Expr {
 			x.Elems[i] = in.expr(x.Elems[i])
 		}
 	case *StructLit:
+		if x.Base != nil {
+			x.Base = in.expr(x.Base)
+		}
 		for _, f := range x.Fields {
 			f.Value = in.expr(f.Value)
 		}
