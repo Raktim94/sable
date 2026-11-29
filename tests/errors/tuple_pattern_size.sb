@@ -1,0 +1,4 @@
+fn main() {
+    let (a) = 5 // expect-error: E0317
+    println(a)
+}

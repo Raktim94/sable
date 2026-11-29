@@ -16,6 +16,7 @@ struct Parser {
     var p: Int
     var split: Bool
     var nostruct: Bool
+    var extra: [Node] // statements a desugared construct (tuple destructuring) adds after the one parse_stmt returned
 }
 
 fn mk(kind: String, text: String) -> Node = Node { kind: kind, text: text, kids: [] }
@@ -202,7 +203,23 @@ fn close_angle(ps: Parser) -> Unit! {
 fn parse_type(ps: Parser) -> Node! {
     var t = mk("Ty", "")
     let k = kind(ps)
-    if k == "KW_FN" {
+    if k == "LPAREN" { // tuple type (A, B) = Tuple2<A, B>
+        advance(ps)
+        t = mk("Ty", "")
+        while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
+            t.kids.push(parse_type(ps)?)
+            if kind(ps) == "COMMA" {
+                advance(ps)
+            } else {
+                break
+            }
+        }
+        expect(ps, "RPAREN", "`)`")?
+        if len(t.kids) < 2 || len(t.kids) > 4 {
+            return fail(syntax_error(ps, "a tuple type needs 2 to 4 element types"))
+        }
+        t.text = "Tuple${len(t.kids)}"
+    } else if k == "KW_FN" {
         advance(ps)
         expect(ps, "LPAREN", "`(`")?
         let params = mk("Ps", "")
@@ -391,6 +408,10 @@ fn parse_block(ps: Parser) -> Node! {
             break
         }
         b.kids.push(parse_stmt(ps)?)
+        for e in ps.extra {
+            b.kids.push(e)
+        }
+        ps.extra = []
         if kind(ps) == "SEMI" {
             advance(ps)
         } else if kind(ps) != "RBRACE" && kind(ps) != "EOF" {
@@ -423,8 +444,42 @@ fn pure_target(x: Node) -> Bool {
     }
 }
 
+// parse_tuple_let parses `let (a, b) = expr` and desugars it exactly like the Go parser: a hidden variable `_t<offset>`
+// plus one let per name reading its element (`_0`, `_1`, ...).
+fn parse_tuple_let(ps: Parser, kw: Tok) -> Node! {
+    let lp = advance(ps)
+    let names: [String] = []
+    while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
+        let n = expect(ps, "IDENT", "a variable name or `_`")?
+        names.push(tok_text(ps, n))
+        if kind(ps) == "COMMA" {
+            advance(ps)
+        } else {
+            break
+        }
+    }
+    expect(ps, "RPAREN", "`)`")?
+    if len(names) < 2 || len(names) > 4 {
+        return fail(syntax_error(ps, "a tuple pattern needs 2 to 4 names"))
+    }
+    expect(ps, "ASSIGN", "`=` (variables must be initialised)")?
+    let init = parse_expr(ps)?
+    let hidden = "_t${lp.off}"
+    let first = mk2("Let", hidden, mk("None", ""), init)
+    let k = if kw.kind == "KW_VAR" { "Var" } else { "Let" }
+    for i in 0..len(names) {
+        if names[i] != "_" {
+            ps.extra.push(mk2(k, names[i], mk("None", ""), mk1("FieldExpr", "_${i}", mk("Ident", hidden))))
+        }
+    }
+    first
+}
+
 fn parse_let(ps: Parser) -> Node! {
     let kw = advance(ps)
+    if kind(ps) == "LPAREN" {
+        return parse_tuple_let(ps, kw)
+    }
     let n = expect(ps, "IDENT", "a variable name")?
     var ty = mk("None", "")
     if kind(ps) == "COLON" {
@@ -474,7 +529,6 @@ fn parse_if(ps: Parser) -> Node! {
 }
 
 fn parse_stmt(ps: Parser) -> Node! {
-    let t = ps.toks[ps.p]
     let k = kind(ps)
     if k == "KW_LET" || k == "KW_VAR" {
         return parse_let(ps)
@@ -647,6 +701,9 @@ fn parse_postfix(ps: Parser) -> Node! {
             ps.nostruct = saved
             expect(ps, "RBRACKET", "`]`")?
             x = mk2("IndexExpr", "", x, idx)
+        } else if kind(ps) == "INT" { // tuple element: t.0 is the field _0
+            let n = advance(ps)
+            x = mk1("FieldExpr", "_" + tok_text(ps, n), x)
         } else {
             let n = expect(ps, "IDENT", "a field name")?
             x = mk1("FieldExpr", tok_text(ps, n), x)
@@ -746,7 +803,7 @@ fn parse_interp(ps: Parser, t: Tok) -> Node! {
                 lit = []
             }
             let sub_src = substr(raw, start, i - start)
-            let sp = Parser { toks: lex(sub_src), src: sub_src, p: 0, split: false, nostruct: false }
+            let sp = Parser { toks: lex(sub_src), src: sub_src, p: 0, split: false, nostruct: false, extra: [] }
             let x = parse_expr(sp)?
             skip_semis(sp)
             if kind(sp) != "EOF" {
@@ -821,6 +878,23 @@ fn parse_primary(ps: Parser) -> Node! {
             let saved = ps.nostruct
             ps.nostruct = false
             let x = parse_expr(ps)?
+            if kind(ps) == "COMMA" { // tuple literal (a, b) = Tuple2 { _0: a, _1: b }
+                let elems = [x]
+                while kind(ps) == "COMMA" {
+                    advance(ps)
+                    elems.push(parse_expr(ps)?)
+                }
+                ps.nostruct = saved
+                expect(ps, "RPAREN", "`)`")?
+                if len(elems) > 4 {
+                    return fail(syntax_error(ps, "tuples have 2 to 4 elements"))
+                }
+                let sl = mk("StructLit", "Tuple${len(elems)}")
+                for i in 0..len(elems) {
+                    sl.kids.push(mk1("FieldInit", "_${i}", elems[i]))
+                }
+                return sl
+            }
             ps.nostruct = saved
             expect(ps, "RPAREN", "`)`")?
             return x
@@ -1076,7 +1150,7 @@ fn main() -> Unit! {
         return fail("usage: parser file.sb")
     }
     let src = read_file(a[0])
-    let ps = Parser { toks: lex(src), src: src, p: 0, split: false, nostruct: false }
+    let ps = Parser { toks: lex(src), src: src, p: 0, split: false, nostruct: false, extra: [] }
     let f = parse_file(ps)?
     let lines: [String] = []
     for d in f.kids {

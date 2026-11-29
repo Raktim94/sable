@@ -1,0 +1,8 @@
+fn pair() -> (Int, Int) {
+    (1, 2)
+}
+
+fn main() {
+    let (a, b, c) = pair() // expect-error: E0242
+    println(a + b + c)
+}

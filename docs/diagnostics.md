@@ -48,4 +48,5 @@ No automatic fix is emitted yet (`help` is advice, not a patch). Warnings (codes
 | E0313 | type | function value with more than 5 arguments |
 | E0314 | type | cannot infer a lambda's parameter or result type; write it |
 | E0316 | syntax | `for i, x in` over a range (the index form needs an array) |
+| E0317 | syntax | a tuple type, literal or pattern with fewer than 2 or more than 4 elements |
 | W0001 | name (warning) | unused `let`/`var` variable; non-fatal, silence by renaming it `_name` |

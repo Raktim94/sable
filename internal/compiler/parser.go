@@ -7,7 +7,11 @@ type parser struct {
 	p           int
 	ds          *Diagnostics
 	noStructLit bool
+	extra       []Stmt // statements a desugared construct (tuple destructuring) adds after the one parseStmt returned
 }
+
+// tupleName is the generic struct that stands for an n-element tuple (declared in rt/tuple.sb).
+func tupleName(n int) string { return fmt.Sprintf("Tuple%d", n) }
 
 // Parse parses a source file into an AST. It reports syntax errors (E01xx) and
 // recovers at declaration boundaries.
@@ -134,7 +138,32 @@ func (ps *parser) syncTop() {
 
 func (ps *parser) parseType() (TypeRef, bool) {
 	var tr TypeRef
-	if ps.cur().Kind == KW_FN { // function type: fn(A, B) -> R
+	if ps.cur().Kind == LPAREN { // tuple type (A, B) = Tuple2<A, B>
+		lp := ps.next()
+		tr = TypeRef{Start: lp.Start}
+		for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+			a, ok := ps.parseType()
+			if !ok {
+				return TypeRef{}, false
+			}
+			tr.Args = append(tr.Args, a)
+			if ps.cur().Kind == COMMA {
+				ps.next()
+			} else {
+				break
+			}
+		}
+		rp, ok := ps.expect(RPAREN, "`)`")
+		if !ok {
+			return TypeRef{}, false
+		}
+		if len(tr.Args) < 2 || len(tr.Args) > 4 {
+			ps.errTok("E0317", "a tuple type needs 2 to 4 element types", lp)
+			return TypeRef{}, false
+		}
+		tr.Name = tupleName(len(tr.Args))
+		tr.End = rp.End
+	} else if ps.cur().Kind == KW_FN { // function type: fn(A, B) -> R
 		ft := ps.next()
 		if _, ok := ps.expect(LPAREN, "`(`"); !ok {
 			return TypeRef{}, false
@@ -369,7 +398,9 @@ func (ps *parser) parseBlock() *Block {
 		s := ps.parseStmt()
 		if s != nil {
 			b.Stmts = append(b.Stmts, s)
+			b.Stmts = append(b.Stmts, ps.extra...)
 		}
+		ps.extra = nil
 		if s == nil {
 			ps.recoverStmt() // error already reported; skip without cascading
 		}
@@ -536,8 +567,59 @@ func (ps *parser) parseStmt() Stmt {
 	return &ExprStmt{X: x, Start: s, End: e}
 }
 
+// parseTupleLet parses `let (a, b) = expr` (names or `_`) and desugars it to a hidden variable plus one `let` per name:
+// `let _t12 = expr; let a = _t12._0; let b = _t12._1`.
+func (ps *parser) parseTupleLet(kw Token) Stmt {
+	lp := ps.next() // (
+	type pat struct {
+		name string
+		tok  Token
+	}
+	var pats []pat
+	for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+		n, ok := ps.expect(IDENT, "a variable name or `_`")
+		if !ok {
+			return nil
+		}
+		pats = append(pats, pat{n.Text, n})
+		if ps.cur().Kind == COMMA {
+			ps.next()
+		} else {
+			break
+		}
+	}
+	if _, ok := ps.expect(RPAREN, "`)`"); !ok {
+		return nil
+	}
+	if len(pats) < 2 || len(pats) > 4 {
+		ps.errTok("E0317", "a tuple pattern needs 2 to 4 names", lp)
+		return nil
+	}
+	if _, ok := ps.expect(ASSIGN, "`=` (variables must be initialised)"); !ok {
+		return nil
+	}
+	init := ps.parseExpr()
+	if init == nil {
+		return nil
+	}
+	_, end := init.span()
+	hidden := fmt.Sprintf("_t%d", lp.Start.Off)
+	first := &LetStmt{Name: hidden, Init: init, Start: kw.Start, End: end, NameStart: lp.Start}
+	for i, p := range pats {
+		if p.name == "_" {
+			continue
+		}
+		ref := &FieldExpr{exprBase: exprBase{Start: p.tok.Start, End: p.tok.End}, X: &Ident{exprBase: exprBase{Start: p.tok.Start, End: p.tok.End}, Name: hidden}, Name: fmt.Sprintf("_%d", i), NameStart: p.tok.Start}
+		ps.extra = append(ps.extra, &LetStmt{Name: p.name, Mutable: kw.Kind == KW_VAR, Init: ref, Start: p.tok.Start, End: p.tok.End, NameStart: p.tok.Start})
+	}
+	return first
+}
+
 func (ps *parser) parseLet() Stmt {
 	kw := ps.next()
+	if ps.cur().Kind == LPAREN {
+		return ps.parseTupleLet(kw)
+	}
 	n, ok := ps.expect(IDENT, "a variable name")
 	if !ok {
 		return nil
@@ -712,6 +794,12 @@ func (ps *parser) parsePostfix() Expr {
 			continue
 		}
 		ps.next()
+		if ps.cur().Kind == INT { // tuple element: t.0 is the field _0
+			n := ps.next()
+			s, _ := x.span()
+			x = &FieldExpr{exprBase: exprBase{Start: s, End: n.End}, X: x, Name: "_" + n.Text, NameStart: n.Start}
+			continue
+		}
 		n, ok := ps.expect(IDENT, "a field name")
 		if !ok {
 			return nil
@@ -902,6 +990,34 @@ func (ps *parser) parsePrimary() Expr {
 		saved := ps.noStructLit
 		ps.noStructLit = false
 		x := ps.parseExpr()
+		if x != nil && ps.cur().Kind == COMMA { // tuple literal (a, b) = Tuple2 { _0: a, _1: b }
+			elems := []Expr{x}
+			for ps.cur().Kind == COMMA {
+				ps.next()
+				e := ps.parseExpr()
+				if e == nil {
+					ps.noStructLit = saved
+					return nil
+				}
+				elems = append(elems, e)
+			}
+			ps.noStructLit = saved
+			rp, ok := ps.expect(RPAREN, "`)`")
+			if !ok {
+				return nil
+			}
+			if len(elems) > 4 {
+				ps.errTok("E0317", "tuples have 2 to 4 elements", t)
+				return nil
+			}
+			sl := &StructLit{Name: tupleName(len(elems))}
+			for i, e := range elems {
+				s, en := e.span()
+				sl.Fields = append(sl.Fields, &FieldInit{Name: fmt.Sprintf("_%d", i), Value: e, Start: s, End: en})
+			}
+			sl.Start, sl.End = t.Start, rp.End
+			return sl
+		}
 		ps.noStructLit = saved
 		if x == nil {
 			return nil

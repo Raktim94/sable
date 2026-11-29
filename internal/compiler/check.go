@@ -1291,6 +1291,11 @@ func (c *Checker) checkExpr(e Expr) {
 		}
 		fl := c.structs[xt.Name].field(x.Name)
 		if fl == nil {
+			if info, ok := instInfos[xt.Name]; ok && strings.HasPrefix(info.base, "Tuple") {
+				d := c.ds.add("E0242", "name", x.NameStart, x.End, fmt.Sprintf("this tuple has %d element(s); there is no element %s", len(info.args), strings.TrimPrefix(x.Name, "_")))
+				d.Help = "a tuple pattern must name every element (use `_` to ignore one)"
+				return
+			}
 			d := c.ds.add("E0242", "name", x.NameStart, x.End, fmt.Sprintf("struct `%s` has no field `%s`", xt.Name, x.Name))
 			names := ""
 			for i, f := range c.structs[xt.Name].Fields {

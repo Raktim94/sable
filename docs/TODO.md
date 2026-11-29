@@ -21,7 +21,7 @@
 - [x] A10b closures capturing `var` by reference (heap cells)
 - [x] A21 method-call syntax `x.f(a)` = `f(x, a)` (UFCS)
 - [x] A11 `Option<T>` for any type via generics (std/option); the `T?` sugar still only covers reference types
-- [ ] A12 tuples, destructuring `let (a, b) = ...`
+- [x] A12 tuples (2-4 elements), destructuring `let (a, b) = ...`, `t.0` access (sugar for generic structs)
 - [x] A13a char literals `'a'` (Int code points)
 - [ ] A13 UTF-8 string iteration, Unicode-safe `len`
 - [x] A14 raw multi-line strings (backticks)

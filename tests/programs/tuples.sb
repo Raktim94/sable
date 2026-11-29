@@ -1,0 +1,75 @@
+fn divmod(a: Int, b: Int) -> (Int, Int) {
+    (a / b, a % b)
+}
+
+fn lookup(name: String) -> (String, Int, Bool) {
+    if name == "ann" {
+        return ("Ann", 30, true)
+    }
+    ("unknown", 0, false)
+}
+
+fn swap(p: (Int, String)) -> (String, Int) = (p.1, p.0)
+
+fn min_max(xs: [Int]) -> (Int, Int) {
+    var lo = xs[0]
+    var hi = xs[0]
+    for x in xs {
+        if x < lo {
+            lo = x
+        }
+        if x > hi {
+            hi = x
+        }
+    }
+    (lo, hi)
+}
+
+fn apply(f: fn(Int) -> (Int, Int), v: Int) -> Int {
+    let (a, b) = f(v)
+    a * 10 + b
+}
+
+fn main() {
+    let (q, r) = divmod(17, 5)
+    println("${q} ${r}")
+    let (name, age, ok) = lookup("ann")
+    println("${name} ${age} ${ok}")
+    let (_, age2, _) = lookup("bob")
+    println(age2)
+    var (x, y) = divmod(9, 2)
+    x += 100
+    y += 100
+    println("${x} ${y}")
+    let s = swap((7, "seven"))
+    println("${s.0} ${s.1}")
+    let (lo, hi) = min_max([5, 3, 9, -2, 7])
+    println("${lo}..${hi}")
+    println(apply(fn(v: Int) -> (Int, Int) = (v / 3, v % 3), 14))
+
+    // tuples inside arrays and maps, and nested
+    let pairs: [(String, Int)] = [("a", 1), ("b", 2), ("c", 3)]
+    var total = 0
+    for p in pairs {
+        let (k, v) = p
+        total += v * len(k)
+    }
+    println(total)
+    let m: {String: (Int, Int)} = {}
+    m["k"] = (3, 4)
+    let (a, b) = m["k"]
+    println(a * b)
+    let nested = ((1, 2), "x")
+    let (inner, tag) = nested
+    println("${inner.0 + inner.1}${tag}")
+
+    // many tuples while the GC runs
+    var i = 0
+    var acc = 0
+    while i < 5000 {
+        let (d, e) = divmod(i + 1, 7)
+        acc += d + e
+        i += 1
+    }
+    println(acc)
+}
