@@ -378,6 +378,34 @@ bytes, e.g. random_hex(32)) and out of source control. Rotating the secret inval
     fn csrf_token() -> String
         csrf_token returns an unguessable token to embed in forms and cookies; compare with consttime_eq.
 
+## std/set
+
+std/set: sets of Int or String values, built on maps (O(1) add/has/remove). A set is a mutable reference value.
+
+  import "std/set"
+  let seen: Set<String> = set_new()
+  set_add(seen, "a")
+  if set_has(seen, "a") { ... }
+  for x in set_items(seen) { ... }
+
+Elements must be Int or String (the key types maps support). set_items returns the elements in no
+particular order; sort them yourself if you need a stable order. Method syntax works: seen.set_add("a").
+
+    struct Set<T>
+    fn set_new<T>() -> Set<T>
+    fn set_of<T>(xs: [T]) -> Set<T>
+        set_of builds a set from an array (duplicates collapse).
+    fn set_add<T>(s: Set<T>, x: T)
+    fn set_has<T>(s: Set<T>, x: T) -> Bool
+    fn set_remove<T>(s: Set<T>, x: T)
+    fn set_len<T>(s: Set<T>) -> Int
+    fn set_items<T>(s: Set<T>) -> [T]
+    fn set_union<T>(a: Set<T>, b: Set<T>) -> Set<T>
+    fn set_intersect<T>(a: Set<T>, b: Set<T>) -> Set<T>
+    fn set_diff<T>(a: Set<T>, b: Set<T>) -> Set<T>
+        set_diff returns the elements of a that are not in b.
+    fn set_is_subset<T>(a: Set<T>, b: Set<T>) -> Bool
+
 ## std/str
 
 std/str: everyday string helpers, written in Sable. Strings are immutable byte sequences (UTF-8 passes through

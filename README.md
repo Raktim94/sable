@@ -96,7 +96,7 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 | Memory | precise, non-moving mark-sweep GC (cycles handled), 16-byte object headers, size-class heap: **about half the memory** of the earlier malloc-based runtime |
 | Toolchain | own x86-64 assembler + ELF64 writer, small-function inliner, dead-function elimination, ELF symbols (works with `gdb`, `objdump`, `nm`) |
 | Tooling | `sable new` / `run` / `build` / `test` / `fmt` / `check --json`; `std/test` assertions; stack overflow reports a clear error (exit 101) |
-| Libraries (all written in Sable) | `std/list`, `std/str`, `std/math`, `std/option`, `std/json`, `std/http`, `std/html`, `std/serve` (epoll + keep-alive), `std/httpc` + `std/net` (HTTP client, DNS), `std/crypto` (SHA-256, HMAC, base64), `std/session` (signed tokens, cookies, CSRF), `std/time`, `std/log`, `std/test`, `std/tensor` |
+| Libraries (all written in Sable) | `std/list`, `std/set`, `std/str`, `std/math`, `std/option`, `std/json`, `std/http`, `std/router`, `std/html`, `std/serve` (epoll + keep-alive), `std/httpc` + `std/net` (HTTP client, DNS), `std/crypto` (SHA-256, HMAC, base64), `std/session` (signed tokens, cookies, CSRF), `std/time`, `std/log`, `std/test`, `std/tensor` |
 | Testing | unit-style tests for the compiler, every program also under GC stress, fuzzing, and **differential tests**: random programs checked against independent Go reference models (arithmetic/control flow, arrays/strings/maps/GC) |
 | AI foundation | `Float` + `exp`/`ln`/`sqrt`, `std/tensor` (CPU tensors: matmul, transpose, softmax, relu, dense layer) with shape errors as values; no SIMD/GPU yet, so slow |
 | Data | `std/json`: strict JSON parser with depth/size limits and serializer (ints and floats) |

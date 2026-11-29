@@ -1,0 +1,81 @@
+// std/set: sets of Int or String values, built on maps (O(1) add/has/remove). A set is a mutable reference value.
+//
+//   import "std/set"
+//   let seen: Set<String> = set_new()
+//   set_add(seen, "a")
+//   if set_has(seen, "a") { ... }
+//   for x in set_items(seen) { ... }
+//
+// Elements must be Int or String (the key types maps support). set_items returns the elements in no
+// particular order; sort them yourself if you need a stable order. Method syntax works: seen.set_add("a").
+struct Set<T> {
+    m: {T: Bool}
+}
+
+fn set_new<T>() -> Set<T> {
+    Set { m: {} }
+}
+
+// set_of builds a set from an array (duplicates collapse).
+fn set_of<T>(xs: [T]) -> Set<T> {
+    let s: Set<T> = set_new()
+    for x in xs {
+        s.m[x] = true
+    }
+    s
+}
+
+fn set_add<T>(s: Set<T>, x: T) {
+    s.m[x] = true
+}
+
+fn set_has<T>(s: Set<T>, x: T) -> Bool = has(s.m, x)
+
+fn set_remove<T>(s: Set<T>, x: T) {
+    remove(s.m, x)
+}
+
+fn set_len<T>(s: Set<T>) -> Int = len(keys(s.m))
+
+fn set_items<T>(s: Set<T>) -> [T] = keys(s.m)
+
+fn set_union<T>(a: Set<T>, b: Set<T>) -> Set<T> {
+    let out: Set<T> = set_new()
+    for x in keys(a.m) {
+        out.m[x] = true
+    }
+    for x in keys(b.m) {
+        out.m[x] = true
+    }
+    out
+}
+
+fn set_intersect<T>(a: Set<T>, b: Set<T>) -> Set<T> {
+    let out: Set<T> = set_new()
+    for x in keys(a.m) {
+        if has(b.m, x) {
+            out.m[x] = true
+        }
+    }
+    out
+}
+
+// set_diff returns the elements of a that are not in b.
+fn set_diff<T>(a: Set<T>, b: Set<T>) -> Set<T> {
+    let out: Set<T> = set_new()
+    for x in keys(a.m) {
+        if !has(b.m, x) {
+            out.m[x] = true
+        }
+    }
+    out
+}
+
+fn set_is_subset<T>(a: Set<T>, b: Set<T>) -> Bool {
+    for x in keys(a.m) {
+        if !has(b.m, x) {
+            return false
+        }
+    }
+    true
+}

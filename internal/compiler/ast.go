@@ -409,6 +409,7 @@ type Call struct {
 	Variant   *Variant  // enum constructor call
 	CalleeSym *Symbol   // indirect call through a function-typed variable
 	Builtin   string
+	Want      *Type // the type the context expects (a `let` annotation, a parameter...); lets generics infer from the result
 }
 
 // TryExpr is `x?`: unwrap a T! or return its error from the enclosing function.
@@ -453,7 +454,8 @@ type StructLit struct {
 	exprBase
 	Name   string
 	Fields []*FieldInit
-	Base   Expr // `P { ..base, x: 1 }`: fields not listed are copied from base (nil when absent)
+	Base   Expr  // `P { ..base, x: 1 }`: fields not listed are copied from base (nil when absent)
+	Want   *Type // the type the context expects; lets `Set { m: {} }` infer its type arguments
 	Decl   *StructDecl
 }
 type FieldExpr struct {

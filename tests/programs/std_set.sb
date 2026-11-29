@@ -1,0 +1,56 @@
+import "std/set"
+import "std/str"
+import "std/list"
+
+fn sorted_ints(s: Set<Int>) -> String {
+    let c = set_items(s)
+    var i = 0
+    while i < len(c) {
+        var j = i + 1
+        while j < len(c) {
+            if c[j] < c[i] {
+                let t = c[i]
+                c[i] = c[j]
+                c[j] = t
+            }
+            j += 1
+        }
+        i += 1
+    }
+    join_strings(map(c, fn(x: Int) -> String = str(x)), ",")
+}
+
+fn main() {
+    let a: Set<Int> = set_of([3, 1, 2, 3, 1])
+    println("${set_len(a)} ${set_has(a, 2)} ${set_has(a, 9)}")
+    println(sorted_ints(a))
+
+    let b: Set<Int> = set_new()
+    b.set_add(2)
+    b.set_add(5)
+    b.set_add(5)
+    println("${sorted_ints(b)} len=${set_len(b)}")
+    println(sorted_ints(set_union(a, b)))
+    println(sorted_ints(set_intersect(a, b)))
+    println(sorted_ints(set_diff(a, b)))
+    println("${set_is_subset(set_intersect(a, b), a)} ${set_is_subset(b, a)}")
+
+    set_remove(a, 3)
+    set_remove(a, 99)
+    println(sorted_ints(a))
+
+    let seen: Set<String> = set_new()
+    for w in split("the cat saw the dog and the cat", " ") {
+        set_add(seen, w)
+    }
+    println("${set_len(seen)} ${set_has(seen, "cat")} ${set_has(seen, "cow")}")
+
+    // many elements (exercises map growth and the GC)
+    let big: Set<Int> = set_new()
+    var i = 0
+    while i < 5000 {
+        set_add(big, i * 7 % 1000)
+        i += 1
+    }
+    println(set_len(big))
+}

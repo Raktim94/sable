@@ -298,6 +298,9 @@ func (c *Checker) callGeneric(x *Call, g *FuncDecl) {
 			c.unify(p.Type, lam.ty(), params, bind)
 		}
 	}
+	if x.Want != nil && g.Ret != nil { // parameters only the result mentions: `let s: Set<Int> = set_new()`
+		c.unify(*g.Ret, *x.Want, params, bind)
+	}
 	targs := c.bindArgs(g.TypeParams, bind, "`"+x.Name+"`", x.Start, x.End)
 	if targs == nil {
 		return
@@ -349,6 +352,15 @@ func (c *Checker) genericStructLit(x *StructLit, g *StructDecl) *StructDecl {
 		for _, gf := range g.Fields {
 			if gf.Name == f.Name {
 				c.unify(gf.Type, f.Value.ty(), params, bind)
+			}
+		}
+	}
+	if x.Want != nil { // type arguments the fields cannot show (`Set { m: {} }`) come from the expected type
+		if info, ok := instInfos[x.Want.Name]; ok && info.base == g.Name && len(info.args) == len(g.TypeParams) {
+			for i, p := range g.TypeParams {
+				if _, done := bind[p]; !done {
+					bind[p] = info.args[i]
+				}
 			}
 		}
 	}

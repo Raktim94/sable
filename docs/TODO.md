@@ -13,7 +13,7 @@
 - [ ] A4 visibility (`pub`) and namespaced names
 - [x] A5 float type (`Float`, 64-bit IEEE, no implicit conversions)
 - [ ] A6 sized ints (`U8 I32 U64`), explicit conversions
-- [x] A7 maps `{K: V}` (Int/String keys; sets TODO)
+- [x] A7 maps `{K: V}` (Int/String keys; sets: std/set)
 - [x] A8 generics for functions, structs, enums (monomorphisation, inference, instance limit)
 - [ ] A9 traits/interfaces + impl blocks, methods `x.f()`
 - [x] A10a function values (named functions, indirect calls)

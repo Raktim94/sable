@@ -657,6 +657,11 @@ func (c *Checker) preLambda(e Expr, want Type) {
 			w := want
 			x.Want = &w
 		}
+	case *Call:
+		if want.Kind != TErr && x.Want == nil {
+			w := want
+			x.Want = &w
+		}
 	case *Lambda:
 		if lam, open := isOpenLambda(x); open {
 			wp, wr := lamWantOf(want)
@@ -669,6 +674,10 @@ func (c *Checker) preLambda(e Expr, want Type) {
 			}
 		}
 	case *StructLit:
+		if want.Kind != TErr && x.Want == nil {
+			w := want
+			x.Want = &w
+		}
 		if sd, ok := c.structs[x.Name]; ok {
 			for _, f := range x.Fields {
 				if fl := sd.field(f.Name); fl != nil {

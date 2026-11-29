@@ -137,9 +137,9 @@ func cloneExpr(e Expr, sb map[string]Type) Expr {
 	case *Binary:
 		return &Binary{exprBase: base(x), Op: x.Op, L: cloneExpr(x.L, sb), R: cloneExpr(x.R, sb)}
 	case *Call:
-		return &Call{exprBase: base(x), Name: x.Name, NameStart: x.NameStart, NameEnd: x.NameEnd, Args: cloneExprs(x.Args, sb)}
+		return &Call{exprBase: base(x), Name: x.Name, NameStart: x.NameStart, NameEnd: x.NameEnd, Args: cloneExprs(x.Args, sb), Want: x.Want}
 	case *StructLit:
-		n := &StructLit{exprBase: base(x), Name: x.Name}
+		n := &StructLit{exprBase: base(x), Name: x.Name, Want: x.Want}
 		if x.Base != nil {
 			n.Base = cloneExpr(x.Base, sb)
 		}
