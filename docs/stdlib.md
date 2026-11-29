@@ -291,6 +291,32 @@ reference types). Pair with `match`:
         unwrap panics (exit 101 with the usual trace in -g builds) when the option is empty.
     fn option_map<T, U>(o: Option<T>, f: fn(T) -> U) -> Option<U>
 
+## std/router
+
+std/router: match request paths against patterns with parameters, no allocation beyond the segment arrays.
+
+  import "std/router"
+  if route_is(req, "GET", "/users/:id") {
+      let id = route_param("/users/:id", http_path(req), "id")      // "42" for /users/42
+      ...
+  }
+
+Pattern segments: a literal must match exactly; `:name` matches any one non-empty segment; a final `*` matches the
+rest of the path (zero or more segments). Empty segments are ignored, so a trailing slash does not matter.
+Parameter values are URL-decoded (%2F stays a single segment: matching happens before decoding).
+
+    fn route_segments(path: String) -> [String]
+    fn route_match(pattern: String, path: String) -> Bool
+        route_match reports whether path matches pattern.
+    fn route_params(pattern: String, path: String) ->
+        route_params returns the decoded `:name` values of a match (empty map when path does not match pattern).
+    fn route_param(pattern: String, path: String, name: String) -> String
+        route_param returns one decoded parameter, or "" when the path does not match or the pattern has no such parameter.
+    fn route_rest(pattern: String, path: String) -> String
+        route_rest returns what a trailing `*` matched ("a/b" for pattern "/files/*" and path "/files/a/b"), or "".
+    fn route_is(req: String, method: String, pattern: String) -> Bool
+        route_is reports whether the request has the given method and its path matches the pattern.
+
 ## std/serve
 
 std/serve: a single-threaded epoll HTTP server. One worker process can hold thousands of

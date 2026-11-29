@@ -4,6 +4,7 @@
 // Run:  sable run examples/todo_api.sb   (PORT=9000 to change the port)      Try:  curl -d '{"title":"write docs"}' localhost:8080/todos
 import "std/http"
 import "std/json"
+import "std/router"
 import "std/serve"
 
 struct Todo {
@@ -53,32 +54,32 @@ fn create(s: Store, body: String) -> String {
 fn handle(s: Store, req: String) -> String {
     let method = http_method(req)
     let path = http_path(req)
-    let id_text = path_seg(path, 1)
-    match path_seg(path, 0) {
-        "todos" => {
-            if len(id_text) == 0 {
-                return match method {
-                    "GET" => reply(200, list_json(s))
-                    "POST" => create(s, http_body(req))
-                    _ => error(405, "method not allowed")
-                }
-            }
-            if !is_int(id_text) || !has(s.items, parse_int(id_text)) {
-                return error(404, "no such todo")
-            }
-            let id = parse_int(id_text)
-            match method {
-                "GET" => reply(200, todo_json(s.items[id]))
-                "DELETE" => {
-                    remove(s.items, id)
-                    reply(200, JObj({"deleted": JNum(id)}))
-                }
-                _ => error(405, "method not allowed")
-            }
-        }
-        "health" => http_text(200, "ok\n")
-        _ => error(404, "not found")
+    if route_match("/health", path) {
+        return http_text(200, "ok\n")
     }
+    if route_match("/todos", path) {
+        return match method {
+            "GET" => reply(200, list_json(s))
+            "POST" => create(s, http_body(req))
+            _ => error(405, "method not allowed")
+        }
+    }
+    if route_match("/todos/:id", path) {
+        let id_text = route_param("/todos/:id", path, "id")
+        if !is_int(id_text) || !has(s.items, parse_int(id_text)) {
+            return error(404, "no such todo")
+        }
+        let id = parse_int(id_text)
+        return match method {
+            "GET" => reply(200, todo_json(s.items[id]))
+            "DELETE" => {
+                remove(s.items, id)
+                reply(200, JObj({"deleted": JNum(id)}))
+            }
+            _ => error(405, "method not allowed")
+        }
+    }
+    error(404, "not found")
 }
 
 fn main() {

@@ -1,0 +1,29 @@
+import "std/router"
+
+fn show(b: Bool) -> String = if b { "yes" } else { "no" }
+
+fn main() {
+    println(show(route_match("/users/:id", "/users/42")))
+    println(show(route_match("/users/:id", "/users/42/")))
+    println(show(route_match("/users/:id", "/users")))
+    println(show(route_match("/users/:id", "/users/42/posts")))
+    println(show(route_match("/users/:id", "/accounts/42")))
+    println(show(route_match("/", "/")))
+    println(show(route_match("/", "")))
+    println(show(route_match("/a/b", "/a/b")))
+    println(show(route_match("/a/b", "/a/c")))
+    println(show(route_match("/files/*", "/files")))
+    println(show(route_match("/files/*", "/files/a/b/c.txt")))
+    println(show(route_match("/users/:id/posts/:pid", "/users/7/posts/9")))
+    println(route_param("/users/:id/posts/:pid", "/users/7/posts/9", "pid"))
+    println(route_param("/users/:id", "/users/a%20b", "id"))
+    println("[" + route_param("/users/:id", "/nope", "id") + "]")
+    println("[" + route_param("/users/:id", "/users/1", "other") + "]")
+    println(route_rest("/files/*", "/files/a/b/c.txt"))
+    println("[" + route_rest("/files/*", "/files") + "]")
+    let req = "POST /users/5?x=1 HTTP/1.1\r\nHost: a\r\n\r\n"
+    println(show(route_is(req, "POST", "/users/:id")))
+    println(show(route_is(req, "GET", "/users/:id")))
+    let m = route_params("/a/:x/b/:y", "/a/1/b/2")
+    println("${m["x"]} ${m["y"]} ${len(keys(m))}")
+}

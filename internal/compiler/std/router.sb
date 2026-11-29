@@ -1,0 +1,94 @@
+// std/router: match request paths against patterns with parameters, no allocation beyond the segment arrays.
+//
+//   import "std/router"
+//   if route_is(req, "GET", "/users/:id") {
+//       let id = route_param("/users/:id", http_path(req), "id")      // "42" for /users/42
+//       ...
+//   }
+//
+// Pattern segments: a literal must match exactly; `:name` matches any one non-empty segment; a final `*` matches the
+// rest of the path (zero or more segments). Empty segments are ignored, so a trailing slash does not matter.
+// Parameter values are URL-decoded (%2F stays a single segment: matching happens before decoding).
+import "std/http"
+import "std/str"
+
+fn route_segments(path: String) -> [String] {
+    let out: [String] = []
+    for s in split(path, "/") {
+        if len(s) > 0 {
+            out.push(s)
+        }
+    }
+    out
+}
+
+// route_match reports whether path matches pattern.
+fn route_match(pattern: String, path: String) -> Bool {
+    let p = route_segments(pattern)
+    let s = route_segments(path)
+    var i = 0
+    while i < len(p) {
+        let seg = p[i]
+        if seg == "*" && i == len(p) - 1 {
+            return true
+        }
+        if i >= len(s) {
+            return false
+        }
+        if starts_with(seg, ":") && len(seg) > 1 {
+            // any non-empty segment
+        } else if seg != s[i] {
+            return false
+        }
+        i += 1
+    }
+    len(s) == len(p)
+}
+
+// route_params returns the decoded `:name` values of a match (empty map when path does not match pattern).
+fn route_params(pattern: String, path: String) -> {String: String} {
+    let out: {String: String} = {}
+    if !route_match(pattern, path) {
+        return out
+    }
+    let p = route_segments(pattern)
+    let s = route_segments(path)
+    var i = 0
+    while i < len(p) {
+        if starts_with(p[i], ":") && len(p[i]) > 1 {
+            out[substr(p[i], 1, len(p[i]) - 1)] = url_decode(s[i])
+        }
+        i += 1
+    }
+    out
+}
+
+// route_param returns one decoded parameter, or "" when the path does not match or the pattern has no such parameter.
+fn route_param(pattern: String, path: String, name: String) -> String {
+    let m = route_params(pattern, path)
+    if has(m, name) {
+        return m[name]
+    }
+    ""
+}
+
+// route_rest returns what a trailing `*` matched ("a/b" for pattern "/files/*" and path "/files/a/b"), or "".
+fn route_rest(pattern: String, path: String) -> String {
+    let p = route_segments(pattern)
+    let s = route_segments(path)
+    if len(p) == 0 || p[len(p) - 1] != "*" || len(s) < len(p) - 1 || !route_match(pattern, path) {
+        return ""
+    }
+    let out: [String] = []
+    var i = len(p) - 1
+    while i < len(s) {
+        out.push(s[i])
+        i += 1
+    }
+    join_strings(out, "/")
+}
+
+// route_is reports whether the request has the given method and its path matches the pattern.
+fn route_is(req: String, method: String, pattern: String) -> Bool {
+    http_method(req) == method && route_match(pattern, http_path(req))
+}

@@ -50,7 +50,7 @@
 - [x] C2 SSR example: server-rendered pages with escaping
 - [x] C3 HTTP request parser (method, path, query, headers, body) with limits
 - [x] C4 response builder, status helpers, content types
-- [ ] C5 router (path params `/users/:id`)
+- [x] C5 router: std/router (`:param` segments, trailing `*`, `route_is`)
 - [ ] C6 JSON encode/decode with schema validation
 - [ ] C7 static file serving (helper `safe_rel_path` exists in std/http; no serve function yet)
 - [x] C8 cookies, signed sessions/tokens, CSRF token helper (std/session)
