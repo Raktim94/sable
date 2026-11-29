@@ -1,0 +1,24 @@
+[1, 2, 3]
+[]
+["a", "b"]
+[1.5, 2]
+[true, false]
+User { id: 7, name: "ann", tags: ["a", "b"] }
+Circle(3)
+Rect(2, 1.5)
+Dot
+[Dot, Circle(1)]
+{"a": 1, "b": 2, "c": 3}
+{9: "y", 10: "x"}
+(1, "x", true)
+Some(Node { v: 1, next: Some(Node { v: 2, next: none }) })
+[[1], [2, 3]]
+Pair { a: 1, b: "one" }
+Empty {}
+Some(5)
+None
+ok(5)
+error(odd: 7)
+<fn>
+User { id: 1, name: "q", tags: [] }!
+104670

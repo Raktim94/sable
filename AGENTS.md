@@ -35,6 +35,7 @@ let f = fn(x: Int) -> Int = x + 1          // closures capture let by value, var
 ```
 Types: `Int` (64-bit, overflow panics), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int or String),
 `T?`, `T!`, function types, generics (`fn first<T>(xs: [T]) -> Option<T>`, inferred from arguments or the expected type).
+Printing: `println(x)` works for any value (structs, enums, arrays, maps, tuples, Option, results); `debug_string(x)` returns the text.
 Errors: `fail`, `fail_code(code, msg)`, `fail_err(e)`, `err_wrap(e, "context")`, `err_msg`, `err_code`, `err_trace`.
 Ignoring a `T!` result is a compile error.
 
@@ -55,7 +56,7 @@ See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `exampl
 processes. `serve` shuts down gracefully on SIGTERM/SIGINT (stops accepting, drains, exits 0); non-server programs can poll `catch_shutdown()` / `shutting_down()`. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
 
 ## Not available yet (do not generate code that needs these)
-Traits/`impl`, sized ints (`U8`, `I32`), nested match patterns and guards, `defer`, `format()`, printing arrays/structs,
+Traits/`impl`, sized ints (`U8`, `I32`), nested match patterns and guards, `defer`, `format()`,
 automatic JSON for structs, threads, TLS, databases, WebSockets/SSE, regex, time zones, namespaces/`pub`, a package manager.
 Work around: plain functions instead of traits, a reverse proxy for TLS, files or an HTTP service instead of a database.
 Each gap is tracked as an issue: https://github.com/Raktim94/sable/issues

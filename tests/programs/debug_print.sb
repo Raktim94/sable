@@ -1,0 +1,72 @@
+import "std/option"
+
+struct User {
+    id: Int
+    name: String
+    tags: [String]
+}
+
+enum Shape {
+    Dot
+    Circle(Int)
+    Rect(Int, Float)
+}
+
+struct Node {
+    v: Int
+    next: Node?
+}
+
+struct Empty {}
+
+struct Pair<A, B> {
+    a: A
+    b: B
+}
+
+fn half(n: Int) -> Int! {
+    if n % 2 != 0 {
+        return fail("odd: ${n}")
+    }
+    n / 2
+}
+
+fn main() {
+    println([1, 2, 3])
+    let none_ints: [Int] = []
+    println(none_ints)
+    println(["a", "b"])
+    println([1.5, 2.0])
+    println([true, false])
+    println(User { id: 7, name: "ann", tags: ["a", "b"] })
+    println(Circle(3))
+    println(Rect(2, 1.5))
+    println(Dot)
+    println([Dot, Circle(1)])
+    let m: {String: Int} = {"b": 2, "a": 1, "c": 3}
+    println(m)
+    let im: {Int: String} = {10: "x", 9: "y"}
+    println(im)
+    println((1, "x", true))
+    let n: Node? = Node { v: 1, next: Node { v: 2, next: none } }
+    println(n)
+    println([[1], [2, 3]])
+    println(Pair { a: 1, b: "one" })
+    println(Empty {})
+    println(Some(5))
+    let o: Option<Int> = None
+    println(o)
+    println(half(10))
+    println(half(7))
+    let f = fn(x: Int) -> Int = x + 1
+    println(f)
+    println(debug_string(User { id: 1, name: "q", tags: [] }) + "!")
+    // many values while the GC runs
+    var i = 0
+    var total = 0
+    while i < 2000 {
+        total += len(debug_string(User { id: i, name: "u${i}", tags: ["x", "y${i}"] }))
+        i += 1
+    }
+    println(total)
+}

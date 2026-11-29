@@ -1495,9 +1495,13 @@ func (c *Checker) checkCallInner(x *Call) {
 			at := x.Args[i].ty()
 			if p.Kind == TErr {
 				if at.Kind != TErr && (at.Opt || (at.Kind != TInt && at.Kind != TFloat && at.Kind != TBool && at.Kind != TString)) {
+					// any other value is printed through debug_string, which the checker generates for its type
 					a, e := x.Args[i].span()
-					d := c.ds.add("E0210", "type", a, e, fmt.Sprintf("`%s` accepts Int, Bool or String, found %s", x.Name, at))
-					d.Expected, d.Actual = "Int | Float | Bool | String", at.String()
+					dc := &Call{exprBase: exprBase{Start: a, End: e}, Name: "debug_string", NameStart: a, NameEnd: e, Args: []Expr{x.Args[i]}}
+					c.checkExpr(dc)
+					if dc.ty().Kind == TString {
+						x.Args[i] = dc
+					}
 				}
 				continue
 			}
