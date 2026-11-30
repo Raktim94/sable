@@ -26,7 +26,7 @@ Arrays are reference values (aliasing) and always mutable. Sugar: `while let n =
 
 Float: 64-bit IEEE-754 double, literals `1.5`, `2e-3`. Arithmetic `+ - * /` and comparisons follow IEEE (x/0 = inf, NaN != NaN, comparisons with NaN are
 false); `%` and bit operators are Int-only. **No implicit Int/Float conversion**: `float(i)`, `int(f)` (truncates; panics on NaN/out of range),
-`sqrt`, `floor`, `ceil`. Printing uses 6 fractional digits with trailing zeros trimmed (scientific outside 1e-5..1e15). Floats are not optional-able.
+`sqrt`, `floor`, `ceil`. Printing gives the shortest decimal text that reads back as the same Float, e.g. `1.0 / 3.0` prints `0.3333333333333333` (scientific outside 1e-5..1e15); use `fmt_float(f, n)` for a fixed number of digits. Floats are not optional-able.
 
 Maps: type `{K: V}` with `Int` or `String` keys, literal `{"a": 1}`, `let m: {String: Int} = {}`, `m[k]` (panics if missing, exit 101),
 `m[k] = v`, `m[k] += 1`, `has(m, k)`, `remove(m, k)`, `get_or(m, k, default)`, `keys(m) -> [K]`, `len(m)`. Open-addressing hash table

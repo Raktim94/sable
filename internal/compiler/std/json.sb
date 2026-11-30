@@ -1,6 +1,6 @@
 // std/json: JSON values, a strict parser with limits, and a serializer (object keys are written in byte order, so output is deterministic). Pure Sable.
-// Numbers without a fraction or exponent are 64-bit integers (JNum); others are Float (JFloat). Float parsing is exact for
-// up to 15 significant digits and small exponents, otherwise within a few ulps; Float output keeps 6 fractional digits.
+// Numbers without a fraction or exponent are 64-bit integers (JNum); others are Float (JFloat). Float parsing is exact (correctly
+// rounded) for mantissas below 2^53 and exponents within 1e-22..1e22, otherwise within a few ulps; Float output is the shortest round-trip text.
 // The parser rejects: depth > 64, trailing garbage,
 // control characters in strings, bad escapes, leading zeros, and input over 1 MiB.
 
@@ -288,13 +288,28 @@ fn jp_number(p: JP) -> Json! {
         return jp_err(p, "exponent out of range")
     }
     var v = float(mant)
-    while e10 > 0 {
-        v = v * 10.0
-        e10 -= 1
-    }
-    while e10 < 0 {
-        v = v / 10.0
-        e10 += 1
+    if mant < 9007199254740992 && e10 >= -22 && e10 <= 22 {
+        // exact path: mant and 10^|e10| are both exact doubles, so one multiply or divide rounds correctly
+        var p10 = 1.0
+        var k = if e10 < 0 { -e10 } else { e10 }
+        while k > 0 {
+            p10 = p10 * 10.0
+            k -= 1
+        }
+        if e10 < 0 {
+            v = v / p10
+        } else {
+            v = v * p10
+        }
+    } else {
+        while e10 > 0 {
+            v = v * 10.0
+            e10 -= 1
+        }
+        while e10 < 0 {
+            v = v / 10.0
+            e10 += 1
+        }
     }
     if negative {
         v = -v

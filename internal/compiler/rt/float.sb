@@ -1,5 +1,5 @@
-// Float support: conversions, rounding, and decimal formatting (6 fractional digits, trailing
-// zeros trimmed; scientific notation outside 1e-5 .. 1e15). Floats travel as raw IEEE-754 bits.
+// Float support: conversions, rounding, and decimal formatting (shortest digits that read back as the same
+// Float; scientific notation outside 1e-5 .. 1e15). Floats travel as raw IEEE-754 bits.
 
 const SC_FLT = 3800
 
@@ -84,6 +84,288 @@ fn put_frac(scaled: Int, buf: Int) -> Int {
     digits + 1
 }
 
+// ---- shortest round-trip printing (Burger & Dybvig "free-format" Dragon4 on small bignums) ----
+// A bignum is BN_N 32-bit limbs, one per 8-byte slot, little endian, at a raw address. 1280 bits cover every double.
+const BN_N = 40
+const BN_BYTES = 320
+const FL_WORK = 2048
+
+fn bn_zero(a: Int) {
+    var i = 0
+    while i < BN_N {
+        poke(a + 8 * i, 0)
+        i += 1
+    }
+}
+
+fn bn_set(a: Int, v: Int) {
+    bn_zero(a)
+    poke(a, v & 4294967295)
+    poke(a + 8, v >> 32)
+}
+
+fn bn_copy(d: Int, s: Int) {
+    var i = 0
+    while i < BN_N {
+        poke(d + 8 * i, peek(s + 8 * i))
+        i += 1
+    }
+}
+
+// bn_mul multiplies a by m (0 <= m < 2^31).
+fn bn_mul(a: Int, m: Int) {
+    var c = 0
+    var i = 0
+    while i < BN_N {
+        let t = peek(a + 8 * i) * m + c
+        poke(a + 8 * i, t & 4294967295)
+        c = t >> 32
+        i += 1
+    }
+}
+
+fn bn_shl(a: Int, n: Int) {
+    var k = n
+    while k >= 30 {
+        bn_mul(a, 1073741824)
+        k -= 30
+    }
+    if k > 0 {
+        bn_mul(a, 1 << k)
+    }
+}
+
+fn bn_mul_pow10(a: Int, n: Int) {
+    var k = n
+    while k >= 9 {
+        bn_mul(a, 1000000000)
+        k -= 9
+    }
+    while k > 0 {
+        bn_mul(a, 10)
+        k -= 1
+    }
+}
+
+fn bn_cmp(a: Int, b: Int) -> Int {
+    var i = BN_N - 1
+    while i >= 0 {
+        let x = peek(a + 8 * i)
+        let y = peek(b + 8 * i)
+        if x != y {
+            if x < y {
+                return -1
+            }
+            return 1
+        }
+        i -= 1
+    }
+    0
+}
+
+fn bn_add(a: Int, b: Int) {
+    var c = 0
+    var i = 0
+    while i < BN_N {
+        let t = peek(a + 8 * i) + peek(b + 8 * i) + c
+        poke(a + 8 * i, t & 4294967295)
+        c = t >> 32
+        i += 1
+    }
+}
+
+// bn_sub computes a -= b; requires a >= b.
+fn bn_sub(a: Int, b: Int) {
+    var br = 0
+    var i = 0
+    while i < BN_N {
+        var t = peek(a + 8 * i) - peek(b + 8 * i) - br
+        br = 0
+        if t < 0 {
+            t += 4294967296
+            br = 1
+        }
+        poke(a + 8 * i, t)
+        i += 1
+    }
+}
+
+// fl_digits generates the shortest decimal digits that read back as a (finite, > 0). The digits (ASCII) go to
+// work + 1600, the count is returned, and the decimal exponent k (a = 0.d1d2d3... * 10^k) is stored at work + 1800.
+fn fl_digits(a: Float, work: Int) -> Int {
+    let r = work
+    let s = work + 320
+    let mp = work + 640
+    let mm = work + 960
+    let t = work + 1280
+    let out = work + 1600
+    let bits = fbits(a)
+    let be = (bits >> 52) & 2047
+    var m = bits & 4503599627370495
+    var e = -1074
+    if be != 0 {
+        m = m | 4503599627370496
+        e = be - 1075
+    }
+    let asym = m == 4503599627370496 && be > 1
+    let even = (m & 1) == 0
+    bn_set(r, m)
+    if e >= 0 {
+        if asym {
+            bn_shl(r, e + 2)
+            bn_set(s, 4)
+            bn_set(mp, 1)
+            bn_shl(mp, e + 1)
+            bn_set(mm, 1)
+            bn_shl(mm, e)
+        } else {
+            bn_shl(r, e + 1)
+            bn_set(s, 2)
+            bn_set(mp, 1)
+            bn_shl(mp, e)
+            bn_copy(mm, mp)
+        }
+    } else {
+        bn_set(s, 1)
+        if asym {
+            bn_shl(r, 2)
+            bn_shl(s, 2 - e)
+            bn_set(mp, 2)
+            bn_set(mm, 1)
+        } else {
+            bn_shl(r, 1)
+            bn_shl(s, 1 - e)
+            bn_set(mp, 1)
+            bn_set(mm, 1)
+        }
+    }
+    // k <= floor(log10(a)); scale so that (r + mp) / s is the high boundary divided by 10^k
+    var bl = 0
+    var mt = m
+    while mt != 0 {
+        mt = mt >> 1
+        bl += 1
+    }
+    var k = f2i(rt_floor(float(e + bl - 1) * 0.30102999566398))
+    if k >= 0 {
+        bn_mul_pow10(s, k)
+    } else {
+        bn_mul_pow10(r, -k)
+        bn_mul_pow10(mp, -k)
+        bn_mul_pow10(mm, -k)
+    }
+    var more = true
+    while more {
+        bn_copy(t, r)
+        bn_add(t, mp)
+        let c = bn_cmp(t, s)
+        if c > 0 || (even && c == 0) {
+            bn_mul(s, 10)
+            k += 1
+        } else {
+            more = false
+        }
+    }
+    poke(work + 1800, k)
+    var n = 0
+    while true {
+        bn_mul(r, 10)
+        bn_mul(mp, 10)
+        bn_mul(mm, 10)
+        var d = 0
+        while bn_cmp(r, s) >= 0 {
+            bn_sub(r, s)
+            d += 1
+        }
+        let c1 = bn_cmp(r, mm)
+        let low = c1 < 0 || (even && c1 == 0)
+        bn_copy(t, r)
+        bn_add(t, mp)
+        let c2 = bn_cmp(t, s)
+        let high = c2 > 0 || (even && c2 == 0)
+        if !low && !high {
+            poke8(out + n, 48 + d)
+            n += 1
+        } else {
+            var last = d
+            if high && !low {
+                last = d + 1
+            }
+            if high && low {
+                bn_copy(t, r)
+                bn_add(t, r)
+                let c3 = bn_cmp(t, s)
+                if c3 > 0 || (c3 == 0 && d % 2 == 1) {
+                    last = d + 1
+                }
+            }
+            poke8(out + n, 48 + last)
+            n += 1
+            return n
+        }
+    }
+    n
+}
+
+fn put_zeros(buf: Int, n: Int) -> Int {
+    var i = 0
+    while i < n {
+        poke8(buf + i, 48)
+        i += 1
+    }
+    n
+}
+
+// ftoa_slow prints a finite a > 0 with the shortest digits that round-trip; positional for 1e-5 <= a < 1e15, else d.ddde+X.
+fn ftoa_slow(a: Float, buf: Int) -> Int {
+    var work = gget(ST_FLTBUF)
+    if work == 0 {
+        work = os_map(FL_WORK)
+        gset(ST_FLTBUF, work)
+    }
+    let nd = fl_digits(a, work)
+    let k = peek(work + 1800)
+    let dg = work + 1600
+    var n = 0
+    let x = k - 1
+    if x >= 15 || x < -5 {
+        poke8(buf, peek8(dg))
+        n = 1
+        if nd > 1 {
+            poke8(buf + n, 46)
+            n += 1
+            memcpy(buf + n, dg + 1, nd - 1)
+            n += nd - 1
+        }
+        poke8(buf + n, 101)
+        n += 1
+        var ee = x
+        if ee < 0 {
+            poke8(buf + n, 45)
+            ee = -ee
+        } else {
+            poke8(buf + n, 43)
+        }
+        n += 1
+        return n + put_uint(ee, buf + n)
+    }
+    if k <= 0 {
+        poke8(buf, 48)
+        poke8(buf + 1, 46)
+        n = 2 + put_zeros(buf + 2, -k)
+        memcpy(buf + n, dg, nd)
+        return n + nd
+    }
+    if k >= nd {
+        memcpy(buf, dg, nd)
+        return nd + put_zeros(buf + nd, k - nd)
+    }
+    memcpy(buf, dg, k)
+    poke8(buf + k, 46)
+    memcpy(buf + k + 1, dg + k, nd - k)
+    nd + 1
+}
+
 fn ftoa(f: Float, buf: Int) -> Int {
     if f != f {
         return put_word(buf, "NaN")
@@ -102,53 +384,24 @@ fn ftoa(f: Float, buf: Int) -> Int {
         poke8(buf + n, 48)
         return n + 1
     }
-    if a >= 1000000000000000.0 || a < 0.00001 {
-        var e = 0
-        while a >= 10.0 {
-            a = a / 10.0
-            e += 1
-        }
-        while a < 1.0 {
-            a = a * 10.0
-            e -= 1
-        }
+    if a >= 0.00001 && a < 1000000000.0 {
+        // fast path: the nearest 6-fractional-digit decimal, accepted only if it reads back as exactly a
+        // (below 1e9 the spacing of doubles is under 1e-6, so such a decimal is also the shortest one)
         var ip = f2i(a)
         var scaled = f2i((a - float(ip)) * 1000000.0 + 0.5)
         if scaled >= 1000000 {
             ip += 1
             scaled -= 1000000
         }
-        if ip >= 10 {
-            ip = 1
-            e += 1
+        if float(ip * 1000000 + scaled) / 1000000.0 == a {
+            n += put_uint(ip, buf + n)
+            if scaled != 0 {
+                n += put_frac(scaled, buf + n)
+            }
+            return n
         }
-        poke8(buf + n, 48 + ip)
-        n += 1
-        if scaled != 0 {
-            n += put_frac(scaled, buf + n)
-        }
-        poke8(buf + n, 101)
-        n += 1
-        if e < 0 {
-            poke8(buf + n, 45)
-            e = -e
-        } else {
-            poke8(buf + n, 43)
-        }
-        n += 1
-        return n + put_uint(e, buf + n)
     }
-    var ip = f2i(a)
-    var scaled = f2i((a - float(ip)) * 1000000.0 + 0.5)
-    if scaled >= 1000000 {
-        ip += 1
-        scaled -= 1000000
-    }
-    n += put_uint(ip, buf + n)
-    if scaled != 0 {
-        n += put_frac(scaled, buf + n)
-    }
-    n
+    n + ftoa_slow(a, buf + n)
 }
 
 fn rt_str_from_float(f: Float) -> Int {

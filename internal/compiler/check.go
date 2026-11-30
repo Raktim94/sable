@@ -140,6 +140,7 @@ var intrinsics = map[string]*builtin{
 	"poke":       {"poke", []Type{tyInt, tyInt}, tyUnit, ""},
 	"wmul":       {"wmul", []Type{tyInt, tyInt}, tyInt, ""},  // wrapping multiply (hashing)
 	"unsafe_cvt": {"unsafe_cvt", []Type{tyFloat}, tyInt, ""}, // truncating float->int, no range check
+	"fbits":      {"fbits", []Type{tyFloat}, tyInt, ""},      // raw IEEE-754 bits of a Float
 	"peek8":      {"peek8", []Type{tyInt}, tyInt, ""},
 	"poke8":      {"poke8", []Type{tyInt, tyInt}, tyUnit, ""},
 	"sys":        {"sys", []Type{tyInt, tyInt, tyInt, tyInt, tyInt, tyInt}, tyInt, ""},

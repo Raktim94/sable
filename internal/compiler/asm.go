@@ -8,6 +8,7 @@ package compiler
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -243,7 +244,7 @@ func (a *assembler) emitRM(w bool, op []byte, regField int, rm operand, force bo
 			if rm.mlabel != "" {
 				a.fixups = append(a.fixups, fixup{sec: a.cur, off: off, instEnd: off + 4 + trailing, label: rm.mlabel, addend: rm.disp})
 			} else {
-				binary.LittleEndian.PutUint32(a.data[a.cur][off:], uint32(int32(rm.disp)))
+				binary.LittleEndian.PutUint32(a.data[a.cur][off:], uint32(rm.disp&0xffffffff))
 			}
 			return
 		}
@@ -264,10 +265,10 @@ func (a *assembler) emitRM(w bool, op []byte, regField int, rm operand, force bo
 		}
 		switch mod {
 		case 0x40:
-			a.emit(byte(int8(rm.disp)))
+			a.emit(byte(rm.disp & 0xff))
 		case 0x80:
 			var b [4]byte
-			binary.LittleEndian.PutUint32(b[:], uint32(int32(rm.disp)))
+			binary.LittleEndian.PutUint32(b[:], uint32(rm.disp&0xffffffff))
 			a.emit(b[:]...)
 		}
 	default:
@@ -276,8 +277,12 @@ func (a *assembler) emitRM(w bool, op []byte, regField int, rm operand, force bo
 }
 
 func (a *assembler) imm32(v int64) {
+	if v < math.MinInt32 || v > math.MaxUint32 {
+		a.fail("immediate out of 32-bit range")
+		return
+	}
 	var b [4]byte
-	binary.LittleEndian.PutUint32(b[:], uint32(int32(v)))
+	binary.LittleEndian.PutUint32(b[:], uint32(v&0xffffffff))
 	a.emit(b[:]...)
 }
 
@@ -492,7 +497,7 @@ func (a *assembler) arith(mn string, dst, src operand) {
 		w := !(dst.kind == 'r' && dst.reg.size == 4)
 		if fitsI8(src.imm) {
 			a.emitRM(w, []byte{0x83}, f.digit, dst, false, 1)
-			a.emit(byte(int8(src.imm)))
+			a.emit(byte(src.imm & 0xff))
 		} else if fitsI32(src.imm) {
 			a.emitRM(w, []byte{0x81}, f.digit, dst, false, 4)
 			a.imm32(src.imm)
@@ -591,11 +596,11 @@ func (a *assembler) directive(name, rest string) {
 	case ".byte":
 		for _, p := range strings.Split(rest, ",") {
 			v, err := strconv.ParseInt(strings.TrimSpace(p), 0, 16)
-			if err != nil {
+			if err != nil || v < -128 || v > 255 {
 				a.fail("bad .byte")
 				return
 			}
-			a.emit(byte(v))
+			a.emit(byte(v & 0xff))
 		}
 	case ".asciz":
 		s, err := strconv.Unquote(strings.TrimSpace(rest))
@@ -682,7 +687,7 @@ func BuildELF(src string) ([]byte, error) {
 		if !fitsI32(rel) {
 			return nil, fmt.Errorf("relocation to %s out of range", f.label)
 		}
-		binary.LittleEndian.PutUint32(a.data[f.sec][f.off:], uint32(int32(rel)))
+		binary.LittleEndian.PutUint32(a.data[f.sec][f.off:], uint32(rel&0xffffffff))
 	}
 	entry, err := addr("_start")
 	if err != nil {

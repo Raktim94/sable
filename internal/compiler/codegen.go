@@ -1338,6 +1338,8 @@ func (f *fgen) genIntrinsic(x *Call) {
 	case "unsafe_cvt":
 		f.emit("movq xmm0, rdi")
 		f.emit("cvttsd2si rax, xmm0")
+	case "fbits":
+		f.emit("mov rax, rdi")
 	case "wmul":
 		f.emit("mov rax, rdi")
 		f.emit("imul rax, rsi")

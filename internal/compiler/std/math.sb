@@ -26,7 +26,7 @@ fn fmax(a: Float, b: Float) -> Float = if a > b { a } else { b }
 fn round(x: Float) -> Float = if x < 0.0 { -floor(-x + 0.5) } else { floor(x + 0.5) }
 
 // fmt_float formats f with exactly `decimals` digits after the point (0..15), rounding half away from zero:
-// fmt_float(3.14159, 2) == "3.14". Printing a Float with println / "${f}" keeps up to 6 fractional digits.
+// fmt_float(3.14159, 2) == "3.14". Printing a Float with println / "${f}" gives the shortest digits that read back as the same Float (0.1 + 0.2 prints 0.30000000000000004).
 // Values with magnitude beyond about 9e15 / 10^decimals fall back to the default formatting.
 fn fmt_float(f: Float, decimals: Int) -> String {
     if f != f {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+Float printing is now the shortest text that reads back as the same Float (`0.1 + 0.2` prints `0.30000000000000004`, `1.0 / 3.0` prints `0.3333333333333333`), checked against Go's formatter on 20,000 random doubles (`TestFloatPrintingShortestRoundTrip`). `std/json` parses decimals correctly rounded (19.99 no longer reads as 19.990000000000002). New runtime-only intrinsic `fbits`.
 Self-hosting stage 2: `selfhost/parser.sb` is a Sable parser producing the same syntax tree as the Go parser on every valid repo source (`TestSelfHostedParser`). The lexer library moved to `selfhost/lex.sb`.
 
 ## 0.2.0 (2026-11-09) - "usable" round
