@@ -1,0 +1,38 @@
+import "std/str"
+import "std/regex"
+
+fn show(xs: [Int]) -> String {
+    if len(xs) == 0 {
+        return "none"
+    }
+    "${xs[0]}-${xs[1]}"
+}
+
+fn main() -> Unit! {
+    let email = re_compile("[a-z]+@[a-z]+\\.com")?
+    println(re_test(email, "mail bob@site.com now"))
+    println(show(re_find(email, "mail bob@site.com now")))
+    println(re_test(email, "nothing here"))
+    println(show(re_find(re_compile("a|ab|abc")?, "xabcx")))
+    println(show(re_find(re_compile("^abc$")?, "abc")))
+    println(show(re_find(re_compile("^abc$")?, "abcd")))
+    println(show(re_find(re_compile("x*")?, "aaa")))
+    println(show(re_find(re_compile("(ab)+c")?, "zababcz")))
+    println(show(re_find(re_compile("a{2,3}")?, "caaaab")))
+    println(show(re_find(re_compile("a{3}")?, "aa")))
+    println(show(re_find(re_compile("\\d+\\.\\d*")?, "pi=3.14!")))
+    println(show(re_find(re_compile("[^a-c]+")?, "abcxyzabc")))
+    println(show(re_find(re_compile("\\w+\\s\\w+")?, "  hello world ")))
+    println(show(re_find(re_compile("(?:foo|bar)baz")?, "xbarbazx")))
+    println(show(re_find(re_compile("a{x")?, "a{x")))
+    println(re_find_all(re_compile("[0-9]+")?, "a1b22c333").join(","))
+    println(re_replace(re_compile("[0-9]+")?, "a1b22", "#"))
+    println(re_replace(re_compile("x*")?, "abc", "-"))
+    println(re_split(re_compile(",\\s*")?, "a, b,c").join("|"))
+    // classic exponential-time pattern for backtracking engines: linear here
+    let evil = re_compile("(a*)*b")?
+    println(re_test(evil, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+    for bad in ["(ab", "a)", "[abc", "*a", "a{2,1}", "\\"] {
+        if let r = re_compile(bad) { println("accepted ${bad}") } else e { println(err_msg(e)) }
+    }
+}

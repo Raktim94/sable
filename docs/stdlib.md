@@ -294,6 +294,87 @@ reference types). Pair with `match`:
         unwrap panics (exit 101 with the usual trace in -g builds) when the option is empty.
     fn option_map<T, U>(o: Option<T>, f: fn(T) -> U) -> Option<U>
 
+## std/regex
+
+std/regex: regular expressions that run in linear time (a Thompson NFA simulation, no backtracking), so a hostile
+pattern or input cannot cause catastrophic backtracking (ReDoS). Matching is bytewise (UTF-8 passes through).
+
+  import "std/regex"
+  let re = re_compile("[a-z]+@[a-z]+\\.com")?
+  re_test(re, "mail bob@site.com now")      // true
+  re_find(re, "mail bob@site.com now")      // [5, 17]  (start, end) or [] when absent
+  re_find_all(re_compile("[0-9]+")?, "a1b22c333")      // ["1", "22", "333"]
+  re_replace(re_compile("[0-9]+")?, "a1b22", "#")      // "a#b#"
+  re_split(re_compile(",\\s*")?, "a, b,c")             // ["a", "b", "c"]
+
+Syntax: literals, `.` (any byte except newline), `[abc]` `[a-z]` `[^x]`, `\d \w \s` and `\D \W \S`, `\n \t \r` and escaped
+punctuation, `^` `$` (start / end of the text), groups `( )` and `(?: )`, alternation `|`, and the repeats `* + ? {n} {n,} {n,m}`
+(a trailing `?` is accepted and ignored). Matches are leftmost-longest. Not supported: capture groups, backreferences, lookaround.
+Limits: pattern up to 2000 bytes, repeat counts up to 1000, compiled program up to 5000 instructions, nesting depth 100.
+
+    struct Regex
+    struct RxParse
+    struct RxGen
+    struct RxList
+    const RN_CHAR = 0
+        AST node kinds
+    const RN_ANY = 1
+    const RN_CLASS = 2
+    const RN_CAT = 3
+    const RN_ALT = 4
+    const RN_STAR = 5
+    const RN_PLUS = 6
+    const RN_QUEST = 7
+    const RN_EMPTY = 8
+    const RN_BOL = 9
+    const RN_EOL = 10
+    const RN_REPEAT = 11
+    const RO_CHAR = 0
+        program opcodes
+    const RO_ANY = 1
+    const RO_CLASS = 2
+    const RO_SPLIT = 3
+    const RO_JMP = 4
+    const RO_BOL = 5
+    const RO_EOL = 6
+    const RO_MATCH = 7
+    const RX_MAX_PROG = 5000
+    const RX_MAX_REPEAT = 1000
+    fn rx_node(p: RxParse, kind: Int, a: Int, b: Int, c: Int) -> Int
+    fn rx_fail(p: RxParse, what: String) -> Int
+    fn rx_new_class(p: RxParse) -> Int
+    fn rx_range(p: RxParse, ci: Int, lo: Int, hi: Int)
+    fn rx_is_word(c: Int) -> Bool
+    fn rx_shorthand(p: RxParse, ci: Int, letter: Int) -> Bool
+        rx_shorthand adds \d \w \s (lower case) or their complements (upper case) to class ci; false if letter is not one.
+    fn rx_escape_char(c: Int) -> Int
+    fn rx_peek(p: RxParse) -> Int
+    fn rx_class(p: RxParse) -> Int
+    fn rx_atom(p: RxParse) -> Int
+    fn rx_number(p: RxParse) -> Int
+        rx_number reads decimal digits at pos; -1 if there are none.
+    fn rx_repeat(p: RxParse) -> Int
+    fn rx_cat(p: RxParse) -> Int
+    fn rx_alt(p: RxParse) -> Int
+    fn rx_add(g: RxGen, op: Int, x: Int, y: Int) -> Int
+    fn rx_emit(g: RxGen, p: RxParse, n: Int)
+    fn rx_star_of(p: RxParse, atom: Int) -> Int
+    fn re_compile(pattern: String) -> Regex!
+        re_compile parses pattern into a Regex, or fails with code 400 and a message naming the byte offset.
+    fn rx_list(n: Int) -> RxList
+    fn rx_follow(re: Regex, l: RxList, pc: Int, start: Int, pos: Int, tlen: Int)
+    fn re_find_from(re: Regex, text: String, from: Int) -> [Int]
+        re_find_from finds the leftmost-longest match starting at or after byte `from`: [start, end], or [] when none.
+        Time is O(len(text) * program size).
+    fn re_find(re: Regex, text: String) -> [Int]
+    fn re_test(re: Regex, text: String) -> Bool
+    fn re_find_all(re: Regex, text: String) -> [String]
+        re_find_all returns every non-overlapping match as a string, scanning left to right.
+    fn re_replace(re: Regex, text: String, repl: String) -> String
+        re_replace replaces every match with the literal text `repl`.
+    fn re_split(re: Regex, text: String) -> [String]
+        re_split cuts text at every non-empty match.
+
 ## std/router
 
 std/router: match request paths against patterns with parameters, no allocation beyond the segment arrays.

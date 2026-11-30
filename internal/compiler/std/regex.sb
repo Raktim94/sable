@@ -1,0 +1,649 @@
+// std/regex: regular expressions that run in linear time (a Thompson NFA simulation, no backtracking), so a hostile
+// pattern or input cannot cause catastrophic backtracking (ReDoS). Matching is bytewise (UTF-8 passes through).
+//
+//   import "std/regex"
+//   let re = re_compile("[a-z]+@[a-z]+\\.com")?
+//   re_test(re, "mail bob@site.com now")      // true
+//   re_find(re, "mail bob@site.com now")      // [5, 17]  (start, end) or [] when absent
+//   re_find_all(re_compile("[0-9]+")?, "a1b22c333")      // ["1", "22", "333"]
+//   re_replace(re_compile("[0-9]+")?, "a1b22", "#")      // "a#b#"
+//   re_split(re_compile(",\\s*")?, "a, b,c")             // ["a", "b", "c"]
+//
+// Syntax: literals, `.` (any byte except newline), `[abc]` `[a-z]` `[^x]`, `\d \w \s` and `\D \W \S`, `\n \t \r` and escaped
+// punctuation, `^` `$` (start / end of the text), groups `( )` and `(?: )`, alternation `|`, and the repeats `* + ? {n} {n,} {n,m}`
+// (a trailing `?` is accepted and ignored). Matches are leftmost-longest. Not supported: capture groups, backreferences, lookaround.
+// Limits: pattern up to 2000 bytes, repeat counts up to 1000, compiled program up to 5000 instructions, nesting depth 100.
+struct Regex {
+    op: [Int]
+    x: [Int]
+    y: [Int]
+    cls: [Int]
+}
+
+struct RxParse {
+    src: String
+    var pos: Int
+    var depth: Int
+    var err: String
+    kind: [Int]
+    a: [Int]
+    b: [Int]
+    c: [Int]
+    cls: [Int]
+}
+
+struct RxGen {
+    op: [Int]
+    x: [Int]
+    y: [Int]
+    var bad: Bool
+}
+
+struct RxList {
+    pcs: [Int]
+    sts: [Int]
+    mark: [Int]
+    var n: Int
+    var gen: Int
+}
+
+// AST node kinds
+const RN_CHAR = 0
+const RN_ANY = 1
+const RN_CLASS = 2
+const RN_CAT = 3
+const RN_ALT = 4
+const RN_STAR = 5
+const RN_PLUS = 6
+const RN_QUEST = 7
+const RN_EMPTY = 8
+const RN_BOL = 9
+const RN_EOL = 10
+const RN_REPEAT = 11
+
+// program opcodes
+const RO_CHAR = 0
+const RO_ANY = 1
+const RO_CLASS = 2
+const RO_SPLIT = 3
+const RO_JMP = 4
+const RO_BOL = 5
+const RO_EOL = 6
+const RO_MATCH = 7
+
+const RX_MAX_PROG = 5000
+const RX_MAX_REPEAT = 1000
+
+fn rx_node(p: RxParse, kind: Int, a: Int, b: Int, c: Int) -> Int {
+    push(p.kind, kind)
+    push(p.a, a)
+    push(p.b, b)
+    push(p.c, c)
+    len(p.kind) - 1
+}
+
+fn rx_fail(p: RxParse, what: String) -> Int {
+    if len(p.err) == 0 {
+        p.err = "invalid regex at byte ${p.pos}: ${what}"
+    }
+    -1
+}
+
+fn rx_new_class(p: RxParse) -> Int {
+    let base = len(p.cls)
+    var i = 0
+    while i < 256 {
+        push(p.cls, 0)
+        i += 1
+    }
+    base / 256
+}
+
+fn rx_range(p: RxParse, ci: Int, lo: Int, hi: Int) {
+    var c = lo
+    while c <= hi {
+        p.cls[ci * 256 + c] = 1
+        c += 1
+    }
+}
+
+fn rx_is_word(c: Int) -> Bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+
+// rx_shorthand adds \d \w \s (lower case) or their complements (upper case) to class ci; false if letter is not one.
+fn rx_shorthand(p: RxParse, ci: Int, letter: Int) -> Bool {
+    let lower = if letter >= 65 && letter <= 90 { letter + 32 } else { letter }
+    if lower != 100 && lower != 119 && lower != 115 {
+        return false
+    }
+    var c = 0
+    while c < 256 {
+        var isin = false
+        if lower == 100 {
+            isin = c >= 48 && c <= 57
+        } else if lower == 119 {
+            isin = rx_is_word(c)
+        } else {
+            isin = c == 32 || (c >= 9 && c <= 13)
+        }
+        if letter != lower {
+            isin = !isin
+        }
+        if isin {
+            p.cls[ci * 256 + c] = 1
+        }
+        c += 1
+    }
+    true
+}
+
+fn rx_escape_char(c: Int) -> Int {
+    if c == 110 {
+        return 10
+    }
+    if c == 116 {
+        return 9
+    }
+    if c == 114 {
+        return 13
+    }
+    c
+}
+
+fn rx_peek(p: RxParse) -> Int {
+    if p.pos < len(p.src) {
+        return char_at(p.src, p.pos)
+    }
+    -1
+}
+
+fn rx_class(p: RxParse) -> Int {
+    // '[' already consumed
+    let ci = rx_new_class(p)
+    var negate = false
+    if rx_peek(p) == 94 {
+        negate = true
+        p.pos += 1
+    }
+    var first = true
+    while true {
+        let c = rx_peek(p)
+        if c < 0 {
+            return rx_fail(p, "unterminated [ class")
+        }
+        if c == 93 && !first {
+            p.pos += 1
+            break
+        }
+        first = false
+        p.pos += 1
+        var lo = c
+        if c == 92 {
+            let e = rx_peek(p)
+            if e < 0 {
+                return rx_fail(p, "dangling backslash")
+            }
+            p.pos += 1
+            if rx_shorthand(p, ci, e) {
+                continue
+            }
+            lo = rx_escape_char(e)
+        }
+        var hi = lo
+        if rx_peek(p) == 45 && p.pos + 1 < len(p.src) && char_at(p.src, p.pos + 1) != 93 {
+            p.pos += 1
+            hi = rx_peek(p)
+            p.pos += 1
+            if hi == 92 {
+                let e2 = rx_peek(p)
+                if e2 < 0 {
+                    return rx_fail(p, "dangling backslash")
+                }
+                p.pos += 1
+                hi = rx_escape_char(e2)
+            }
+            if hi < lo {
+                return rx_fail(p, "reversed range in class")
+            }
+        }
+        rx_range(p, ci, lo, hi)
+    }
+    if negate {
+        var i = 0
+        while i < 256 {
+            p.cls[ci * 256 + i] = 1 - p.cls[ci * 256 + i]
+            i += 1
+        }
+    }
+    rx_node(p, RN_CLASS, ci, 0, 0)
+}
+
+fn rx_atom(p: RxParse) -> Int {
+    let c = rx_peek(p)
+    p.pos += 1
+    if c == 46 {
+        return rx_node(p, RN_ANY, 0, 0, 0)
+    }
+    if c == 94 {
+        return rx_node(p, RN_BOL, 0, 0, 0)
+    }
+    if c == 36 {
+        return rx_node(p, RN_EOL, 0, 0, 0)
+    }
+    if c == 91 {
+        return rx_class(p)
+    }
+    if c == 40 {
+        if p.depth >= 100 {
+            return rx_fail(p, "groups nested too deeply")
+        }
+        if rx_peek(p) == 63 {
+            if p.pos + 1 < len(p.src) && char_at(p.src, p.pos + 1) == 58 {
+                p.pos += 2
+            } else {
+                return rx_fail(p, "only (?: ) groups are supported")
+            }
+        }
+        p.depth += 1
+        let inner = rx_alt(p)
+        p.depth -= 1
+        if inner < 0 {
+            return -1
+        }
+        if rx_peek(p) != 41 {
+            return rx_fail(p, "missing )")
+        }
+        p.pos += 1
+        return inner
+    }
+    if c == 92 {
+        let e = rx_peek(p)
+        if e < 0 {
+            return rx_fail(p, "dangling backslash")
+        }
+        p.pos += 1
+        let ci = rx_new_class(p)
+        if rx_shorthand(p, ci, e) {
+            return rx_node(p, RN_CLASS, ci, 0, 0)
+        }
+        return rx_node(p, RN_CHAR, rx_escape_char(e), 0, 0)
+    }
+    if c == 42 || c == 43 || c == 63 {
+        p.pos -= 1
+        return rx_fail(p, "nothing to repeat")
+    }
+    rx_node(p, RN_CHAR, c, 0, 0)
+}
+
+// rx_number reads decimal digits at pos; -1 if there are none.
+fn rx_number(p: RxParse) -> Int {
+    var v = -1
+    while rx_peek(p) >= 48 && rx_peek(p) <= 57 {
+        if v < 0 {
+            v = 0
+        }
+        v = v * 10 + (rx_peek(p) - 48)
+        if v > 100000 {
+            v = 100000
+        }
+        p.pos += 1
+    }
+    v
+}
+
+fn rx_repeat(p: RxParse) -> Int {
+    var atom = rx_atom(p)
+    while atom >= 0 {
+        let c = rx_peek(p)
+        if c == 42 {
+            p.pos += 1
+            atom = rx_node(p, RN_STAR, atom, 0, 0)
+        } else if c == 43 {
+            p.pos += 1
+            atom = rx_node(p, RN_PLUS, atom, 0, 0)
+        } else if c == 63 {
+            p.pos += 1
+            atom = rx_node(p, RN_QUEST, atom, 0, 0)
+        } else if c == 123 {
+            let save = p.pos
+            p.pos += 1
+            let lo = rx_number(p)
+            var hi = lo
+            var ok = lo >= 0
+            if ok && rx_peek(p) == 44 {
+                p.pos += 1
+                hi = rx_number(p)
+                if hi < 0 {
+                    hi = -1
+                }
+            }
+            if ok && rx_peek(p) == 125 {
+                p.pos += 1
+            } else {
+                ok = false
+            }
+            if !ok {
+                p.pos = save
+                return atom
+            }
+            if lo > RX_MAX_REPEAT || hi > RX_MAX_REPEAT || (hi >= 0 && hi < lo) {
+                return rx_fail(p, "bad repeat count")
+            }
+            atom = rx_node(p, RN_REPEAT, atom, lo, hi)
+        } else {
+            return atom
+        }
+        if rx_peek(p) == 63 {
+            p.pos += 1
+        }
+    }
+    atom
+}
+
+fn rx_cat(p: RxParse) -> Int {
+    var left = -1
+    while true {
+        let c = rx_peek(p)
+        if c < 0 || c == 124 || c == 41 {
+            break
+        }
+        // a lone '{' that is not a repeat is a literal
+        let r = rx_repeat(p)
+        if r < 0 {
+            return -1
+        }
+        if left < 0 {
+            left = r
+        } else {
+            left = rx_node(p, RN_CAT, left, r, 0)
+        }
+    }
+    if left < 0 {
+        return rx_node(p, RN_EMPTY, 0, 0, 0)
+    }
+    left
+}
+
+fn rx_alt(p: RxParse) -> Int {
+    var left = rx_cat(p)
+    while left >= 0 && rx_peek(p) == 124 {
+        p.pos += 1
+        let right = rx_cat(p)
+        if right < 0 {
+            return -1
+        }
+        left = rx_node(p, RN_ALT, left, right, 0)
+    }
+    left
+}
+
+fn rx_add(g: RxGen, op: Int, x: Int, y: Int) -> Int {
+    if len(g.op) >= RX_MAX_PROG {
+        g.bad = true
+        return 0
+    }
+    push(g.op, op)
+    push(g.x, x)
+    push(g.y, y)
+    len(g.op) - 1
+}
+
+fn rx_emit(g: RxGen, p: RxParse, n: Int) {
+    if g.bad {
+        return
+    }
+    let k = p.kind[n]
+    if k == RN_CHAR {
+        rx_add(g, RO_CHAR, p.a[n], 0)
+    } else if k == RN_ANY {
+        rx_add(g, RO_ANY, 0, 0)
+    } else if k == RN_CLASS {
+        rx_add(g, RO_CLASS, p.a[n], 0)
+    } else if k == RN_BOL {
+        rx_add(g, RO_BOL, 0, 0)
+    } else if k == RN_EOL {
+        rx_add(g, RO_EOL, 0, 0)
+    } else if k == RN_CAT {
+        rx_emit(g, p, p.a[n])
+        rx_emit(g, p, p.b[n])
+    } else if k == RN_ALT {
+        let sp = rx_add(g, RO_SPLIT, 0, 0)
+        g.x[sp] = len(g.op)
+        rx_emit(g, p, p.a[n])
+        let j = rx_add(g, RO_JMP, 0, 0)
+        g.y[sp] = len(g.op)
+        rx_emit(g, p, p.b[n])
+        g.x[j] = len(g.op)
+    } else if k == RN_STAR {
+        let sp = rx_add(g, RO_SPLIT, 0, 0)
+        g.x[sp] = len(g.op)
+        rx_emit(g, p, p.a[n])
+        rx_add(g, RO_JMP, sp, 0)
+        g.y[sp] = len(g.op)
+    } else if k == RN_PLUS {
+        let start = len(g.op)
+        rx_emit(g, p, p.a[n])
+        let sp = rx_add(g, RO_SPLIT, start, 0)
+        g.y[sp] = len(g.op)
+    } else if k == RN_QUEST {
+        let sp = rx_add(g, RO_SPLIT, 0, 0)
+        g.x[sp] = len(g.op)
+        rx_emit(g, p, p.a[n])
+        g.y[sp] = len(g.op)
+    } else if k == RN_REPEAT {
+        let lo = p.b[n]
+        let hi = p.c[n]
+        var i = 0
+        while i < lo && !g.bad {
+            rx_emit(g, p, p.a[n])
+            i += 1
+        }
+        if hi < 0 {
+            rx_emit(g, p, rx_star_of(p, p.a[n]))
+        } else {
+            // (hi - lo) optional copies; every split can jump straight to the end
+            let splits: [Int] = []
+            var j = lo
+            while j < hi && !g.bad {
+                let sp = rx_add(g, RO_SPLIT, 0, 0)
+                g.x[sp] = len(g.op)
+                push(splits, sp)
+                rx_emit(g, p, p.a[n])
+                j += 1
+            }
+            for sp in splits {
+                g.y[sp] = len(g.op)
+            }
+        }
+    }
+}
+
+fn rx_star_of(p: RxParse, atom: Int) -> Int = rx_node(p, RN_STAR, atom, 0, 0)
+
+// re_compile parses pattern into a Regex, or fails with code 400 and a message naming the byte offset.
+fn re_compile(pattern: String) -> Regex! {
+    if len(pattern) > 2000 {
+        return fail_code(400, "regex too long (limit 2000 bytes)")
+    }
+    let p = RxParse { src: pattern, pos: 0, depth: 0, err: "", kind: [], a: [], b: [], c: [], cls: [] }
+    let root = rx_alt(p)
+    if root >= 0 && p.pos < len(pattern) {
+        rx_fail(p, "unmatched )")
+    }
+    if len(p.err) > 0 {
+        return fail_code(400, p.err)
+    }
+    let g = RxGen { op: [], x: [], y: [], bad: false }
+    rx_emit(g, p, root)
+    rx_add(g, RO_MATCH, 0, 0)
+    if g.bad {
+        return fail_code(400, "regex too large (limit ${RX_MAX_PROG} instructions)")
+    }
+    Regex { op: g.op, x: g.x, y: g.y, cls: p.cls }
+}
+
+fn rx_list(n: Int) -> RxList {
+    let l = RxList { pcs: [], sts: [], mark: [], n: 0, gen: 0 }
+    var i = 0
+    while i < n {
+        push(l.pcs, 0)
+        push(l.sts, 0)
+        push(l.mark, 0)
+        i += 1
+    }
+    l
+}
+
+fn rx_follow(re: Regex, l: RxList, pc: Int, start: Int, pos: Int, tlen: Int) {
+    if l.mark[pc] == l.gen {
+        return
+    }
+    l.mark[pc] = l.gen
+    let o = re.op[pc]
+    if o == RO_JMP {
+        rx_follow(re, l, re.x[pc], start, pos, tlen)
+    } else if o == RO_SPLIT {
+        rx_follow(re, l, re.x[pc], start, pos, tlen)
+        rx_follow(re, l, re.y[pc], start, pos, tlen)
+    } else if o == RO_BOL {
+        if pos == 0 {
+            rx_follow(re, l, pc + 1, start, pos, tlen)
+        }
+    } else if o == RO_EOL {
+        if pos == tlen {
+            rx_follow(re, l, pc + 1, start, pos, tlen)
+        }
+    } else {
+        l.pcs[l.n] = pc
+        l.sts[l.n] = start
+        l.n += 1
+    }
+}
+
+// re_find_from finds the leftmost-longest match starting at or after byte `from`: [start, end], or [] when none.
+// Time is O(len(text) * program size).
+fn re_find_from(re: Regex, text: String, from: Int) -> [Int] {
+    let tlen = len(text)
+    let np = len(re.op)
+    var cur = rx_list(np)
+    var nxt = rx_list(np)
+    var bs = -1
+    var be = -1
+    var pos = from
+    cur.gen = 1
+    while pos <= tlen {
+        if bs < 0 {
+            rx_follow(re, cur, 0, pos, pos, tlen)
+        }
+        nxt.gen += 1
+        nxt.n = 0
+        var c = -1
+        if pos < tlen {
+            c = char_at(text, pos)
+        }
+        var i = 0
+        while i < cur.n {
+            let pc = cur.pcs[i]
+            let st = cur.sts[i]
+            let o = re.op[pc]
+            if o == RO_MATCH {
+                if bs < 0 || st < bs || (st == bs && pos > be) {
+                    bs = st
+                    be = pos
+                }
+            } else if c >= 0 && (bs < 0 || st <= bs) {
+                var hit = false
+                if o == RO_CHAR {
+                    hit = re.x[pc] == c
+                } else if o == RO_ANY {
+                    hit = c != 10
+                } else if o == RO_CLASS {
+                    hit = re.cls[re.x[pc] * 256 + c] == 1
+                }
+                if hit {
+                    rx_follow(re, nxt, pc + 1, st, pos + 1, tlen)
+                }
+            }
+            i += 1
+        }
+        if bs >= 0 && nxt.n == 0 {
+            break
+        }
+        let tmp = cur
+        cur = nxt
+        nxt = tmp
+        pos += 1
+    }
+    if bs < 0 {
+        let nothing: [Int] = []
+        return nothing
+    }
+    [bs, be]
+}
+
+fn re_find(re: Regex, text: String) -> [Int] = re_find_from(re, text, 0)
+
+fn re_test(re: Regex, text: String) -> Bool = len(re_find_from(re, text, 0)) > 0
+
+// re_find_all returns every non-overlapping match as a string, scanning left to right.
+fn re_find_all(re: Regex, text: String) -> [String] {
+    let out: [String] = []
+    var from = 0
+    while from <= len(text) {
+        let m = re_find_from(re, text, from)
+        if len(m) == 0 {
+            break
+        }
+        push(out, substr(text, m[0], m[1] - m[0]))
+        if m[1] > m[0] {
+            from = m[1]
+        } else {
+            from = m[1] + 1
+        }
+    }
+    out
+}
+
+// re_replace replaces every match with the literal text `repl`.
+fn re_replace(re: Regex, text: String, repl: String) -> String {
+    let parts: [String] = []
+    var from = 0
+    var copied = 0
+    while from <= len(text) {
+        let m = re_find_from(re, text, from)
+        if len(m) == 0 {
+            break
+        }
+        push(parts, substr(text, copied, m[0] - copied))
+        push(parts, repl)
+        copied = m[1]
+        if m[1] > m[0] {
+            from = m[1]
+        } else {
+            from = m[1] + 1
+        }
+    }
+    push(parts, substr(text, copied, len(text) - copied))
+    join_strings(parts, "")
+}
+
+// re_split cuts text at every non-empty match.
+fn re_split(re: Regex, text: String) -> [String] {
+    let out: [String] = []
+    var from = 0
+    var last = 0
+    while from <= len(text) {
+        let m = re_find_from(re, text, from)
+        if len(m) == 0 {
+            break
+        }
+        if m[1] > m[0] {
+            push(out, substr(text, last, m[0] - last))
+            last = m[1]
+            from = m[1]
+        } else {
+            from = m[1] + 1
+        }
+    }
+    push(out, substr(text, last, len(text) - last))
+    out
+}

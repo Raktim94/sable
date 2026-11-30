@@ -1,0 +1,26 @@
+true
+5-17
+false
+1-4
+0-3
+none
+0-0
+1-6
+1-4
+none
+3-7
+3-6
+2-13
+1-7
+0-3
+1,22,333
+a#b#
+-a-b-c-
+a|b|c
+false
+invalid regex at byte 3: missing )
+invalid regex at byte 1: unmatched )
+invalid regex at byte 4: unterminated [ class
+invalid regex at byte 0: nothing to repeat
+invalid regex at byte 6: bad repeat count
+invalid regex at byte 1: dangling backslash
