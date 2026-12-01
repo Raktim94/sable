@@ -82,6 +82,10 @@ func loadAll(name, src string, visited map[string]bool, all *Diagnostics, out *F
 	out.Enums = append(out.Enums, ast.Enums...)
 	out.Funcs = append(out.Funcs, ast.Funcs...)
 	out.Traits = append(out.Traits, ast.Traits...)
+	for i := range ast.Dyn {
+		ast.Dyn[i].File = name
+	}
+	out.Dyn = append(out.Dyn, ast.Dyn...)
 	out.Impls = append(out.Impls, ast.Impls...)
 }
 

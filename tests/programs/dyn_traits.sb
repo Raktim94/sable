@@ -1,0 +1,86 @@
+// dyn Trait: a closed set of implementors behind one type, with implicit conversion.
+trait Animal {
+    fn name(self) -> String
+    fn legs(self) -> Int
+    fn speak(self) -> String { "${self.name()} makes a sound" }
+    fn rename(self, to: String) -> String { "${self.name()} -> ${to}" }
+}
+
+struct Dog { var age: Int }
+struct Bird { var wings: Int }
+enum Fish { Goldfish, Shark(Int) }
+
+impl Animal for Dog {
+    fn name(self) -> String { "dog" }
+    fn legs(self) -> Int { 4 }
+    fn speak(self) -> String { "woof" }
+}
+impl Animal for Bird {
+    fn name(self) -> String { "bird" }
+    fn legs(self) -> Int { 2 }
+}
+impl Animal for Fish {
+    fn name(self) -> String { "fish" }
+    fn legs(self) -> Int { 0 }
+}
+impl Animal for Int {
+    fn name(self) -> String { "number ${self}" }
+    fn legs(self) -> Int { self }
+}
+
+trait Counter { fn bump(self) -> Int }
+struct Tick { var n: Int }
+impl Counter for Tick { fn bump(self) -> Int { self.n + 1 } }
+
+struct Zoo {
+    var star: dyn Animal
+    var all: [dyn Animal]
+}
+
+fn total_legs(xs: [dyn Animal]) -> Int {
+    var n = 0
+    for a in xs { n += a.legs() }
+    n
+}
+
+fn make(kind: Int) -> dyn Animal {
+    match kind {
+        0 => Dog { age: 3 },
+        1 => Bird { wings: 2 },
+        2 => Shark(9),
+        _ => kind,
+    }
+}
+
+fn first_name(xs: [dyn Animal]) -> String? {
+    if len(xs) == 0 { return none }
+    xs[0].name()
+}
+
+fn main() {
+    let zoo = Zoo { star: Dog { age: 1 }, all: [Bird { wings: 2 }, Goldfish, 7] }
+    println(zoo.star.name())
+    for a in zoo.all { println(a.speak()) }
+    println(total_legs(zoo.all))
+    println(total_legs([make(0), make(1), make(2), make(5)]))
+    println(make(3).rename("x"))
+    let d: dyn Animal = Dog { age: 2 }
+    println(d.speak())
+    println(first_name([]) ?? "nobody")
+    println(first_name([d]) ?? "nobody")
+    let c: dyn Counter = Tick { n: 41 }
+    println(c.bump())
+    // a dyn value can still be taken apart with match
+    match make(1) {
+        dyn__Animal__Bird(b) => println("a bird with ${b.wings} wings"),
+        _ => println("something else"),
+    }
+    // many dyn values survive collections
+    var herd: [dyn Animal] = []
+    var i = 0
+    while i < 50000 {
+        push(herd, make(i % 4))
+        i += 1
+    }
+    println(total_legs(herd))
+}

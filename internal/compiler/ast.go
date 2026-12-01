@@ -1,5 +1,7 @@
 package compiler
 
+import "strings"
+
 // TyKind is the kind of a Sable type.
 type TyKind int
 
@@ -57,6 +59,9 @@ func (t Type) String() string {
 		s = "Unit"
 	case TStruct, TEnum:
 		s = t.Name
+		if strings.HasPrefix(s, "dyn__") && !strings.Contains(s[5:], "__") {
+			s = "dyn " + s[5:]
+		}
 	case TFunc:
 		s = t.Name
 	case TArray:
@@ -209,6 +214,14 @@ type File struct {
 	Funcs   []*FuncDecl
 	Traits  []*TraitDecl
 	Impls   []*ImplDecl
+	Dyn     []DynUse
+}
+
+// DynUse records one `dyn Trait` written in the source.
+type DynUse struct {
+	Trait      string
+	File       string
+	Start, End Pos
 }
 
 // TraitDecl is `trait Name { fn m(self) -> T  fn d(self) -> T { default body } }`.
@@ -400,6 +413,8 @@ type Expr interface {
 	wrapped() bool
 	setWrap()
 	boxed() bool
+	setDyn(*Variant)
+	dynVariant() *Variant
 	resultWrapped() bool
 	setBox()
 	isChecked() bool
@@ -409,19 +424,22 @@ type Expr interface {
 type exprBase struct {
 	Start, End Pos
 	T          Type
-	Wrap       bool // checker: wrap this T value into a T! success result
-	Box        bool // checker: box this Int/Float/Bool value into an optional T? (before any Wrap)
-	checked    bool // checker has already annotated this node (checking is idempotent)
+	Wrap       bool     // checker: wrap this T value into a T! success result
+	Dyn        *Variant // checker: wrap this concrete value in the `dyn Trait` enum variant
+	Box        bool     // checker: box this Int/Float/Bool value into an optional T? (before any Wrap)
+	checked    bool     // checker has already annotated this node (checking is idempotent)
 }
 
 func (e *exprBase) isChecked() bool { return e.checked }
 func (e *exprBase) markChecked()    { e.checked = true }
 
-func (e *exprBase) wrapped() bool       { return e.Wrap || e.Box }
-func (e *exprBase) setWrap()            { e.Wrap = true }
-func (e *exprBase) boxed() bool         { return e.Box }
-func (e *exprBase) resultWrapped() bool { return e.Wrap }
-func (e *exprBase) setBox()             { e.Box = true }
+func (e *exprBase) wrapped() bool        { return e.Wrap || e.Box || e.Dyn != nil }
+func (e *exprBase) setDyn(v *Variant)    { e.Dyn = v }
+func (e *exprBase) dynVariant() *Variant { return e.Dyn }
+func (e *exprBase) setWrap()             { e.Wrap = true }
+func (e *exprBase) boxed() bool          { return e.Box }
+func (e *exprBase) resultWrapped() bool  { return e.Wrap }
+func (e *exprBase) setBox()              { e.Box = true }
 
 func (e *exprBase) span() (Pos, Pos) { return e.Start, e.End }
 func (e *exprBase) ty() Type         { return e.T }
@@ -508,6 +526,7 @@ type MapLit struct {
 type ArrayLit struct {
 	exprBase
 	Elems []Expr
+	Want  *Type // checker: the array type the context expects, so `[a, b]` can be an [dyn T] or [Int?]
 }
 type FieldInit struct {
 	Name       string

@@ -521,6 +521,10 @@ func (f *fgen) rtcall(name string) { f.emit("call %s", name) }
 func (f *fgen) genExpr(e Expr) {
 	f.genRaw(e)
 	ty := e.ty()
+	if v := e.dynVariant(); v != nil {
+		f.wrapDyn(v, ty)
+		ty = Type{Kind: TEnum, Name: v.Enum.Name}
+	}
 	if e.boxed() {
 		f.boxScalar()
 		ty.Opt = true
@@ -528,6 +532,23 @@ func (f *fgen) genExpr(e Expr) {
 	if e.resultWrapped() {
 		f.wrapOk(ty)
 	}
+}
+
+// wrapDyn turns the concrete value in rax into the `dyn Trait` enum value for variant v.
+func (f *fgen) wrapDyn(v *Variant, concrete Type) {
+	tmp := f.newSlot(concrete.IsRef())
+	f.store(tmp)
+	mask := 0
+	if concrete.IsRef() {
+		mask = 2
+	}
+	f.emit("mov rdi, 2")
+	f.emit("mov rsi, %d", mask)
+	f.rtcall("sable_alloc_struct")
+	f.emit("mov QWORD PTR [rax + %d], %d", objHeader, v.Tag)
+	f.load(tmp, "rcx")
+	f.emit("mov QWORD PTR [rax + %d], rcx", objHeader+8)
+	f.release(tmp)
 }
 
 // unboxIfScalar reads the Int/Float/Bool out of the non-none Int?/Float?/Bool? box in rax.

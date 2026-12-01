@@ -1,0 +1,5 @@
+trait Cloneable { fn dup(self) -> Self } // expect-error: E0325
+struct A { x: Int }
+impl Cloneable for A { fn dup(self) -> A { self } }
+fn f(x: dyn Cloneable) {}
+fn main() {}

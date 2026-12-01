@@ -7,10 +7,14 @@ type parser struct {
 	p           int
 	ds          *Diagnostics
 	noStructLit bool
-	extra       []Stmt // statements a desugared construct (tuple destructuring) adds after the one parseStmt returned
+	dyn         []DynUse // `dyn Trait` types seen, so check can build their dispatch enums
+	extra       []Stmt   // statements a desugared construct (tuple destructuring) adds after the one parseStmt returned
 }
 
 // tupleName is the generic struct that stands for an n-element tuple (declared in rt/tuple.sb).
+// dynName is the enum that stands for `dyn Trait` (built by lowerDyn).
+func dynName(trait string) string { return "dyn__" + trait }
+
 func tupleName(n int) string { return fmt.Sprintf("Tuple%d", n) }
 
 // Parse parses a source file into an AST. It reports syntax errors (E01xx) and
@@ -71,6 +75,7 @@ func Parse(toks []Token, ds *Diagnostics) *File {
 			ps.syncTop()
 		}
 	}
+	f.Dyn = ps.dyn
 	return f
 }
 
@@ -238,6 +243,11 @@ func (ps *parser) parseType() (TypeRef, bool) {
 			return TypeRef{}, false
 		}
 		tr = TypeRef{Name: t.Text, Start: t.Start, End: t.End}
+		if t.Text == "dyn" && ps.cur().Kind == IDENT { // `dyn Trait`: a value of any type that implements Trait
+			tn := ps.next()
+			tr.Name, tr.End = dynName(tn.Text), tn.End
+			ps.dyn = append(ps.dyn, DynUse{Trait: tn.Text, Start: t.Start, End: tn.End})
+		}
 		if ps.cur().Kind == LT { // generic instance: Name<A, B>
 			ps.next()
 			for ps.cur().Kind != GT && ps.cur().Kind != SHR && ps.cur().Kind != EOF {

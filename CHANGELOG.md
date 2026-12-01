@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+Trait objects: `dyn Trait` types (`[dyn Shape]`, parameters, returns, fields) with implicit conversion from any implementor and dynamic dispatch, built as a generated enum plus dispatch functions (E0325). Array literals now take their element type from the context: `let xs: [dyn Shape] = [a, b]`, `let o: [Int?] = [1, none]`. Part of #8.
 `a ?? b` default operator for optionals (any `T?`), short-circuiting, lowest precedence; E0324 when the left side is not optional.
 Value optionals: `Int?`, `Float?` and `Bool?` now work like `String?` (`none`, `== none`, `if let`, `while let`, struct fields, arrays, map values, generics `-> T?`, debug printing). They are boxed internally, so a present `0` is not `none`. `[1, none, 3]` infers `[Int?]`. E0203 now only rejects optional function types; closes #48.
 `std/utf8`: `utf8_len`, `runes`, `rune_string`, `utf8_from_runes`, `utf8_chars`, `utf8_substr`, `utf8_reverse`, strict `utf8_valid`, `rune_upper`/`rune_lower` and `utf8_upper`/`utf8_lower` for Latin, Greek and Cyrillic; closes #26.

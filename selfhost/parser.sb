@@ -253,6 +253,9 @@ fn parse_type(ps: Parser) -> Node! {
     } else {
         let name = expect(ps, "IDENT", "a type name")?
         t = mk("Ty", tok_text(ps, name))
+        if t.text == "dyn" && kind(ps) == "IDENT" { // `dyn Trait`
+            t = mk("Ty", "dyn__${tok_text(ps, expect(ps, "IDENT", "a trait name")?)}")
+        }
         if kind(ps) == "LT" {
             advance(ps)
             while kind(ps) != "GT" && kind(ps) != "SHR" && kind(ps) != "EOF" {

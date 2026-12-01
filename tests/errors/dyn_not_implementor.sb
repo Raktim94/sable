@@ -1,0 +1,8 @@
+trait Shape { fn area(self) -> Int }
+struct A { x: Int }
+struct B { x: Int }
+impl Shape for A { fn area(self) -> Int { self.x } }
+fn main() {
+    let s: dyn Shape = B { x: 1 } // expect-error: E0210
+    println(s.area())
+}

@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -224,6 +225,7 @@ func Check(f *File, ds *Diagnostics) {
 	c.genFuncs, c.genStructs, c.genEnums = map[string]*FuncDecl{}, map[string]*StructDecl{}, map[string]*EnumDecl{}
 	c.genVariants, c.funcInst = map[string]*genVariant{}, map[string]*FuncDecl{}
 	c.lowerImpls(f)
+	c.lowerDyn(f)
 	c.extractGenerics(f)
 	for _, s := range f.Structs {
 		ds.File = s.File
@@ -474,6 +476,8 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 			t = Type{Kind: TStruct, Name: tr.Name}
 		} else if _, ok := c.enums[tr.Name]; ok {
 			t = Type{Kind: TEnum, Name: tr.Name}
+		} else if strings.HasPrefix(tr.Name, "dyn__") {
+			return tyErr // lowerDyn already said why this `dyn Trait` has no enum
 		} else {
 			d := c.ds.add("E0202", "name", tr.Start, tr.End, fmt.Sprintf("unknown type `%s`", tr.Name))
 			d.Help = "types are Int, Float, Bool, String, or a declared struct/enum"
@@ -664,7 +668,11 @@ func (c *Checker) preLambda(e Expr, want Type) {
 			c.checkLambda(lam, wp, wr)
 		}
 	case *ArrayLit:
-		if want.Kind == TArray {
+		if want.Kind == TArray && !want.Opt {
+			if x.Want == nil {
+				w := want
+				x.Want = &w
+			}
 			for _, el := range x.Elems {
 				c.preLambda(el, want.elem())
 			}
@@ -861,6 +869,13 @@ func (c *Checker) checkBlockNoScope(b *Block) {
 func isScalar(t Type) bool { return t.Kind == TInt || t.Kind == TFloat || t.Kind == TBool }
 
 func assignable(to, from Type) bool {
+	if to.Kind == TEnum && !from.Opt && from.Kind != TErr {
+		if m := dynImpl[to.Name]; m != nil && from.Name != to.Name {
+			if _, ok := m[typeKey(from)]; ok {
+				return true // a concrete value converts to `dyn Trait`
+			}
+		}
+	}
 	if to.Kind == TErr || from.Kind == TErr {
 		return true
 	}
@@ -1087,6 +1102,11 @@ func (c *Checker) expectAssignable(e Expr, want Type, ctx string) {
 	target := want
 	if want.Kind == TResult && e.ty().Kind != TResult {
 		target = want.inner()
+	}
+	if m := dynImpl[target.Name]; m != nil && target.Kind == TEnum && e.ty().Name != target.Name {
+		if vn, ok := m[typeKey(e.ty())]; ok {
+			e.setDyn(c.variants[vn]) // a concrete value becomes the matching `dyn Trait` variant
+		}
 	}
 	if et := e.ty(); target.Opt && !et.Opt && et.Kind == target.Kind && isScalar(et) {
 		e.setBox() // a plain Int/Float/Bool becomes a present Int?/Float?/Bool?
@@ -2207,6 +2227,22 @@ func (c *Checker) checkArrayLit(x *ArrayLit) {
 		x.T = Type{Kind: TEmptyArr}
 		return
 	}
+	if x.Want != nil { // the context fixes the element type: `let xs: [dyn Shape] = [a, b]`, `[Int?] = [1, none]`
+		et := x.Want.elem()
+		ok := et.Kind != TErr
+		for _, e := range x.Elems {
+			if e.ty().Kind != TErr && !assignable(et, e.ty()) {
+				ok = false
+			}
+		}
+		if ok {
+			for _, e := range x.Elems {
+				c.expectAssignable(e, et, "in array literal")
+			}
+			x.T = *x.Want
+			return
+		}
+	}
 	x.T = tyErr
 	var first Type // the first element that is not a bare `none`
 	found, optional := false, false
@@ -2803,4 +2839,147 @@ func (c *Checker) checkBounds(g *FuncDecl, targs []Type, x *Call) bool {
 		}
 	}
 	return ok
+}
+
+// dynImpl maps a `dyn Trait` enum to the variant that wraps each implementing type: enum -> typeKey -> variant.
+var dynImpl = map[string]map[string]string{}
+
+// typeRefText renders a written type back to source so lowerDyn can generate code from a trait signature.
+func typeRefText(tr TypeRef) string {
+	var s string
+	switch {
+	case tr.IsFn:
+		var ps []string
+		for _, p := range tr.FnParams {
+			ps = append(ps, typeRefText(p))
+		}
+		s = "fn(" + strings.Join(ps, ", ") + ")"
+		if tr.FnRet != nil {
+			s += " -> " + typeRefText(*tr.FnRet)
+		}
+	case tr.Key != nil:
+		s = "{" + typeRefText(*tr.Key) + ": " + typeRefText(*tr.Elem) + "}"
+	case tr.Elem != nil:
+		s = "[" + typeRefText(*tr.Elem) + "]"
+	default:
+		s = tr.Name
+		if len(tr.Args) > 0 {
+			var as []string
+			for _, a := range tr.Args {
+				as = append(as, typeRefText(a))
+			}
+			s += "<" + strings.Join(as, ", ") + ">"
+		}
+	}
+	if tr.Opt {
+		s += "?"
+	}
+	if tr.Bang {
+		s += "!"
+	}
+	return s
+}
+
+// mentionsSelf reports whether a written type refers to the implementing type.
+func mentionsSelf(tr TypeRef) bool {
+	if tr.Name == "Self" {
+		return true
+	}
+	for _, a := range tr.Args {
+		if mentionsSelf(a) {
+			return true
+		}
+	}
+	for _, p := range tr.FnParams {
+		if mentionsSelf(p) {
+			return true
+		}
+	}
+	for _, p := range []*TypeRef{tr.Elem, tr.Key, tr.FnRet} {
+		if p != nil && mentionsSelf(*p) {
+			return true
+		}
+	}
+	return false
+}
+
+// lowerDyn builds, for every `dyn Trait` written in the program, an enum with one variant per
+// implementing type and one dispatching function per trait method (`dyn__Trait__m`), so
+// `x.m()` on a `dyn Trait` is an ordinary method call. All impls are known (whole program), so
+// the enum is closed; a concrete value converts to it implicitly.
+func (c *Checker) lowerDyn(f *File) {
+	dynImpl = map[string]map[string]string{}
+	done := map[string]bool{}
+	for _, u := range f.Dyn {
+		if done[u.Trait] {
+			continue
+		}
+		done[u.Trait] = true
+		c.ds.File = u.File
+		tr := c.traits[u.Trait]
+		if tr == nil {
+			c.ds.add("E0320", "name", u.Start, u.End, fmt.Sprintf("unknown trait `%s` in `dyn %s`", u.Trait, u.Trait))
+			continue
+		}
+		var impls []string
+		for key, ts := range c.impls {
+			if ts[u.Trait] {
+				impls = append(impls, key)
+			}
+		}
+		sort.Strings(impls)
+		if len(impls) == 0 {
+			d := c.ds.add("E0325", "type", u.Start, u.End, fmt.Sprintf("no type implements trait `%s`, so `dyn %s` has no possible values", u.Trait, u.Trait))
+			d.Help = fmt.Sprintf("add `impl %s for SomeType { ... }`", u.Trait)
+			continue
+		}
+		en := dynName(u.Trait)
+		var b strings.Builder
+		vs := map[string]string{}
+		fmt.Fprintf(&b, "enum %s {\n", en)
+		for _, k := range impls {
+			vs[k] = en + "__" + k
+			fmt.Fprintf(&b, "    %s(%s)\n", vs[k], k)
+		}
+		b.WriteString("}\n")
+		for _, m := range tr.Methods {
+			if len(m.Params) == 0 || m.Params[0].Name != "self" || m.Params[0].Type.Name != "Self" || len(m.TypeParams) > 0 {
+				continue // associated functions and generic methods cannot be called on a trait object
+			}
+			bad := m.Ret != nil && mentionsSelf(*m.Ret)
+			for _, p := range m.Params[1:] {
+				bad = bad || mentionsSelf(p.Type)
+			}
+			if bad {
+				d := c.ds.add("E0325", "type", m.NameStart, m.NameEnd, fmt.Sprintf("method `%s` of `%s` mentions Self, so it cannot be called through `dyn %s`", m.Name, u.Trait, u.Trait))
+				d.Help = "take and return concrete types in methods you want to call on a `dyn` value"
+				continue
+			}
+			var ps, as []string
+			ps = append(ps, "self: "+en)
+			for _, p := range m.Params[1:] {
+				ps = append(ps, p.Name+": "+typeRefText(p.Type))
+				as = append(as, p.Name)
+			}
+			ret := ""
+			if m.Ret != nil {
+				ret = " -> " + typeRefText(*m.Ret)
+			}
+			fmt.Fprintf(&b, "fn %s__%s(%s)%s {\n    match self {\n", en, m.Name, strings.Join(ps, ", "), ret)
+			for _, k := range impls {
+				fmt.Fprintf(&b, "        %s(v) => v.%s(%s)\n", vs[k], m.Name, strings.Join(as, ", "))
+			}
+			b.WriteString("    }\n}\n")
+		}
+		before := len(f.Enums)
+		loadAll(en, b.String(), map[string]bool{}, c.ds, f, false)
+		for _, e := range f.Enums[before:] {
+			e.File = en
+		}
+		dynImpl[en] = vs
+		if c.impls[en] == nil {
+			c.impls[en] = map[string]bool{}
+		}
+		c.impls[en][u.Trait] = true // a `dyn Trait` is itself a Trait
+	}
 }

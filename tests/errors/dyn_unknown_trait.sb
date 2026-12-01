@@ -1,0 +1,2 @@
+fn f(x: dyn Missing) {} // expect-error: E0320
+fn main() {}
