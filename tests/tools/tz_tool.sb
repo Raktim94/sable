@@ -1,0 +1,23 @@
+// Differential-test helper: reads lines "Zone/Name unix_time" and prints "offset abbreviation isdst" for each.
+import "std/tz"
+import "std/str"
+
+fn main() -> Unit! {
+    let zones: {String: Tz} = {}
+    for line in lines(read_stdin()) {
+        let f = split(line, " ")
+        if len(f) != 2 {
+            continue
+        }
+        if !has(zones, f[0]) {
+            zones[f[0]] = tz_load(f[0])?
+        }
+        let z = zones[f[0]]
+        let t = parse_int(f[1])
+        var d = 0
+        if tz_is_dst(z, t) {
+            d = 1
+        }
+        println("${tz_offset(z, t)} ${tz_abbrev(z, t)} ${d}")
+    }
+}

@@ -1,5 +1,5 @@
 // std/time: calendar and clock helpers for Unix timestamps (UTC, proleptic Gregorian, fixed UTC offsets). IANA time zone
-// names are not supported (no tz database); use iso_time_offset with a fixed offset in minutes.
+// names live in std/tz; here use iso_time_offset with a fixed offset in minutes.
 //   iso_time(unix_time()) -> "2026-11-09T12:34:56Z"   parse_iso_time("2026-11-09T12:34:56+05:30")   weekday(t) -> 0 (Sunday) .. 6
 //   make_time, add_days, add_months, days_in_month, is_leap, duration_text, and the builtin sleep_ms(ms) / now_ms() / unix_time().
 

@@ -1314,3 +1314,68 @@ func TestPostgresIntegration(t *testing.T) {
 		t.Fatalf("exit %d\n--- got ---\n%s--- want ---\n%s", code, got, want)
 	}
 }
+
+// TestTZDifferential compares std/tz with Go's time package for many zones and instants (before 1970, inside the
+// stored transitions, and far past 2037 where the POSIX footer rule decides). Skipped without a system tz database.
+func TestTZDifferential(t *testing.T) {
+	if _, err := os.Stat("/usr/share/zoneinfo/America/New_York"); err != nil {
+		t.Skip("no system tz database")
+	}
+	exe := build(t, "../../tests/tools/tz_tool.sb")
+	zones := []string{"UTC", "Asia/Kolkata", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Australia/Sydney",
+		"Asia/Tokyo", "Asia/Kathmandu", "America/Sao_Paulo", "Africa/Cairo", "Pacific/Auckland", "Asia/Tehran", "America/St_Johns", "Europe/Moscow", "Australia/Lord_Howe", "Pacific/Chatham"}
+	rng := rand.New(rand.NewSource(11))
+	var in, want strings.Builder
+	for _, name := range zones {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			t.Skipf("Go cannot load %s: %v", name, err)
+		}
+		for i := 0; i < 400; i++ {
+			var sec int64
+			switch i % 4 {
+			case 0:
+				sec = rng.Int63n(2208988800) - 1000000000 // 1938 .. 2040
+			case 1:
+				sec = 1577836800 + rng.Int63n(15*365*86400) // 2020 .. 2035
+			case 2:
+				sec = 2208988800 + rng.Int63n(80*365*86400) // 2040 .. 2120 (footer rule)
+			default:
+				sec = -2000000000 + rng.Int63n(1000000000) // 1906 .. 1938
+			}
+			tm := time.Unix(sec, 0).In(loc)
+			abbr, off := tm.Zone()
+			dst := 0
+			if tm.IsDST() {
+				dst = 1
+			}
+			fmt.Fprintf(&in, "%s %d\n", name, sec)
+			fmt.Fprintf(&want, "%d %s %d\n", off, abbr, dst)
+		}
+	}
+	cmd := exec.Command(exe)
+	cmd.Stdin = strings.NewReader(in.String())
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%v: %s", err, errb.String())
+	}
+	got := strings.Split(strings.TrimSpace(out.String()), "\n")
+	exp := strings.Split(strings.TrimSpace(want.String()), "\n")
+	ins := strings.Split(strings.TrimSpace(in.String()), "\n")
+	if len(got) != len(exp) {
+		t.Fatalf("got %d lines, want %d", len(got), len(exp))
+	}
+	bad := 0
+	for i := range exp {
+		if got[i] != exp[i] {
+			bad++
+			if bad <= 10 {
+				t.Errorf("%s: got %q, want %q", ins[i], got[i], exp[i])
+			}
+		}
+	}
+	if bad > 0 {
+		t.Fatalf("%d of %d instants differ", bad, len(exp))
+	}
+}

@@ -780,7 +780,7 @@ A failed assertion stops that test with exit status 101 and a message (plus a tr
 ## std/time
 
 std/time: calendar and clock helpers for Unix timestamps (UTC, proleptic Gregorian, fixed UTC offsets). IANA time zone
-names are not supported (no tz database); use iso_time_offset with a fixed offset in minutes.
+names live in std/tz; here use iso_time_offset with a fixed offset in minutes.
   iso_time(unix_time()) -> "2026-11-09T12:34:56Z"   parse_iso_time("2026-11-09T12:34:56+05:30")   weekday(t) -> 0 (Sunday) .. 6
   make_time, add_days, add_months, days_in_month, is_leap, duration_text, and the builtin sleep_ms(ms) / now_ms() / unix_time().
 
@@ -809,6 +809,61 @@ names are not supported (no tz database); use iso_time_offset with a fixed offse
         parse_iso_time parses "2026-11-09T12:34:56Z", "...+05:30", "...-0800" or a plain "2026-11-09" into a Unix timestamp.
     fn duration_text(secs: Int) -> String
         duration_text renders seconds as "1d 2h 3m 4s" (zero units are skipped; 0 -> "0s").
+
+## std/tz
+
+std/tz: IANA time zones (Asia/Kolkata, America/New_York, ...) with daylight saving, read from the system's TZif files
+(/usr/share/zoneinfo, or $ZONEINFO). The compiled program needs those files at run time, like any other program that
+uses the tz database; install `tzdata` in minimal containers. Dates after the last stored transition use the zone's
+POSIX TZ rule, so DST keeps working past 2037.
+
+  import "std/tz"
+  let ny = tz_load("America/New_York")?
+  tz_offset(ny, t)                  // seconds east of UTC at the UTC instant t (-14400 in summer)
+  tz_abbrev(ny, t)                  // "EDT"
+  tz_iso(ny, t)                     // "2026-07-04T08:00:00-04:00"
+  tz_local(ny, t)                   // t shifted to wall-clock time; feed it to time_year(), time_hour(), date_only(), ...
+  tz_to_utc(ny, make_time(2026, 3, 8, 2, 30, 0))     // wall clock -> UTC instant (a time skipped by DST moves forward,
+                                                     // an ambiguous one picks the first, daylight, occurrence)
+
+    struct TzDate
+    struct TzRule
+    struct Tz
+    fn tz_rd32(s: String, i: Int) -> Int
+    fn tz_rd64(s: String, i: Int) -> Int
+    struct TzP
+    fn tzp_peek(p: TzP) -> Int
+    fn tzp_name(p: TzP) -> String
+    fn tzp_num(p: TzP) -> Int
+    fn tzp_hms(p: TzP) -> Int
+        tzp_hms reads [+-]hh[:mm[:ss]] as seconds, as written.
+    fn tzp_date(p: TzP) -> TzDate
+    fn tz_no_rule() -> TzRule
+    fn tz_parse_rule(s: String) -> TzRule
+    fn tz_dirs() -> [String]
+    fn tz_safe_name(n: String) -> Bool
+    fn tz_parse(name: String, data: String) -> Tz!
+        tz_parse decodes the bytes of a TZif file (versions 1 to 4).
+    fn tz_load(name: String) -> Tz!
+        tz_load reads the zone called `name` (for example "Europe/Berlin" or "UTC").
+    fn tzr_weekday(days: Int) -> Int
+    fn tzr_date_utc(d: TzDate, y: Int, off: Int) -> Int
+        tzr_date_utc is the UTC instant at which the rule date d of year y happens, given the offset in force just before it.
+    fn tzr_is_dst(r: TzRule, t: Int) -> Bool
+        tzr_is_dst reports whether daylight saving is in force at the UTC instant t under rule r.
+    fn tz_type(z: Tz, t: Int) -> Int
+        tz_type returns the index of the local-time type in force at t, or -1 when the POSIX rule applies.
+    fn tz_offset(z: Tz, t: Int) -> Int
+        tz_offset is the zone's offset from UTC in seconds (east is positive) at the UTC instant t.
+    fn tz_abbrev(z: Tz, t: Int) -> String
+        tz_abbrev is the zone's abbreviation at t ("EST", "IST", "+0330").
+    fn tz_is_dst(z: Tz, t: Int) -> Bool
+    fn tz_local(z: Tz, t: Int) -> Int
+        tz_local shifts t to the zone's wall-clock time, in the same unit std/time's time_year(), time_hour(), ... read.
+    fn tz_iso(z: Tz, t: Int) -> String
+        tz_iso formats t in the zone with its numeric offset: 2026-07-04T08:00:00-04:00.
+    fn tz_to_utc(z: Tz, local: Int) -> Int
+        tz_to_utc converts a wall-clock time in the zone (as make_time builds it) to the UTC instant.
 
 ## std/utf8
 

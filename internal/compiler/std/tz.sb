@@ -1,0 +1,438 @@
+// std/tz: IANA time zones (Asia/Kolkata, America/New_York, ...) with daylight saving, read from the system's TZif files
+// (/usr/share/zoneinfo, or $ZONEINFO). The compiled program needs those files at run time, like any other program that
+// uses the tz database; install `tzdata` in minimal containers. Dates after the last stored transition use the zone's
+// POSIX TZ rule, so DST keeps working past 2037.
+//
+//   import "std/tz"
+//   let ny = tz_load("America/New_York")?
+//   tz_offset(ny, t)                  // seconds east of UTC at the UTC instant t (-14400 in summer)
+//   tz_abbrev(ny, t)                  // "EDT"
+//   tz_iso(ny, t)                     // "2026-07-04T08:00:00-04:00"
+//   tz_local(ny, t)                   // t shifted to wall-clock time; feed it to time_year(), time_hour(), date_only(), ...
+//   tz_to_utc(ny, make_time(2026, 3, 8, 2, 30, 0))     // wall clock -> UTC instant (a time skipped by DST moves forward,
+//                                                      // an ambiguous one picks the first, daylight, occurrence)
+import "std/time"
+import "std/str"
+
+struct TzDate {
+    kind: Int // 0 = Mm.w.d, 1 = Jn (1..365, no leap day), 2 = n (0..365)
+    m: Int
+    w: Int
+    d: Int
+    time: Int // seconds after local midnight
+}
+
+struct TzRule {
+    has: Bool
+    std_off: Int // seconds east of UTC
+    std_name: String
+    has_dst: Bool
+    dst_off: Int
+    dst_name: String
+    start: TzDate
+    end: TzDate
+}
+
+struct Tz {
+    name: String
+    trans: [Int] // UTC instants of the explicit transitions
+    idx: [Int] // the local-time type in effect from each transition
+    offs: [Int] // per type: seconds east of UTC
+    dst: [Int] // per type: 1 when daylight saving
+    abbr: [String] // per type: abbreviation
+    rule: TzRule // POSIX rule for instants after the last transition
+}
+
+fn tz_rd32(s: String, i: Int) -> Int {
+    let v = (char_at(s, i) << 24) | (char_at(s, i + 1) << 16) | (char_at(s, i + 2) << 8) | char_at(s, i + 3)
+    if v >= 2147483648 {
+        return v - 4294967296
+    }
+    v
+}
+
+fn tz_rd64(s: String, i: Int) -> Int = tz_rd32(s, i) * 4294967296 + (tz_rd32(s, i + 4) & 4294967295)
+
+// ---- POSIX TZ rule strings: "EST5EDT,M3.2.0,M11.1.0", "IST-5:30", "<+0330>-3:30" ----
+
+struct TzP {
+    s: String
+    var i: Int
+}
+
+fn tzp_peek(p: TzP) -> Int {
+    if p.i < len(p.s) {
+        return char_at(p.s, p.i)
+    }
+    -1
+}
+
+fn tzp_name(p: TzP) -> String {
+    let st = p.i
+    if tzp_peek(p) == '<' {
+        p.i += 1
+        while p.i < len(p.s) && char_at(p.s, p.i) != '>' {
+            p.i += 1
+        }
+        let n = substr(p.s, st + 1, p.i - st - 1)
+        p.i += 1
+        return n
+    }
+    while p.i < len(p.s) {
+        let c = char_at(p.s, p.i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            p.i += 1
+        } else {
+            break
+        }
+    }
+    substr(p.s, st, p.i - st)
+}
+
+fn tzp_num(p: TzP) -> Int {
+    var n = 0
+    while p.i < len(p.s) && char_at(p.s, p.i) >= '0' && char_at(p.s, p.i) <= '9' {
+        n = n * 10 + char_at(p.s, p.i) - 48
+        p.i += 1
+    }
+    n
+}
+
+// tzp_hms reads [+-]hh[:mm[:ss]] as seconds, as written.
+fn tzp_hms(p: TzP) -> Int {
+    var sign = 1
+    if tzp_peek(p) == '-' {
+        sign = -1
+        p.i += 1
+    } else if tzp_peek(p) == '+' {
+        p.i += 1
+    }
+    var v = tzp_num(p) * 3600
+    if tzp_peek(p) == ':' {
+        p.i += 1
+        v += tzp_num(p) * 60
+        if tzp_peek(p) == ':' {
+            p.i += 1
+            v += tzp_num(p)
+        }
+    }
+    sign * v
+}
+
+fn tzp_date(p: TzP) -> TzDate {
+    var kind = 2
+    var m = 0
+    var w = 0
+    var d = 0
+    if tzp_peek(p) == 'M' {
+        p.i += 1
+        kind = 0
+        m = tzp_num(p)
+        p.i += 1
+        w = tzp_num(p)
+        p.i += 1
+        d = tzp_num(p)
+    } else if tzp_peek(p) == 'J' {
+        p.i += 1
+        kind = 1
+        d = tzp_num(p)
+    } else {
+        d = tzp_num(p)
+    }
+    var t = 7200
+    if tzp_peek(p) == '/' {
+        p.i += 1
+        t = tzp_hms(p)
+    }
+    TzDate { kind: kind, m: m, w: w, d: d, time: t }
+}
+
+fn tz_no_rule() -> TzRule {
+    let nd = TzDate { kind: 0, m: 0, w: 0, d: 0, time: 0 }
+    TzRule { has: false, std_off: 0, std_name: "", has_dst: false, dst_off: 0, dst_name: "", start: nd, end: nd }
+}
+
+fn tz_parse_rule(s: String) -> TzRule {
+    if len(s) == 0 {
+        return tz_no_rule()
+    }
+    let p = TzP { s: s, i: 0 }
+    let std_name = tzp_name(p)
+    let std_off = 0 - tzp_hms(p)
+    if p.i >= len(s) {
+        let nd = TzDate { kind: 0, m: 0, w: 0, d: 0, time: 0 }
+        return TzRule { has: true, std_off: std_off, std_name: std_name, has_dst: false, dst_off: std_off, dst_name: "", start: nd, end: nd }
+    }
+    let dst_name = tzp_name(p)
+    var dst_off = std_off + 3600
+    if p.i < len(s) && tzp_peek(p) != ',' {
+        dst_off = 0 - tzp_hms(p)
+    }
+    var start = TzDate { kind: 0, m: 3, w: 2, d: 0, time: 7200 }
+    var end = TzDate { kind: 0, m: 11, w: 1, d: 0, time: 7200 }
+    if tzp_peek(p) == ',' {
+        p.i += 1
+        start = tzp_date(p)
+        if tzp_peek(p) == ',' {
+            p.i += 1
+            end = tzp_date(p)
+        }
+    }
+    TzRule { has: true, std_off: std_off, std_name: std_name, has_dst: true, dst_off: dst_off, dst_name: dst_name, start: start, end: end }
+}
+
+// ---- loading ----
+
+fn tz_dirs() -> [String] {
+    let d: [String] = []
+    let e = env("ZONEINFO")
+    if len(e) > 0 {
+        d.push(e)
+    }
+    d.push("/usr/share/zoneinfo")
+    d.push("/usr/lib/zoneinfo")
+    d.push("/usr/share/lib/zoneinfo")
+    d
+}
+
+fn tz_safe_name(n: String) -> Bool {
+    if len(n) == 0 || len(n) > 64 || starts_with(n, "/") || index_of(n, "..") >= 0 {
+        return false
+    }
+    for i in 0..len(n) {
+        let c = char_at(n, i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '_' || c == '-' || c == '+') {
+            return false
+        }
+    }
+    true
+}
+
+// tz_parse decodes the bytes of a TZif file (versions 1 to 4).
+fn tz_parse(name: String, data: String) -> Tz! {
+    if len(data) < 44 || substr(data, 0, 4) != "TZif" {
+        return fail("tz: ${name} is not a TZif file")
+    }
+    let version = char_at(data, 4)
+    var base = 0
+    var tsize = 4
+    var counts = base + 20
+    var isut = tz_rd32(data, counts)
+    var isstd = tz_rd32(data, counts + 4)
+    var leap = tz_rd32(data, counts + 8)
+    var timecnt = tz_rd32(data, counts + 12)
+    var typecnt = tz_rd32(data, counts + 16)
+    var charcnt = tz_rd32(data, counts + 20)
+    if version >= '2' {
+        let v1 = timecnt * 4 + timecnt + typecnt * 6 + charcnt + leap * 8 + isstd + isut
+        base = 44 + v1
+        tsize = 8
+        if len(data) < base + 44 || substr(data, base, 4) != "TZif" {
+            return fail("tz: ${name}: truncated version 2 block")
+        }
+        counts = base + 20
+        isut = tz_rd32(data, counts)
+        isstd = tz_rd32(data, counts + 4)
+        leap = tz_rd32(data, counts + 8)
+        timecnt = tz_rd32(data, counts + 12)
+        typecnt = tz_rd32(data, counts + 16)
+        charcnt = tz_rd32(data, counts + 20)
+    }
+    if timecnt < 0 || typecnt < 1 || typecnt > 256 || timecnt > 100000 || charcnt < 0 {
+        return fail("tz: ${name}: bad counts")
+    }
+    let body = base + 44
+    let need = timecnt * tsize + timecnt + typecnt * 6 + charcnt + leap * (tsize + 4) + isstd + isut
+    if len(data) < body + need {
+        return fail("tz: ${name}: truncated data")
+    }
+    let trans: [Int] = []
+    let idx: [Int] = []
+    for i in 0..timecnt {
+        if tsize == 8 {
+            trans.push(tz_rd64(data, body + i * 8))
+        } else {
+            trans.push(tz_rd32(data, body + i * 4))
+        }
+    }
+    let ipos = body + timecnt * tsize
+    for i in 0..timecnt {
+        idx.push(char_at(data, ipos + i))
+    }
+    let tpos = ipos + timecnt
+    let cpos = tpos + typecnt * 6
+    let offs: [Int] = []
+    let dst: [Int] = []
+    let abbr: [String] = []
+    for i in 0..typecnt {
+        offs.push(tz_rd32(data, tpos + i * 6))
+        dst.push(char_at(data, tpos + i * 6 + 4))
+        let ai = char_at(data, tpos + i * 6 + 5)
+        var e = cpos + ai
+        while e < cpos + charcnt && char_at(data, e) != 0 {
+            e += 1
+        }
+        abbr.push(substr(data, cpos + ai, e - cpos - ai))
+    }
+    for v in idx {
+        if v >= typecnt {
+            return fail("tz: ${name}: bad type index")
+        }
+    }
+    var rule = tz_no_rule()
+    if version >= '2' {
+        let foot = body + need
+        if foot < len(data) && char_at(data, foot) == 10 {
+            let e = index_from(data, "\n", foot + 1)
+            if e > foot {
+                rule = tz_parse_rule(substr(data, foot + 1, e - foot - 1))
+            }
+        }
+    }
+    Tz { name: name, trans: trans, idx: idx, offs: offs, dst: dst, abbr: abbr, rule: rule }
+}
+
+// tz_load reads the zone called `name` (for example "Europe/Berlin" or "UTC").
+fn tz_load(name: String) -> Tz! {
+    if !tz_safe_name(name) {
+        return fail("tz: bad zone name")
+    }
+    for d in tz_dirs() {
+        let path = d + "/" + name
+        if file_exists(path) {
+            let data = read_file(path)
+            if len(data) > 0 {
+                return tz_parse(name, data)
+            }
+        }
+    }
+    fail("tz: unknown time zone ${name} (is the tzdata package installed?)")
+}
+
+// ---- lookup ----
+
+fn tzr_weekday(days: Int) -> Int = ((days % 7) + 11) % 7
+
+// tzr_date_utc is the UTC instant at which the rule date d of year y happens, given the offset in force just before it.
+fn tzr_date_utc(d: TzDate, y: Int, off: Int) -> Int {
+    var days = 0
+    if d.kind == 0 {
+        let first = days_from_civil(y, d.m, 1)
+        var day = 1 + (d.d - tzr_weekday(first) + 7) % 7 + (d.w - 1) * 7
+        if day > days_in_month(y, d.m) {
+            day -= 7
+        }
+        days = first + day - 1
+    } else if d.kind == 1 {
+        days = days_from_civil(y, 1, 1) + d.d - 1
+        if is_leap(y) && d.d >= 60 {
+            days += 1
+        }
+    } else {
+        days = days_from_civil(y, 1, 1) + d.d
+    }
+    days * 86400 + d.time - off
+}
+
+// tzr_is_dst reports whether daylight saving is in force at the UTC instant t under rule r.
+fn tzr_is_dst(r: TzRule, t: Int) -> Bool {
+    if !r.has_dst {
+        return false
+    }
+    let y = time_year(t + r.std_off)
+    let s = tzr_date_utc(r.start, y, r.std_off)
+    let e = tzr_date_utc(r.end, y, r.dst_off)
+    if s < e {
+        return t >= s && t < e
+    }
+    !(t >= e && t < s)
+}
+
+// tz_type returns the index of the local-time type in force at t, or -1 when the POSIX rule applies.
+fn tz_type(z: Tz, t: Int) -> Int {
+    let n = len(z.trans)
+    if n == 0 {
+        if z.rule.has {
+            return -1
+        }
+        return 0
+    }
+    if t < z.trans[0] {
+        return 0
+    }
+    if t >= z.trans[n - 1] && z.rule.has {
+        return -1
+    }
+    var lo = 0
+    var hi = n - 1
+    while lo < hi { // the last transition at or before t
+        let mid = (lo + hi + 1) / 2
+        if z.trans[mid] <= t {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    z.idx[lo]
+}
+
+// tz_offset is the zone's offset from UTC in seconds (east is positive) at the UTC instant t.
+fn tz_offset(z: Tz, t: Int) -> Int {
+    let k = tz_type(z, t)
+    if k >= 0 {
+        return z.offs[k]
+    }
+    if tzr_is_dst(z.rule, t) {
+        return z.rule.dst_off
+    }
+    z.rule.std_off
+}
+
+// tz_abbrev is the zone's abbreviation at t ("EST", "IST", "+0330").
+fn tz_abbrev(z: Tz, t: Int) -> String {
+    let k = tz_type(z, t)
+    if k >= 0 {
+        return z.abbr[k]
+    }
+    if tzr_is_dst(z.rule, t) {
+        return z.rule.dst_name
+    }
+    z.rule.std_name
+}
+
+fn tz_is_dst(z: Tz, t: Int) -> Bool {
+    let k = tz_type(z, t)
+    if k >= 0 {
+        return z.dst[k] == 1
+    }
+    tzr_is_dst(z.rule, t)
+}
+
+// tz_local shifts t to the zone's wall-clock time, in the same unit std/time's time_year(), time_hour(), ... read.
+fn tz_local(z: Tz, t: Int) -> Int = t + tz_offset(z, t)
+
+// tz_iso formats t in the zone with its numeric offset: 2026-07-04T08:00:00-04:00.
+fn tz_iso(z: Tz, t: Int) -> String = iso_time_offset(t, tz_offset(z, t) / 60)
+
+// tz_to_utc converts a wall-clock time in the zone (as make_time builds it) to the UTC instant.
+fn tz_to_utc(z: Tz, local: Int) -> Int {
+    let before = tz_offset(z, local - 86400)
+    let after = tz_offset(z, local + 86400)
+    let u1 = local - before
+    let u2 = local - after
+    let ok1 = tz_offset(z, u1) == before
+    let ok2 = tz_offset(z, u2) == after
+    if ok1 && ok2 {
+        if u1 < u2 {
+            return u1
+        }
+        return u2
+    }
+    if ok1 {
+        return u1
+    }
+    if ok2 {
+        return u2
+    }
+    u1 // a time skipped by the clock change: use the offset from before it
+}

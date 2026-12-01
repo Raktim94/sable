@@ -68,7 +68,7 @@ See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `exampl
 processes. `serve` shuts down gracefully on SIGTERM/SIGINT (stops accepting, drains, exits 0); non-server programs can poll `catch_shutdown()` / `shutting_down()`. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
 
 ## Not available yet (do not generate code that needs these)
-`U64`, threads, TLS, SQLite,  WebSockets/SSE, time zones, namespaces/`pub`, a package manager.
+`U64`, threads, TLS, SQLite, WebSockets/SSE, namespaces/`pub`, a package manager.
 Work around: a reverse proxy for TLS. PostgreSQL works through `std/postgres` (`pg_connect`, `pg_query(db, "select * from t where id = $1", [str(id)])`).
 Each gap is tracked as an issue: https://github.com/Raktim94/sable/issues
 
