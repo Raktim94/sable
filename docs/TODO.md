@@ -28,7 +28,7 @@
 - [x] A15 constants `const X = 5`
 - [x] A16a struct shorthand `P { x, y }`
 - [x] A16 struct update `P { ..p, x: 1 }`
-- [ ] A17 nested match patterns (guards and qualified variants done)
+- [x] A17 nested match patterns, guards, literals in patterns
 - [x] A18 `defer` / `using` deterministic cleanup
 - [ ] A19 integer wrap/saturate/checked explicit ops
 - [x] A20 `assert_eq` (std/test) + `sable test` (test_* functions in *_test.sb)

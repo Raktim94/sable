@@ -231,15 +231,34 @@ type EnumDecl struct {
 type MatchArm struct {
 	Variant    string
 	Wildcard   bool
-	Binds      []string
-	BindStarts []Pos
+	Args       []*Pat // patterns for the variant's fields: `Circle(r)`, `Some(Circle(0))`, `Rect(_, h)`
 	Body       *Block
 	V          *Variant
-	Syms       []*Symbol
 	Lits       []Expr // literal patterns (Int, String, Bool): `1 | 2 =>`
 	Qual       string // `Enum.Variant(..)`: the enum name written before the variant
 	Guard      Expr   // `pattern if cond =>`: the arm matches only when cond is true
 	Start, End Pos
+}
+
+// Pat is a pattern inside a variant pattern's parentheses: `_`, a binding
+// name, a literal, or a nested variant pattern (`Circle(r)`, `Shape.Empty`).
+// A bare name that is a variant of the expected enum (`Some(Red)`) is a
+// variant pattern; any other bare name binds the value.
+type Pat struct {
+	Name       string // binding name, or the variant name when IsVariant / resolved to V
+	Qual       string // `Enum.` written before the variant
+	Wildcard   bool
+	IsVariant  bool // written with parentheses or a qualifier
+	Lit        Expr
+	Subs       []*Pat
+	V          *Variant // resolved variant (nil for bindings, literals and wildcards)
+	Sym        *Symbol  // binding symbol
+	Start, End Pos
+}
+
+// irrefutable reports whether the pattern matches every value (it binds or ignores).
+func (p *Pat) irrefutable() bool {
+	return p.Wildcard || (p.Lit == nil && p.V == nil && !p.IsVariant)
 }
 
 type MatchStmt struct {

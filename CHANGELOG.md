@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-Match guards and qualified variants: `Circle(r) if r > 10 =>`, `_ if n < 0 =>`, `Shape.Circle(r)`; guarded arms do not count toward exhaustiveness. Part of #10 (nested patterns still open).
+Match guards and qualified variants: `Circle(r) if r > 10 =>`, `_ if n < 0 =>`, `Shape.Circle(r)`; guarded arms do not count toward exhaustiveness. Nested patterns: `Painted(Red, Circle(0))`, `Some(Some(x))`, literals inside variant patterns, with exhaustiveness checked across the nesting; closes #10.
 `defer call(...)`: deterministic cleanup. The call runs when the enclosing block exits on every path (fall-through, `return`, `?`, `break`, `continue`), last-in first-out; the deferred call must return nothing (E0318); closes #12.
 `std/regex`: linear-time (Thompson NFA, no backtracking) regular expressions: `re_compile`, `re_test`, `re_find`, `re_find_all`, `re_replace`, `re_split`; closes #25 apart from captures.
 Float printing is now the shortest text that reads back as the same Float (`0.1 + 0.2` prints `0.30000000000000004`, `1.0 / 3.0` prints `0.3333333333333333`), checked against Go's formatter on 20,000 random doubles (`TestFloatPrintingShortestRoundTrip`). `std/json` parses decimals correctly rounded (19.99 no longer reads as 19.990000000000002). New runtime-only intrinsic `fbits`.

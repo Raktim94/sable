@@ -239,8 +239,8 @@ func (d *astDumper) match(m *MatchStmt) *dnode {
 	n := dn("Match", "", d.expr(m.X))
 	for _, a := range m.Arms {
 		binds := dn("Binds", "")
-		for _, b := range a.Binds {
-			binds.kids = append(binds.kids, dn("Name", b))
+		for _, p := range a.Args {
+			binds.kids = append(binds.kids, d.pat(p))
 		}
 		lits := dn("Lits", "")
 		for _, l := range a.Lits {
@@ -258,6 +258,26 @@ func (d *astDumper) match(m *MatchStmt) *dnode {
 		n.kids = append(n.kids, arm)
 	}
 	return n
+}
+
+func (d *astDumper) pat(p *Pat) *dnode {
+	switch {
+	case p.Wildcard:
+		return dn("Name", "_")
+	case p.Lit != nil:
+		return dn("PatLit", "", d.expr(p.Lit))
+	case p.IsVariant:
+		name := p.Name
+		if p.Qual != "" {
+			name = p.Qual + "." + p.Name
+		}
+		n := dn("PatV", name)
+		for _, s := range p.Subs {
+			n.kids = append(n.kids, d.pat(s))
+		}
+		return n
+	}
+	return dn("Name", p.Name)
 }
 
 func (d *astDumper) exprs(xs []Expr) []*dnode {

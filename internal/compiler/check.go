@@ -1667,6 +1667,148 @@ func (c *Checker) checkIf(s *IfStmt, vals *[]Expr, want *Type) {
 	}
 }
 
+// patEnum returns the enum declaration a pattern over ty destructures, or nil.
+func (c *Checker) patEnum(ty Type) *EnumDecl {
+	if ty.Kind == TEnum && !ty.Opt {
+		return c.enums[ty.Name]
+	}
+	return nil
+}
+
+// checkArgs checks the field patterns of a variant pattern against the variant's field types.
+func (c *Checker) checkArgs(args []*Pat, v *Variant, a, b Pos) {
+	if len(args) != len(v.Fields) {
+		d := c.ds.add("E0268", "type", a, b, fmt.Sprintf("variant `%s` has %d field(s), pattern binds %d", v.Name, len(v.Fields), len(args)))
+		d.Expected, d.Actual = fmt.Sprint(len(v.Fields)), fmt.Sprint(len(args))
+	}
+	for i, p := range args {
+		ty := tyErr
+		if i < len(v.Tys) {
+			ty = v.Tys[i]
+		}
+		c.checkPat(p, ty)
+	}
+}
+
+// checkPat checks one nested pattern against the type of the value it matches.
+func (c *Checker) checkPat(p *Pat, ty Type) {
+	switch {
+	case p.Wildcard:
+	case p.Lit != nil:
+		c.checkExpr(p.Lit)
+		if ty.Kind != TErr && (ty.Opt || (ty.Kind != TInt && ty.Kind != TString && ty.Kind != TBool)) {
+			c.ds.add("E0269", "type", p.Start, p.End, fmt.Sprintf("a literal pattern cannot match a value of type %s", ty))
+		} else {
+			c.expectType(p.Lit, ty, "in match pattern")
+		}
+	default:
+		enum := c.patEnum(ty)
+		if !p.IsVariant {
+			if enum != nil {
+				for _, cand := range enum.Variants {
+					if cand.Name == p.Name { // `Some(Red)`: a bare variant name
+						p.V = cand
+						p.IsVariant = true
+						c.checkArgs(nil, cand, p.Start, p.End)
+						return
+					}
+				}
+			}
+			p.Sym = c.declare(p.Name, ty, false, p.Start, p.Start)
+			return
+		}
+		if enum == nil {
+			if ty.Kind != TErr {
+				c.ds.add("E0269", "type", p.Start, p.End, fmt.Sprintf("the variant pattern `%s` cannot match a value of type %s", p.Name, ty))
+			}
+			return
+		}
+		for _, cand := range enum.Variants {
+			if cand.Name == p.Name {
+				p.V = cand
+			}
+		}
+		if p.V == nil {
+			d := c.ds.add("E0267", "name", p.Start, p.Start, fmt.Sprintf("`%s` is not a variant of enum `%s`", p.Name, enum.Name))
+			d.Help = "variants: " + variantNames(enum)
+			return
+		}
+		if p.Qual != "" && p.Qual != enum.Name {
+			c.ds.add("E0267", "name", p.Start, p.Start, fmt.Sprintf("`%s.%s`: the value matched is of enum `%s`", p.Qual, p.Name, enum.Name))
+		}
+		c.checkArgs(p.Subs, p.V, p.Start, p.End)
+	}
+}
+
+// covers reports whether the pattern rows (each a vector of patterns over the
+// value types tys) match every possible value: a small version of the usual
+// "specialise by constructor" exhaustiveness algorithm.
+func (c *Checker) covers(rows [][]*Pat, tys []Type) bool {
+	if len(tys) == 0 {
+		return len(rows) > 0
+	}
+	t, rest := tys[0], tys[1:]
+	// rows whose first pattern matches anything
+	var def [][]*Pat
+	for _, r := range rows {
+		if r[0].irrefutable() {
+			def = append(def, r[1:])
+		}
+	}
+	if enum := c.patEnum(t); enum != nil {
+		for _, v := range enum.Variants {
+			if !c.coversCtor(rows, rest, v) {
+				return false
+			}
+		}
+		return true
+	}
+	if t.Kind == TBool && !t.Opt {
+		for _, want := range []bool{true, false} {
+			spec := append([][]*Pat(nil), def...)
+			for _, r := range rows {
+				if bl, ok := r[0].Lit.(*BoolLit); ok && bl.Val == want {
+					spec = append(spec, r[1:])
+				}
+			}
+			if !c.covers(spec, rest) {
+				return false
+			}
+		}
+		return true
+	}
+	return c.covers(def, rest) // Int, String and other types: only a catch-all pattern covers everything
+}
+
+// coversCtor reports whether rows cover every value built with variant v (followed by values of types rest).
+func (c *Checker) coversCtor(rows [][]*Pat, rest []Type, v *Variant) bool {
+	var spec [][]*Pat
+	for _, r := range rows {
+		switch p := r[0]; {
+		case p.irrefutable():
+			row := make([]*Pat, 0, len(v.Tys)+len(rest))
+			for range v.Tys {
+				row = append(row, &Pat{Wildcard: true})
+			}
+			spec = append(spec, append(row, r[1:]...))
+		case p.V == v:
+			spec = append(spec, append(append([]*Pat(nil), p.Subs...), r[1:]...))
+		}
+	}
+	return c.covers(spec, append(append([]Type(nil), v.Tys...), rest...))
+}
+
+func variantNames(e *EnumDecl) string {
+	names := ""
+	for i, cand := range e.Variants {
+		if i > 0 {
+			names += ", "
+		}
+		names += cand.Name
+	}
+	return names
+}
+
 func (c *Checker) checkMatch(s *MatchStmt) { c.matchCore(s, false, nil) }
 
 // matchCore checks a match. In value mode the arm blocks' last expressions are collected and returned.
@@ -1721,7 +1863,7 @@ func (c *Checker) matchCore(s *MatchStmt, value bool, want *Type) []Expr {
 			}
 		case a.Wildcard:
 			wild = wild || !guarded
-			if len(a.Binds) > 0 {
+			if len(a.Args) > 0 {
 				c.ds.add("E0266", "syntax", a.Start, a.End, "`_` takes no bindings")
 			}
 		case litMode:
@@ -1752,25 +1894,15 @@ func (c *Checker) matchCore(s *MatchStmt, value bool, want *Type) []Expr {
 				if covered[v.Name] {
 					c.ds.add("E0265", "syntax", a.Start, a.Start, fmt.Sprintf("variant `%s` is matched twice", v.Name))
 				}
-				if !guarded {
+				full := !guarded
+				c.checkArgs(a.Args, v, a.Start, a.End)
+				for _, ap := range a.Args { // an arm that can fail on a field does not cover its variant
+					if !ap.irrefutable() {
+						full = false
+					}
+				}
+				if full {
 					covered[v.Name] = true
-				}
-				if len(a.Binds) != len(v.Fields) {
-					d := c.ds.add("E0268", "type", a.Start, a.End, fmt.Sprintf("variant `%s` has %d field(s), pattern binds %d", v.Name, len(v.Fields), len(a.Binds)))
-					d.Expected, d.Actual = fmt.Sprint(len(v.Fields)), fmt.Sprint(len(a.Binds))
-				}
-				for i, bn := range a.Binds {
-					ty := tyErr
-					if i < len(v.Tys) {
-						ty = v.Tys[i]
-					}
-					var sym *Symbol
-					if bn == "_" {
-						sym = &Symbol{Name: bn, Ty: ty}
-					} else {
-						sym = c.declare(bn, ty, false, a.BindStarts[i], a.BindStarts[i])
-					}
-					a.Syms = append(a.Syms, sym)
 				}
 			}
 		}
@@ -1788,7 +1920,16 @@ func (c *Checker) matchCore(s *MatchStmt, value bool, want *Type) []Expr {
 	if enum != nil && !wild {
 		var missing []string
 		for _, v := range enum.Variants {
-			if !covered[v.Name] {
+			if covered[v.Name] {
+				continue
+			}
+			var rows [][]*Pat // the guard-free arms
+			for _, a := range s.Arms {
+				if a.V != nil && a.Guard == nil {
+					rows = append(rows, []*Pat{{IsVariant: true, V: a.V, Subs: a.Args}})
+				}
+			}
+			if !c.coversCtor(rows, nil, v) {
 				missing = append(missing, v.Name)
 			}
 		}

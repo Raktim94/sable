@@ -1,0 +1,45 @@
+// nested patterns: variants inside variants, literals inside patterns, bare variant names.
+import "std/option"
+enum Color { Red, Green, Blue }
+enum Shape { Circle(Int), Rect(Int, Int), Painted(Color, Shape), Empty }
+enum Msg { Move(Int, Int), Say(String), Quit, Pair(Option<Int>, Option<Int>) }
+
+fn name(s: Shape) -> String {
+    match s {
+        Painted(Red, Circle(r)) => "red circle ${r}"
+        Painted(Blue, Rect(w, h)) if w == h => "blue square ${w}"
+        Painted(c, inner) => "painted ${debug_string(c)} ${name(inner)}"
+        Circle(0) => "dot"
+        Circle(r) => "circle ${r}"
+        Rect(1, h) => "thin ${h}"
+        Rect(w, h) => "rect ${w}x${h}"
+        Empty => "empty"
+    }
+}
+
+fn handle(m: Msg) -> String {
+    match m {
+        Move(0, 0) => "stay"
+        Move(x, 0) => "horizontal ${x}"
+        Move(_, y) => "vertical-ish ${y}"
+        Say("hi") => "greeting"
+        Say(t) => "said ${t}"
+        Pair(Some(a), Some(b)) => "both ${a + b}"
+        Pair(Some(a), None) => "left ${a}"
+        Pair(None, Some(0)) => "right zero"
+        Pair(None, Some(b)) => "right ${b}"
+        Pair(None, None) => "neither"
+        Msg.Quit => "quit"
+    }
+}
+
+fn main() {
+    for s in [Painted(Red, Circle(3)), Painted(Blue, Rect(4, 4)), Painted(Green, Rect(1, 9)), Circle(0), Circle(7), Rect(1, 2), Rect(3, 4), Empty] {
+        println(name(s))
+    }
+    for m in [Move(0, 0), Move(5, 0), Move(1, 2), Say("hi"), Say("yo"), Quit, Pair(Some(1), Some(2)), Pair(Some(7), none_int()), Pair(none_int(), Some(0)), Pair(none_int(), Some(4)), Pair(none_int(), none_int())] {
+        println(handle(m))
+    }
+}
+
+fn none_int() -> Option<Int> { None }

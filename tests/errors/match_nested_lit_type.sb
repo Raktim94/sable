@@ -1,0 +1,8 @@
+enum A { X(Int), Y }
+fn f(a: A) -> Int {
+    match a {
+        X("s") => 1 // expect-error: E0210
+        _ => 0
+    }
+}
+fn main() { println(f(Y)) }

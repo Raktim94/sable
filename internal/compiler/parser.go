@@ -1208,6 +1208,53 @@ func (ps *parser) parsePatLit() Expr {
 	return nil
 }
 
+// parseSubPat parses a pattern nested in `Variant( ... )`.
+func (ps *parser) parseSubPat() *Pat {
+	if lit := ps.parsePatLit(); lit != nil {
+		a, b := lit.span()
+		return &Pat{Lit: lit, Start: a, End: b}
+	}
+	id, ok := ps.expect(IDENT, "a binding name, a literal or a variant pattern")
+	if !ok {
+		return nil
+	}
+	p := &Pat{Name: id.Text, Start: id.Start, End: id.End}
+	if id.Text == "_" {
+		p.Wildcard, p.Name = true, ""
+		return p
+	}
+	if ps.cur().Kind == DOT {
+		ps.next()
+		vn, ok := ps.expect(IDENT, "a variant name after `.`")
+		if !ok {
+			return nil
+		}
+		p.Qual, p.Name, p.IsVariant, p.End = id.Text, vn.Text, true, vn.End
+	}
+	if ps.cur().Kind == LPAREN {
+		ps.next()
+		p.IsVariant = true
+		for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
+			sp := ps.parseSubPat()
+			if sp == nil {
+				return nil
+			}
+			p.Subs = append(p.Subs, sp)
+			if ps.cur().Kind == COMMA {
+				ps.next()
+			} else {
+				break
+			}
+		}
+		rp, ok := ps.expect(RPAREN, "`)`")
+		if !ok {
+			return nil
+		}
+		p.End = rp.End
+	}
+	return p
+}
+
 func (ps *parser) parseMatch() Stmt {
 	t := ps.next()
 	ps.noStructLit = true
@@ -1254,12 +1301,11 @@ func (ps *parser) parseMatch() Stmt {
 			if ps.cur().Kind == LPAREN {
 				ps.next()
 				for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
-					b, ok := ps.expect(IDENT, "a binding name")
-					if !ok {
+					p := ps.parseSubPat()
+					if p == nil {
 						return nil
 					}
-					arm.Binds = append(arm.Binds, b.Text)
-					arm.BindStarts = append(arm.BindStarts, b.Start)
+					arm.Args = append(arm.Args, p)
 					if ps.cur().Kind == COMMA {
 						ps.next()
 					} else {

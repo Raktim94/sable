@@ -1,0 +1,9 @@
+enum A { X(Int), Y }
+enum B { P(A), Q }
+fn f(b: B) -> Int {
+    match b {
+        P(Z) => 1 // ok: `Z` is just a binding name for the A value
+        Q(1) => 2 // expect-error: E0268
+    }
+}
+fn main() { println(f(Q)) }

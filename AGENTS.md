@@ -21,7 +21,7 @@ Fix errors by their `code` and `help`; warnings (`W0001` unused variable) never 
 import "std/http"                          // std modules; "other.sb" imports a file next to this one
 struct User { id: Int, name: String }      // fields immutable unless `var`
 enum Shape { Circle(Int), Rect(Int, Int) }
-fn area(s: Shape) -> Int { match s { Circle(r) => 3 * r * r, Rect(w, h) => w * h } }   // match is exhaustive; arms take guards (`Circle(r) if r > 9 =>`) and `Shape.Circle(r)`
+fn area(s: Shape) -> Int { match s { Circle(r) => 3 * r * r, Rect(w, h) => w * h } }   // match is exhaustive; arms take guards (`Circle(r) if r > 9 =>`), `Shape.Circle(r)` and nested patterns (`Painted(Red, Circle(0))`)
 fn parse(s: String) -> Int! {              // T! = value or Error
     if !is_int(s) { return fail_code(400, "bad number: ${s}") }
     parse_int(s)
@@ -57,7 +57,7 @@ See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `exampl
 processes. `serve` shuts down gracefully on SIGTERM/SIGINT (stops accepting, drains, exits 0); non-server programs can poll `catch_shutdown()` / `shutting_down()`. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
 
 ## Not available yet (do not generate code that needs these)
-Traits/`impl`, sized ints (`U8`, `I32`), nested match patterns, `format()`,
+Traits/`impl`, sized ints (`U8`, `I32`), `format()`,
 automatic JSON for structs, threads, TLS, databases, WebSockets/SSE, regex, time zones, namespaces/`pub`, a package manager.
 Work around: plain functions instead of traits, a reverse proxy for TLS, files or an HTTP service instead of a database.
 Each gap is tracked as an issue: https://github.com/Raktim94/sable/issues

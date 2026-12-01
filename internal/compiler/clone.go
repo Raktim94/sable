@@ -94,8 +94,7 @@ func cloneStmt(st Stmt, sb map[string]Type) Stmt {
 	case *MatchStmt:
 		n := &MatchStmt{X: cloneExpr(s.X, sb), Start: s.Start, End: s.End}
 		for _, a := range s.Arms {
-			n.Arms = append(n.Arms, &MatchArm{Variant: a.Variant, Qual: a.Qual, Guard: cloneExpr(a.Guard, sb), Wildcard: a.Wildcard, Lits: cloneExprs(a.Lits, sb), Binds: append([]string(nil), a.Binds...),
-				BindStarts: append([]Pos(nil), a.BindStarts...), Body: cloneBlock(a.Body, sb), Start: a.Start, End: a.End})
+			n.Arms = append(n.Arms, &MatchArm{Variant: a.Variant, Qual: a.Qual, Guard: cloneExpr(a.Guard, sb), Wildcard: a.Wildcard, Lits: cloneExprs(a.Lits, sb), Args: clonePats(a.Args, sb), Body: cloneBlock(a.Body, sb), Start: a.Start, End: a.End})
 		}
 		return n
 	case *BranchStmt:
@@ -175,4 +174,13 @@ func cloneExpr(e Expr, sb map[string]Type) Expr {
 		return n
 	}
 	return e
+}
+
+func clonePats(ps []*Pat, sb map[string]Type) []*Pat {
+	var out []*Pat
+	for _, p := range ps {
+		out = append(out, &Pat{Name: p.Name, Qual: p.Qual, Wildcard: p.Wildcard, IsVariant: p.IsVariant, Lit: cloneExpr(p.Lit, sb),
+			Subs: clonePats(p.Subs, sb), Start: p.Start, End: p.End})
+	}
+	return out
 }

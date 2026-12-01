@@ -1012,6 +1012,45 @@ fn parse_pat_lit(ps: Parser) -> Node {
     mk("None", "")
 }
 
+// parse_sub_pat parses a pattern nested in `Variant( ... )`: `_`, a name, a literal or a variant pattern.
+fn parse_sub_pat(ps: Parser) -> Node! {
+    let lit = parse_pat_lit(ps)
+    if lit.kind != "None" {
+        return mk1("PatLit", "", lit)
+    }
+    let id = expect(ps, "IDENT", "a binding name, a literal or a variant pattern")?
+    var name = tok_text(ps, id)
+    if name == "_" {
+        return mk("Name", "_")
+    }
+    var is_variant = false
+    if kind(ps) == "DOT" {
+        advance(ps)
+        let vn = expect(ps, "IDENT", "a variant name after `.`")?
+        name = "${name}.${tok_text(ps, vn)}"
+        is_variant = true
+    }
+    if kind(ps) == "LPAREN" {
+        advance(ps)
+        is_variant = true
+        let pv = mk("PatV", name)
+        while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
+            pv.kids.push(parse_sub_pat(ps)?)
+            if kind(ps) == "COMMA" {
+                advance(ps)
+            } else {
+                break
+            }
+        }
+        expect(ps, "RPAREN", "`)`")?
+        return pv
+    }
+    if is_variant {
+        return mk("PatV", name)
+    }
+    mk("Name", name)
+}
+
 fn parse_match(ps: Parser) -> Node! {
     advance(ps)
     ps.nostruct = true
@@ -1049,8 +1088,7 @@ fn parse_match(ps: Parser) -> Node! {
             if kind(ps) == "LPAREN" {
                 advance(ps)
                 while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
-                    let b = expect(ps, "IDENT", "a binding name")?
-                    binds.kids.push(mk("Name", tok_text(ps, b)))
+                    binds.kids.push(parse_sub_pat(ps)?)
                     if kind(ps) == "COMMA" {
                         advance(ps)
                     } else {

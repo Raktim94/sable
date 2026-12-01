@@ -1248,13 +1248,8 @@ func (f *fgen) genMatch(s *MatchStmt, value bool) {
 			f.emit("mov rax, QWORD PTR [rax + %d]", objHeader)
 			f.emit("cmp rax, %d", a.V.Tag)
 			f.emit("jne %s", next)
-			for i, sym := range a.Syms {
-				if a.Binds[i] == "_" {
-					continue
-				}
-				f.load(scrut, "rcx")
-				f.emit("mov rax, QWORD PTR [rcx + %d]", objHeader+8*(i+1))
-				f.store(f.slotFor(sym))
+			for i, ap := range a.Args {
+				f.genPatField(scrut, objHeader+8*(i+1), ap, a.V.Tys[i], next)
 			}
 		}
 		if a.Guard != nil {
@@ -1270,6 +1265,53 @@ func (f *fgen) genMatch(s *MatchStmt, value bool) {
 	}
 	f.label(end)
 	f.release(scrut)
+}
+
+// genPatField matches the field at byte offset off of the object in slot src against p,
+// jumping to fail when it does not match and binding names as it goes.
+func (f *fgen) genPatField(src slot, off int, p *Pat, ty Type, fail string) {
+	if p.Wildcard {
+		return
+	}
+	f.load(src, "rcx")
+	f.emit("mov rax, QWORD PTR [rcx + %d]", off)
+	if p.Sym != nil {
+		f.store(f.slotFor(p.Sym))
+		return
+	}
+	tmp := f.newSlot(ty.IsRef())
+	f.store(tmp)
+	f.genPat(tmp, p, fail)
+	f.release(tmp)
+}
+
+// genPat matches the value in slot against a literal or variant pattern.
+func (f *fgen) genPat(val slot, p *Pat, fail string) {
+	f.load(val, "rax")
+	if p.Lit != nil {
+		if sl, ok := p.Lit.(*StringLit); ok {
+			f.emit("mov rdi, rax")
+			f.emit("lea rsi, [rip + %s]", f.g.strLabel(sl.Val))
+			f.rtcall("sable_str_eq")
+			f.emit("test rax, rax")
+			f.emit("jz %s", fail)
+			return
+		}
+		v, _ := f.immOf(p.Lit)
+		if il, ok := p.Lit.(*IntLit); ok {
+			v = il.Val
+		}
+		f.emit("mov rcx, %d", v)
+		f.emit("cmp rax, rcx")
+		f.emit("jne %s", fail)
+		return
+	}
+	f.emit("mov rax, QWORD PTR [rax + %d]", objHeader)
+	f.emit("cmp rax, %d", p.V.Tag)
+	f.emit("jne %s", fail)
+	for i, sp := range p.Subs {
+		f.genPatField(val, objHeader+8*(i+1), sp, p.V.Tys[i], fail)
+	}
 }
 
 func b2i(b bool) int {
