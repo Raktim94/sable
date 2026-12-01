@@ -310,8 +310,8 @@ Resolution order: dotted quad, "localhost", /etc/hosts, then a DNS A query (UDP,
 
 ## std/option
 
-std/option: Option<T> for values that may be absent (works for Int, Float, Bool too; `T?` only covers
-reference types). Pair with `match`:
+std/option: Option<T> for values that may be absent (`T?` also works for every type; use Option<T>
+when you want to `match` on Some/None). Pair with `match`:
   match find_first(xs, is_even) { Some(v) => { ... } None => { ... } }
 
     enum Option<T>

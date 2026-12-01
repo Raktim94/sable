@@ -161,7 +161,7 @@ fn main() {
 }
 ```
 
-For other types use the generic `Option<T>` from `std/option`.
+`Int?`, `Float?` and `Bool?` work the same way. Use the generic `Option<T>` from `std/option` when you want `match` on `Some`/`None`.
 
 ## Generics and function values
 
