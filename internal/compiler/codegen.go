@@ -1030,6 +1030,8 @@ func mapFlags(k, v Type) int {
 	fl := 0
 	if k.Kind == TString {
 		fl |= 1
+	} else if k.IsRef() {
+		fl |= 4 // a struct, enum or array key: hashed and compared structurally
 	}
 	if v.IsRef() {
 		fl |= 2

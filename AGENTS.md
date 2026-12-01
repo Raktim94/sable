@@ -38,7 +38,7 @@ fn total<T: Shape>(xs: [T]) -> Int { ... x.area() ... }      // c.area(), Circle
 xs[1:3]  s[:5]  xs[2:]                    // slices of arrays and strings (copies, bounds-checked)
 defer close_it(h)                          // runs when the block exits: fall-through, return, ?, break, continue; last-in first-out
 ```
-Types: `Int` (64-bit, overflow panics), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int or String),
+Types: `Int` (64-bit, overflow panics), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int, Bool, String, or a struct/enum/array of those, compared structurally),
 `T?`, `T!`, function types, generics (`fn first<T>(xs: [T]) -> Option<T>`, inferred from arguments or the expected type).
 Printing: `println(x)` works for any value (structs, enums, arrays, maps, tuples, Option, results); `debug_string(x)` returns the text.
 Errors: `fail`, `fail_code(code, msg)`, `fail_err(e)`, `err_wrap(e, "context")`, `err_msg`, `err_code`, `err_trace`.

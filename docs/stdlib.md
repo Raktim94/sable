@@ -496,7 +496,7 @@ bytes, e.g. random_hex(32)) and out of source control. Rotating the secret inval
 
 ## std/set
 
-std/set: sets of Int or String values, built on maps (O(1) add/has/remove). A set is a mutable reference value.
+std/set: sets of any hashable value (Int, Bool, String, structs, enums, arrays of those), built on maps (O(1) add/has/remove). A set is a mutable reference value.
 
   import "std/set"
   let seen: Set<String> = set_new()
@@ -504,8 +504,7 @@ std/set: sets of Int or String values, built on maps (O(1) add/has/remove). A se
   if set_has(seen, "a") { ... }
   for x in set_items(seen) { ... }
 
-Elements must be Int or String (the key types maps support). set_items returns the elements in no
-particular order; sort them yourself if you need a stable order. Method syntax works: seen.set_add("a").
+Elements must be valid map keys. set_items returns the elements in insertion order. Method syntax works: seen.set_add("a").
 
     struct Set<T>
     fn set_new<T>() -> Set<T>

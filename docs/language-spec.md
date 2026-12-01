@@ -35,7 +35,7 @@ Float: 64-bit IEEE-754 double, literals `1.5`, `2e-3`. Arithmetic `+ - * /` and 
 false); `%` and bit operators are Int-only. **No implicit Int/Float conversion**: `float(i)`, `int(f)` (truncates; panics on NaN/out of range),
 `sqrt`, `floor`, `ceil`. Printing gives the shortest decimal text that reads back as the same Float, e.g. `1.0 / 3.0` prints `0.3333333333333333` (scientific outside 1e-5..1e15); use `fmt_float(f, n)` for a fixed number of digits. Floats are not optional-able.
 
-Maps: type `{K: V}` with `Int` or `String` keys, literal `{"a": 1}`, `let m: {String: Int} = {}`, `m[k]` (panics if missing, exit 101),
+Maps: type `{K: V}` with Int, Bool, String, struct, enum or array keys (structural), literal `{"a": 1}`, `let m: {String: Int} = {}`, `m[k]` (panics if missing, exit 101),
 `m[k] = v`, `m[k] += 1`, `has(m, k)`, `remove(m, k)`, `get_or(m, k, default)`, `keys(m) -> [K]`, `len(m)`. Open-addressing hash table
 implemented in the Sable runtime; `keys(m)` is in insertion order (re-setting a key keeps its place; remove then insert moves it to the end), independent of the per-process random hash seed that defends against hash flooding (`SABLE_HASH_SEED=<n>` pins it). Maps are reference values.
 

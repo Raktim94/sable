@@ -1,0 +1,4 @@
+struct P { x: Float }
+fn main() {
+    let m: {P: Int} = {} // expect-error: E0295
+}

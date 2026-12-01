@@ -422,9 +422,9 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 		if kt.Kind == TErr || vt.Kind == TErr {
 			return tyErr
 		}
-		if (kt.Kind != TInt && kt.Kind != TString) || kt.Opt {
-			d := c.ds.add("E0295", "type", tr.Key.Start, tr.Key.End, fmt.Sprintf("map keys must be Int or String, found %s", kt))
-			d.Help = "other key types are not supported in v0.1"
+		if !c.hashableKey(kt) {
+			d := c.ds.add("E0295", "type", tr.Key.Start, tr.Key.End, fmt.Sprintf("map keys must be Int, Bool, String, or a struct, enum or array of those, found %s", kt))
+			d.Help = "Float, function, map and optional keys are not supported"
 			return tyErr
 		}
 		t = Type{Kind: TMap, Name: kt.String() + "|" + vt.String()}
@@ -2419,9 +2419,9 @@ func (c *Checker) checkMapLit(x *MapLit) {
 	if kt.Kind == TErr || vt.Kind == TErr {
 		return
 	}
-	if (kt.Kind != TInt && kt.Kind != TString) || kt.Opt {
+	if !c.hashableKey(kt) {
 		a, b := x.Keys[0].span()
-		c.ds.add("E0295", "type", a, b, fmt.Sprintf("map keys must be Int or String, found %s", kt))
+		c.ds.add("E0295", "type", a, b, fmt.Sprintf("map keys must be Int, Bool, String, or a struct, enum or array of those, found %s", kt))
 		return
 	}
 	if vt.Kind == TNone || vt.Kind == TUnit || vt.Kind == TEmptyArr || vt.Kind == TEmptyMap {
@@ -3071,4 +3071,48 @@ func replaceSelfRef(tr TypeRef, self TypeRef) TypeRef {
 		out.FnParams[i] = replaceSelfRef(a, self)
 	}
 	return out
+}
+
+// hashableKey reports whether t can be a map key: Int, Bool, String, or a struct, enum or array
+// whose parts are too (compared and hashed structurally; optional parts are fine, Float is not).
+func (c *Checker) hashableKey(t Type) bool {
+	return !t.Opt && c.hashable(t, map[string]bool{})
+}
+
+func (c *Checker) hashable(t Type, seen map[string]bool) bool {
+	switch t.Kind {
+	case TErr, TInt, TBool, TString:
+		return true
+	case TArray:
+		return c.hashable(t.elem(), seen)
+	case TStruct:
+		if seen[t.Name] {
+			return true
+		}
+		seen[t.Name] = true
+		if sd := c.structs[t.Name]; sd != nil {
+			for _, fl := range sd.Fields {
+				if !c.hashable(fl.Ty, seen) {
+					return false
+				}
+			}
+		}
+		return true
+	case TEnum:
+		if seen[t.Name] {
+			return true
+		}
+		seen[t.Name] = true
+		if ed := c.enums[t.Name]; ed != nil {
+			for _, v := range ed.Variants {
+				for _, vt := range v.Tys {
+					if !c.hashable(vt, seen) {
+						return false
+					}
+				}
+			}
+		}
+		return true
+	}
+	return false
 }

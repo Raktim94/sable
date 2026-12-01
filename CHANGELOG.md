@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+Map keys can be Bool, structs, enums and arrays (of hashable parts), hashed and compared structurally; `Set<T>` works for them too. Float, function, map and optional keys are still E0295. Part of #11 (insertion-ordered maps landed with #49).
 `T?!` parses and works: a result whose value may be `none` (`fn find(n: Int) -> Int?!`, `return none`). Closes #50.
 Maps iterate in insertion order: `keys(m)` was hash order, which changed between runs (the hash seed is random per process); it is now the order keys were first inserted (re-setting a key keeps its place, remove + insert moves it to the end) and `println(m)` prints the same order instead of sorted. Closes #49.
 Generic impls and bounds on types: `impl<T: Show> Show for Box<T>`, `impl<T> Box<T> { ... }`, `struct Labeled<T: Show>`, `enum Maybe<T: Show>` (E0322 on a violated bound, E0326 on a malformed generic impl). Completes #8 apart from specialised impls.

@@ -19,7 +19,9 @@ const ST_MAPSEQ = 1096
 // runs) into every hash, so an attacker cannot precompute colliding keys to degrade the table to linear probing.
 fn hash_key(flags: Int, k: Int) -> Int {
     var h = 0
-    if (flags & 1) != 0 {
+    if (flags & 4) != 0 {
+        h = hash_obj(k, gget(ST_HASHSEED))
+    } else if (flags & 1) != 0 {
         h = -3750763034362895579 ^ gget(ST_HASHSEED) // FNV-1a offset basis, seeded
         let n = slen(k)
         var i = 0
@@ -33,7 +35,131 @@ fn hash_key(flags: Int, k: Int) -> Int {
     h ^ ((h >> 29) & 34359738367)
 }
 
+// hash_obj hashes a heap value structurally: strings by bytes, structs/enums field by field (pointer fields
+// recursively, scalar fields by value), arrays element by element. `none` (0) hashes to a constant.
+fn hash_obj(o: Int, h0: Int) -> Int {
+    var h = h0
+    if o == 0 {
+        return wmul(h ^ 7, 1099511628211)
+    }
+    let w = peek(o)
+    let kind = w & 7
+    if kind == K_STRING || kind == K_STATIC {
+        let n = slen(o)
+        var i = 0
+        h = wmul(h ^ n, 1099511628211)
+        while i < n {
+            h = wmul(h ^ peek8(o + 8 + i), 1099511628211)
+            i += 1
+        }
+    } else if kind == K_STRUCT {
+        let n = w >> 8
+        let mask = peek(o + 8)
+        var i = 0
+        h = wmul(h ^ n, 1099511628211)
+        while i < n {
+            let v = peek(o + 16 + 8 * i)
+            if ((mask >> i) & 1) != 0 {
+                h = hash_obj(v, h)
+            } else {
+                h = wmul(h ^ v, 1099511628211)
+            }
+            i += 1
+        }
+    } else if kind == K_ARRAY {
+        let n = peek(o + 16)
+        let isref = peek(o + 8)
+        let buf = peek(o + 24)
+        var i = 0
+        h = wmul(h ^ n, 1099511628211)
+        while i < n {
+            let v = peek(buf + 8 + 8 * i)
+            if isref != 0 {
+                h = hash_obj(v, h)
+            } else {
+                h = wmul(h ^ v, 1099511628211)
+            }
+            i += 1
+        }
+    }
+    h
+}
+
+// obj_eq compares two heap values structurally (the equality hash_obj is consistent with).
+fn obj_eq(a: Int, b: Int) -> Bool {
+    if a == b {
+        return true
+    }
+    if a == 0 || b == 0 {
+        return false
+    }
+    let wa = peek(a)
+    let wb = peek(b)
+    var ka = wa & 7
+    var kb = wb & 7
+    if ka == K_STATIC {
+        ka = K_STRING
+    }
+    if kb == K_STATIC {
+        kb = K_STRING
+    }
+    if ka != kb {
+        return false
+    }
+    if ka == K_STRING {
+        return rt_str_eq(a, b) != 0
+    }
+    if ka == K_STRUCT {
+        let n = wa >> 8
+        if n != (wb >> 8) {
+            return false
+        }
+        let mask = peek(a + 8)
+        var i = 0
+        while i < n {
+            let x = peek(a + 16 + 8 * i)
+            let y = peek(b + 16 + 8 * i)
+            if ((mask >> i) & 1) != 0 {
+                if !obj_eq(x, y) {
+                    return false
+                }
+            } else if x != y {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+    if ka == K_ARRAY {
+        let n = peek(a + 16)
+        if n != peek(b + 16) {
+            return false
+        }
+        let isref = peek(a + 8)
+        let ba = peek(a + 24)
+        let bb = peek(b + 24)
+        var i = 0
+        while i < n {
+            let x = peek(ba + 8 + 8 * i)
+            let y = peek(bb + 8 + 8 * i)
+            if isref != 0 {
+                if !obj_eq(x, y) {
+                    return false
+                }
+            } else if x != y {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+    false
+}
+
 fn keys_eq(flags: Int, a: Int, b: Int) -> Bool {
+    if (flags & 4) != 0 {
+        return obj_eq(a, b)
+    }
     if (flags & 1) != 0 {
         return rt_str_eq(a, b) != 0
     }

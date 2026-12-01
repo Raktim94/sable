@@ -37,7 +37,7 @@ No automatic fix is emitted yet (`help` is advice, not a patch). Warnings (codes
 | E0302 | resolution | runaway generic instantiation (limit 2000) |
 | E0310 | type | generic function used as a value |
 | E0311 | type | calling something that is not a function |
-| E0295 | type | map key type is not Int or String |
+| E0295 | type | map key type is not Int, Bool, String, or a struct/enum/array of those |
 | E0270 | type | indexing a non-array or optional array |
 | E0271 | type | `for` over something that is not an array or range |
 | E0280 / E0283 | type | `?` on a non-result / in a function that does not return a result |

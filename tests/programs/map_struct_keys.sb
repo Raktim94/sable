@@ -1,0 +1,43 @@
+struct Pt { x: Int, y: Int }
+enum Color { Red, Green, Rgb(Int, Int, Int) }
+struct Cell { p: Pt, tag: String, c: Color }
+
+fn main() {
+    var seen: {Pt: String} = {}
+    seen[Pt { x: 1, y: 2 }] = "a"
+    seen[Pt { x: 3, y: 4 }] = "b"
+    seen[Pt { x: 1, y: 2 }] = "a2"
+    println(len(seen))
+    println(seen[Pt { x: 1, y: 2 }])
+    println(has(seen, Pt { x: 3, y: 4 }))
+    println(has(seen, Pt { x: 9, y: 9 }))
+    println(keys(seen))
+    var flags: {Bool: Int} = {}
+    flags[true] = 1
+    flags[false] = 2
+    println(flags[true] + flags[false])
+    var cc: {Color: Int} = {}
+    cc[Red] = 1
+    cc[Rgb(1, 2, 3)] = 2
+    cc[Green] = 3
+    cc[Rgb(1, 2, 3)] = 4
+    println(len(cc))
+    println(cc[Red] + cc[Rgb(1, 2, 3)] + cc[Green])
+    var cells: {Cell: Int} = {}
+    cells[Cell { p: Pt { x: 0, y: 0 }, tag: "t", c: Red }] = 5
+    println(cells[Cell { p: Pt { x: 0, y: 0 }, tag: "t", c: Red }])
+    println(has(cells, Cell { p: Pt { x: 0, y: 0 }, tag: "u", c: Red }))
+    var arrs: {[Int]: String} = {}
+    arrs[[1, 2]] = "x"
+    println(arrs[[1, 2]])
+    println(has(arrs, [2, 1]))
+    var big: {Pt: Int} = {}
+    var i = 0
+    while i < 20000 { big[Pt { x: i, y: i * 2 }] = i; i += 1 }
+    var ok = 0
+    i = 0
+    while i < 20000 { if big[Pt { x: i, y: i * 2 }] == i { ok += 1 }; i += 1 }
+    println(ok)
+    remove(big, Pt { x: 5, y: 10 })
+    println(len(big))
+}
