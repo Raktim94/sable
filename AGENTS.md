@@ -16,6 +16,9 @@ sable doc all                            # signatures of the whole standard libr
 ```
 Fix errors by their `code` and `help` (some diagnostics carry `fixes`: byte-offset edits you can apply as is; `sable explain CODE` has a failing and a fixed example); warnings (`W0001` unused variable) never fail a build; silence one by naming the variable `_x`.
 
+## As an MCP server
+`sable mcp` speaks the Model Context Protocol on stdin/stdout, so an agent can use the compiler as tools: `sable_check` (diagnostics with `fixes`), `sable_run`, `sable_test`, `sable_format`, `sable_explain`, `sable_doc`. For Claude Code: `claude mcp add sable -- sable mcp`.
+
 ## Language in one screen
 ```text
 import "std/http"                          // std modules; "other.sb" imports a file next to this one

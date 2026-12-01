@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -129,5 +130,80 @@ func TestExplainExamples(t *testing.T) {
 		if !seen["bad"] || !seen["fixed"] {
 			t.Errorf("%s: needs a bad and a fixed example", code)
 		}
+	}
+}
+
+// TestMCP drives `sable mcp` through a short session: handshake, tool list, and every tool once.
+func TestMCP(t *testing.T) {
+	call := func(id int, tool, args string) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, id, tool, args)
+	}
+	lines := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		call(3, "sable_run", `{"source":"fn main() { println(40 + 2) }"}`),
+		call(4, "sable_check", `{"source":"fn main() {\n let n = 1\n n = 2\n}"}`),
+		call(5, "sable_format", `{"source":"fn main() {\nprintln(1)\n}"}`),
+		call(6, "sable_explain", `{"code":"E0210"}`),
+		call(7, "sable_doc", `{"module":"std/set"}`),
+		call(8, "sable_run", `{"source":"fn main() { while true { } }","timeout_seconds":1}`),
+		call(9, "sable_run", `{"source":"fn main() { println(undefined_name) }"}`),
+		call(10, "nope", `{}`),
+		`{"jsonrpc":"2.0","id":11,"method":"bogus"}`,
+		`not json`,
+	}
+	var out strings.Builder
+	if rc := cmdMCP(strings.NewReader(strings.Join(lines, "\n")+"\n"), &out); rc != 0 {
+		t.Fatalf("exit %d", rc)
+	}
+	resp := map[int]map[string]any{}
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("stdout carries a non-JSON line %q", l)
+		}
+		if id, ok := m["id"].(float64); ok {
+			resp[int(id)] = m
+		}
+	}
+	text := func(id int) (string, bool) {
+		r, _ := resp[id]["result"].(map[string]any)
+		c, _ := r["content"].([]any)
+		if len(c) == 0 {
+			return "", false
+		}
+		isErr, _ := r["isError"].(bool)
+		return c[0].(map[string]any)["text"].(string), isErr
+	}
+	if r := resp[1]["result"].(map[string]any); r["serverInfo"].(map[string]any)["name"] != "sable" || r["protocolVersion"] != "2025-03-26" {
+		t.Errorf("initialize: %v", r)
+	}
+	if tools := resp[2]["result"].(map[string]any)["tools"].([]any); len(tools) != 6 {
+		t.Errorf("want 6 tools, got %d", len(tools))
+	}
+	if s, bad := text(3); bad || !strings.Contains(s, `"stdout": "42\n"`) {
+		t.Errorf("run: %s", s)
+	}
+	if s, bad := text(4); !bad || !strings.Contains(s, "E0220") || !strings.Contains(s, `"fixes"`) {
+		t.Errorf("check: %s", s)
+	}
+	if s, _ := text(5); !strings.Contains(s, "\n    println(1)\n") {
+		t.Errorf("format: %q", s)
+	}
+	if s, _ := text(6); !strings.Contains(s, "type mismatch") {
+		t.Errorf("explain: %q", s)
+	}
+	if s, _ := text(7); !strings.Contains(s, "set_new") {
+		t.Errorf("doc: %q", s)
+	}
+	if s, bad := text(8); !bad || !strings.Contains(s, `"timed_out": true`) {
+		t.Errorf("timeout: %s", s)
+	}
+	if s, bad := text(9); !bad || !strings.Contains(s, "E0213") {
+		t.Errorf("compile error: %s", s)
+	}
+	if resp[10]["error"] == nil || resp[11]["error"] == nil {
+		t.Errorf("unknown tool/method must be JSON-RPC errors: %v %v", resp[10], resp[11])
 	}
 }

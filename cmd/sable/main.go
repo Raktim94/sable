@@ -28,6 +28,7 @@ usage:
   sable doc [module|all]           list the standard library (signatures and comments)
   sable explain E0210              describe a diagnostic code
   sable lsp                        language server on stdin/stdout (live diagnostics)
+  sable mcp                        MCP server for AI agents on stdin/stdout (check, run, test, format, explain, doc)
   sable version
 
 docs: https://github.com/Raktim94/sable (docs/tour.md)
@@ -60,6 +61,8 @@ func main() {
 		os.Exit(cmdExplain(args, os.Stdout))
 	case "lsp":
 		os.Exit(cmdLSP(os.Stdin, os.Stdout))
+	case "mcp":
+		os.Exit(cmdMCP(os.Stdin, os.Stdout))
 	case "check", "asm", "build", "run":
 		os.Exit(cmdCompile(cmd, args))
 	}

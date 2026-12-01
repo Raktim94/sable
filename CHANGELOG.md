@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+`sable mcp`: a Model Context Protocol server (stdio, newline-delimited JSON-RPC) with tools `sable_check`, `sable_run` (timeout and output caps), `sable_test`, `sable_format`, `sable_explain` and `sable_doc`. Closes #35.
 Regex capture groups: `(...)`, `(?<name>...)`, `(?P<name>...)`; `re_match` (offsets), `re_captures`, `re_captures_all`, `re_group_index`, `re_replace_with` (`$1`, `${name}`, `$$`). Matching stays linear time (a priority-ordered Pike simulation over the leftmost-longest span). Closes #25.
 Sized integers `U8 U16 U32 I8 I16 I32`: distinct types with context-typed literals (E0327 when out of range), same-type operators, range-checked arithmetic (panic, exit 101), explicit `u8(n)` / `u8_wrap(n)` / `int(x)` conversions, and support in structs, arrays, map keys, generics, printing and JSON. The assembler learned `shr`. `f([1, 2])` now types an array literal argument from the parameter. Closes #9 except `U64`.
 `std/gzip`: pure-Sable DEFLATE and gzip. `inflate` handles stored, fixed and dynamic blocks with an output limit (decompression bombs are errors), `deflate` is LZ77 with the fixed Huffman code (stored fallback), `gzip_compress` / `gzip_decompress` check CRC-32 and length, and `mw_gzip(min_size)` compresses text-like responses for clients that accept gzip. Differentially tested against Go's compress/gzip at every level. Closes #21; part of #27 (zip and tar are still open).

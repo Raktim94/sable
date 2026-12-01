@@ -373,6 +373,7 @@ sable test [-v] [path]    run tests
 sable fmt [--check]       format
 sable check --json f.sb   diagnostics as JSON (for editors and AI agents); error codes in docs/diagnostics.md
 sable asm f.sb            generated x86-64 assembly
+sable mcp                 MCP server for AI agents (check, run, test, format, explain, doc)
 ```
 
 Environment variables for any compiled program: `SABLE_GC_STATS=1` prints collector statistics at exit,

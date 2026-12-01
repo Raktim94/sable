@@ -6,4 +6,5 @@
 - [Language spec](docs/language-spec.md)
 - [Standard library reference](docs/stdlib.md): generated, always current
 - [Diagnostics](docs/diagnostics.md): stable error and warning codes
+- [MCP server](AGENTS.md): `sable mcp` gives agents check/run/test/format/explain/doc as tools
 - [Examples](examples/): JSON API, SSR app, HTTP server, CLI tools
