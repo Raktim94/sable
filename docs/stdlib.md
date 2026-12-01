@@ -343,6 +343,7 @@ unless noted. `fn(T) -> U` arguments are function values; closures that capture 
 std/log: one-line logs on standard error with a UTC timestamp, written immediately (not buffered).
   log_info("listening on :8080")         2026-11-09T12:34:56Z INFO listening on :8080
   log_error("db down: ${err_msg(e)}")
+  log_json("ERROR", "db down", {"host": "db1", "trace": id})     {"ts":"...","level":"ERROR","msg":"db down","host":"db1","trace":"..."}
 Standard output stays free for program output. Messages are written as given; strip newlines from untrusted
 text first (log injection): `log_clean(s)` replaces CR/LF with spaces.
 
@@ -350,6 +351,9 @@ text first (log injection): `log_clean(s)` replaces CR/LF with spaces.
     fn log_info(msg: String)
     fn log_warn(msg: String)
     fn log_error(msg: String)
+    fn log_json(level: String, msg: String, fields:
+        log_json writes one JSON object per line: ts, level, msg and your fields (all strings), for log pipelines.
+        Fields named ts, level or msg are ignored; keys and values are escaped, so untrusted text cannot break the line.
 
 ## std/math
 
@@ -368,6 +372,53 @@ std/math: small numeric helpers (Int unless the name says otherwise).
         fmt_float formats f with exactly `decimals` digits after the point (0..15), rounding half away from zero:
         fmt_float(3.14159, 2) == "3.14". Printing a Float with println / "${f}" gives the shortest digits that read back as the same Float (0.1 + 0.2 prints 0.30000000000000004).
         Values with magnitude beyond about 9e15 / 10^decimals fall back to the default formatting.
+
+## std/metrics
+
+std/metrics: counters, gauges and histograms in the Prometheus text format, plus request metrics and trace-context
+middleware for std/web.
+
+  import "std/metrics"
+  let m = metrics_new()
+  counter_add(m, "jobs_total", metric_labels(["kind", "email"]), 1)
+  gauge_set(m, "queue_depth", "", 12)
+  histogram_observe(m, "job_ms", "", 37)                       // buckets: 1 5 10 25 50 100 250 500 1000 2500 5000 ms, +Inf
+  print(metrics_text(m))                                       // what GET /metrics returns
+
+  let app = with_middleware(router_handler(routes), [mw_trace, mw_metrics(m, "")])   // GET /metrics, http_requests_total, http_request_duration_ms
+
+The registry lives in the worker process that serves the request, so with several workers each exposes its own
+numbers (scrape them separately, or run one worker per scraped port). Pass a bearer token to mw_metrics to keep the
+endpoint private; otherwise restrict /metrics at your proxy.
+
+    struct Metrics
+    fn metrics_new() -> Metrics
+    fn metric_label_value(v: String) -> String
+        metric_label_value escapes a label value for the exposition format.
+    fn metric_labels(kv: [String]) -> String
+        metric_labels builds a label set from alternating names and values: ["method", "GET", "status", "200"].
+    fn metric_key(name: String, labels: String) -> String
+    fn metric_touch(m: Metrics, family: String, kind: String, key: String)
+    fn metric_help(m: Metrics, name: String, text: String)
+        metric_help sets the # HELP text of a family.
+    fn counter_add(m: Metrics, name: String, labels: String, n: Int)
+    fn gauge_set(m: Metrics, name: String, labels: String, v: Int)
+    fn metric_buckets() -> [Int]
+    fn with_le(labels: String, le: String) -> String
+    fn histogram_observe(m: Metrics, name: String, labels: String, v: Int)
+        histogram_observe records one value (milliseconds, bytes, ... any non-negative Int) in a histogram family.
+    fn metrics_text(m: Metrics) -> String
+        metrics_text renders the registry in the Prometheus text exposition format (version 0.0.4).
+    fn mw_metrics(m: Metrics, token: String) -> fn(fn(Request) -> Response) -> fn(Request) -> Response
+        mw_metrics counts and times every request (http_requests_total{method,status}, http_request_duration_ms{method})
+        and answers GET /metrics, adding process_heap_bytes, process_gc_cycles_total and process_uptime_seconds. With a
+        non-empty `token`, /metrics needs `Authorization: Bearer <token>`.
+    fn trace_hex(s: String, n: Int) -> Bool
+    fn req_trace_id(r: Request) -> String
+        req_trace_id returns the trace id mw_trace attached to the request ("" without it).
+    fn mw_trace(next: fn(Request) -> Response) -> fn(Request) -> Response
+        mw_trace continues the caller's W3C `traceparent` (or starts a trace), makes the trace id available as
+        req_trace_id(r), and answers with a `traceparent` for this hop plus `X-Trace-Id`.
 
 ## std/net
 

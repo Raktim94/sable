@@ -1,0 +1,199 @@
+// std/metrics: counters, gauges and histograms in the Prometheus text format, plus request metrics and trace-context
+// middleware for std/web.
+//
+//   import "std/metrics"
+//   let m = metrics_new()
+//   counter_add(m, "jobs_total", metric_labels(["kind", "email"]), 1)
+//   gauge_set(m, "queue_depth", "", 12)
+//   histogram_observe(m, "job_ms", "", 37)                       // buckets: 1 5 10 25 50 100 250 500 1000 2500 5000 ms, +Inf
+//   print(metrics_text(m))                                       // what GET /metrics returns
+//
+//   let app = with_middleware(router_handler(routes), [mw_trace, mw_metrics(m, "")])   // GET /metrics, http_requests_total, http_request_duration_ms
+//
+// The registry lives in the worker process that serves the request, so with several workers each exposes its own
+// numbers (scrape them separately, or run one worker per scraped port). Pass a bearer token to mw_metrics to keep the
+// endpoint private; otherwise restrict /metrics at your proxy.
+import "std/web"
+
+struct Metrics {
+    kinds: {String: String} // family name -> counter | gauge | histogram, in first-use order
+    help: {String: String}
+    series: {String: [String]} // family name -> the series keys that belong to it, in first-use order
+    vals: {String: Int} // series key ("name{labels}") -> value
+}
+
+fn metrics_new() -> Metrics = Metrics { kinds: {}, help: {}, series: {}, vals: {} }
+
+// metric_label_value escapes a label value for the exposition format.
+fn metric_label_value(v: String) -> String {
+    var out = ""
+    for i in 0..len(v) {
+        let c = char_at(v, i)
+        if c == '\\' {
+            out = out + "\\\\"
+        } else if c == '"' {
+            out = out + "\\\""
+        } else if c == 10 {
+            out = out + "\\n"
+        } else {
+            out = out + chr(c)
+        }
+    }
+    out
+}
+
+// metric_labels builds a label set from alternating names and values: ["method", "GET", "status", "200"].
+fn metric_labels(kv: [String]) -> String {
+    let parts: [String] = []
+    var i = 0
+    while i + 1 < len(kv) {
+        parts.push(kv[i] + "=\"" + metric_label_value(kv[i + 1]) + "\"")
+        i += 2
+    }
+    join_strings(parts, ",")
+}
+
+fn metric_key(name: String, labels: String) -> String {
+    if len(labels) == 0 {
+        return name
+    }
+    name + "{" + labels + "}"
+}
+
+fn metric_touch(m: Metrics, family: String, kind: String, key: String) {
+    if !has(m.kinds, family) {
+        m.kinds[family] = kind
+        m.series[family] = []
+    }
+    if !has(m.vals, key) {
+        m.vals[key] = 0
+        m.series[family].push(key)
+    }
+}
+
+// metric_help sets the # HELP text of a family.
+fn metric_help(m: Metrics, name: String, text: String) {
+    m.help[name] = text
+}
+
+fn counter_add(m: Metrics, name: String, labels: String, n: Int) {
+    let key = metric_key(name, labels)
+    metric_touch(m, name, "counter", key)
+    m.vals[key] = m.vals[key] + n
+}
+
+fn gauge_set(m: Metrics, name: String, labels: String, v: Int) {
+    let key = metric_key(name, labels)
+    metric_touch(m, name, "gauge", key)
+    m.vals[key] = v
+}
+
+fn metric_buckets() -> [Int] = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000]
+
+fn with_le(labels: String, le: String) -> String {
+    if len(labels) == 0 {
+        return "le=\"" + le + "\""
+    }
+    labels + ",le=\"" + le + "\""
+}
+
+// histogram_observe records one value (milliseconds, bytes, ... any non-negative Int) in a histogram family.
+fn histogram_observe(m: Metrics, name: String, labels: String, v: Int) {
+    for b in metric_buckets() {
+        let key = metric_key(name + "_bucket", with_le(labels, str(b)))
+        metric_touch(m, name, "histogram", key)
+        if v <= b {
+            m.vals[key] = m.vals[key] + 1
+        }
+    }
+    let inf = metric_key(name + "_bucket", with_le(labels, "+Inf"))
+    metric_touch(m, name, "histogram", inf)
+    m.vals[inf] = m.vals[inf] + 1
+    let sum = metric_key(name + "_sum", labels)
+    metric_touch(m, name, "histogram", sum)
+    m.vals[sum] = m.vals[sum] + v
+    let cnt = metric_key(name + "_count", labels)
+    metric_touch(m, name, "histogram", cnt)
+    m.vals[cnt] = m.vals[cnt] + 1
+}
+
+// metrics_text renders the registry in the Prometheus text exposition format (version 0.0.4).
+fn metrics_text(m: Metrics) -> String {
+    let out: [String] = []
+    for family in keys(m.kinds) {
+        if has(m.help, family) {
+            out.push("# HELP " + family + " " + m.help[family])
+        }
+        out.push("# TYPE " + family + " " + m.kinds[family])
+        for key in m.series[family] {
+            out.push(key + " " + str(m.vals[key]))
+        }
+    }
+    join_strings(out, "\n") + "\n"
+}
+
+// mw_metrics counts and times every request (http_requests_total{method,status}, http_request_duration_ms{method})
+// and answers GET /metrics, adding process_heap_bytes, process_gc_cycles_total and process_uptime_seconds. With a
+// non-empty `token`, /metrics needs `Authorization: Bearer <token>`.
+fn mw_metrics(m: Metrics, token: String) -> fn(fn(Request) -> Response) -> fn(Request) -> Response {
+    let started = unix_time()
+    fn(next: fn(Request) -> Response) -> fn(Request) -> Response {
+        fn(req: Request) -> Response {
+            if req.method == "GET" && req.path == "/metrics" {
+                if len(token) > 0 && req_header(req, "authorization") != "Bearer " + token {
+                    return resp_header(resp_text(401, "unauthorized\n"), "WWW-Authenticate", "Bearer")
+                }
+                gauge_set(m, "process_heap_bytes", "", heap_bytes())
+                gauge_set(m, "process_gc_cycles_total", "", gc_cycles())
+                gauge_set(m, "process_uptime_seconds", "", unix_time() - started)
+                return resp_new(200, "text/plain; version=0.0.4; charset=utf-8", metrics_text(m))
+            }
+            let t0 = now_ms()
+            let r = next(req)
+            let method = metric_labels(["method", req.method])
+            counter_add(m, "http_requests_total", metric_labels(["method", req.method, "status", str(r.status)]), 1)
+            histogram_observe(m, "http_request_duration_ms", method, now_ms() - t0)
+            r
+        }
+    }
+}
+
+// ---- trace context (W3C traceparent) ----
+
+fn trace_hex(s: String, n: Int) -> Bool {
+    if len(s) != n {
+        return false
+    }
+    for i in 0..n {
+        let c = char_at(s, i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+            return false
+        }
+    }
+    true
+}
+
+// req_trace_id returns the trace id mw_trace attached to the request ("" without it).
+fn req_trace_id(r: Request) -> String = req_header(r, "x-trace-id")
+
+// mw_trace continues the caller's W3C `traceparent` (or starts a trace), makes the trace id available as
+// req_trace_id(r), and answers with a `traceparent` for this hop plus `X-Trace-Id`.
+fn mw_trace(next: fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(req: Request) -> Response {
+        var trace = random_hex(16)
+        let parts = split(req_header(req, "traceparent"), "-")
+        var flags = "01"
+        if len(parts) == 4 && parts[0] == "00" && trace_hex(parts[1], 32) && trace_hex(parts[2], 16) && trace_hex(parts[3], 2) && parts[1] != "00000000000000000000000000000000" {
+            trace = parts[1]
+            flags = parts[3]
+        }
+        let h: {String: String} = {}
+        for k in keys(req.headers) {
+            h[k] = req.headers[k]
+        }
+        h["x-trace-id"] = trace
+        let r = next(Request { ..req, headers: h })
+        let tp = "00-" + trace + "-" + random_hex(8) + "-" + flags
+        resp_header(resp_header(r, "traceparent", tp), "X-Trace-Id", trace)
+    }
+}

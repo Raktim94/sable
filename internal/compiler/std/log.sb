@@ -1,9 +1,11 @@
 // std/log: one-line logs on standard error with a UTC timestamp, written immediately (not buffered).
 //   log_info("listening on :8080")         2026-11-09T12:34:56Z INFO listening on :8080
 //   log_error("db down: ${err_msg(e)}")
+//   log_json("ERROR", "db down", {"host": "db1", "trace": id})     {"ts":"...","level":"ERROR","msg":"db down","host":"db1","trace":"..."}
 // Standard output stays free for program output. Messages are written as given; strip newlines from untrusted
 // text first (log injection): `log_clean(s)` replaces CR/LF with spaces.
 import "std/time"
+import "std/json"
 
 fn log_clean(s: String) -> String {
     let out: [Int] = []
@@ -32,4 +34,16 @@ fn log_warn(msg: String) {
 
 fn log_error(msg: String) {
     log_line("ERROR", msg)
+}
+
+// log_json writes one JSON object per line: ts, level, msg and your fields (all strings), for log pipelines.
+// Fields named ts, level or msg are ignored; keys and values are escaped, so untrusted text cannot break the line.
+fn log_json(level: String, msg: String, fields: {String: String}) {
+    var out = "{\"ts\":" + json_escape(iso_time(unix_time())) + ",\"level\":" + json_escape(level) + ",\"msg\":" + json_escape(msg)
+    for k in keys(fields) {
+        if k != "ts" && k != "level" && k != "msg" {
+            out = out + "," + json_escape(k) + ":" + json_escape(fields[k])
+        }
+    }
+    eprintln(out + "}")
 }

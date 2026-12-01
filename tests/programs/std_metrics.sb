@@ -1,0 +1,35 @@
+// std/metrics: Prometheus text output, request metrics, bearer-protected /metrics, W3C trace context.
+import "std/metrics"
+
+fn main() {
+    let m = metrics_new()
+    metric_help(m, "jobs_total", "Jobs processed.")
+    counter_add(m, "jobs_total", metric_labels(["kind", "email"]), 2)
+    counter_add(m, "jobs_total", metric_labels(["kind", "sms \"x\"\n"]), 1)
+    counter_add(m, "jobs_total", metric_labels(["kind", "email"]), 3)
+    gauge_set(m, "queue_depth", "", 12)
+    gauge_set(m, "queue_depth", "", 7)
+    histogram_observe(m, "job_ms", metric_labels(["q", "a"]), 37)
+    histogram_observe(m, "job_ms", metric_labels(["q", "a"]), 3)
+    histogram_observe(m, "job_ms", metric_labels(["q", "a"]), 9000)
+    print(metrics_text(m))
+
+    let app = router_new()
+    route_get(app, "/x", fn(r: Request) -> Response = resp_text(200, "trace=${req_trace_id(r)}"))
+    let h = with_middleware(router_handler(app), [mw_trace, mw_metrics(m, "tok")])
+    let r = h(req_parse("GET /x HTTP/1.1\r\nHost: a\r\ntraceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\r\n\r\n"))
+    println(r.body)
+    println(substr(get_or(r.headers, "traceparent", ""), 0, 36))
+    println(get_or(r.headers, "X-Trace-Id", ""))
+    let fresh = h(req_parse("GET /x HTTP/1.1\r\nHost: a\r\ntraceparent: garbage\r\n\r\n"))
+    println(len(get_or(fresh.headers, "X-Trace-Id", "")))
+    h(req_parse("GET /missing HTTP/1.1\r\nHost: a\r\n\r\n"))
+    println(h(req_parse("GET /metrics HTTP/1.1\r\nHost: a\r\n\r\n")).status)
+    let ok = h(req_parse("GET /metrics HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer tok\r\n\r\n"))
+    println("${ok.status} ${get_or(ok.headers, "Content-Type", "")}")
+    for line in lines(ok.body) {
+        if starts_with(line, "http_requests_total") || starts_with(line, "# TYPE") {
+            println(line)
+        }
+    }
+}
