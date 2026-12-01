@@ -1,0 +1,29 @@
+1
+1
+1
+1
+["id", "name", "age", "score", "ok"]
+[23, 25, 23, 701, 16]
+[Some("1"), Some("ann"), Some("31"), Some("1.5"), Some("t")]
+[Some("2"), Some("bob"), none, none, none]
+[Some("3"), Some("o'neil"; drop table sable_t; --"), none, none, none]
+[Some("4"), Some("héllo wörld ✓"), none, none, none]
+SELECT 4
+ann
+NULL
+dup: postgres 23505: duplicate key value violates unique constraint "sable_t_pkey" (Key (id)=(1) already exists.)
+syntax: postgres 42601: syntax error at or near "selec"
+null: postgres 23502: null value in column "name" of relation "sable_t" violates not-null constraint (Failing row contains (5, null, null, null, null).)
+[[Some("2")]]
+T
+I
+[[Some("4")]]
+5000
+Some("5000")
+Some("1")
+Some("2")
+Some("3")
+Some("4")
+Some("5")
+1
+done

@@ -1,0 +1,423 @@
+// std/postgres: a PostgreSQL client speaking the v3 wire protocol over TCP (no TLS: use it on a private network or
+// through a local proxy). Pure Sable.
+//
+//   import "std/postgres"
+//   let db = pg_connect("127.0.0.1", 5432, "app", "secret", "appdb")?
+//   pg_exec(db, "create table if not exists users (id serial primary key, name text, age int)", [])?
+//   pg_exec(db, "insert into users (name, age) values ($1, $2)", ["ann", "31"])?        // parameters are sent apart from the SQL
+//   let r = pg_query(db, "select id, name, age from users where age > $1 order by id", ["20"])?
+//   for row in r.rows { println("${row[1] ?? "?"} is ${row[2] ?? "?"}") }                  // cells are String?; none is SQL NULL
+//   pg_close(db)
+//
+// Always pass user data as parameters ($1, $2, ...), never by building SQL text; `pg_quote` exists for the rare
+// identifier or literal you cannot parameterise. Authentication: trust, cleartext password and SCRAM-SHA-256 (the
+// default of current servers); MD5 passwords are refused. Values arrive as text: convert with parse_int,
+// `float`-parsing helpers, or compare to "t" for booleans. `pg_pool_*` keeps a few connections open and replaces broken ones.
+import "std/net"
+import "std/crypto"
+import "std/str"
+
+struct PgConn {
+    fd: Int
+    var buf: String
+    var pos: Int
+    var open: Bool
+    var status: String // "I" idle, "T" in a transaction, "E" failed transaction
+}
+
+struct PgResult {
+    var cols: [String]
+    var types: [Int] // type OIDs of the columns (23 int4, 20 int8, 25 text, 16 bool, 701 float8, ...)
+    rows: [[String?]]
+    var tag: String // the command tag, e.g. "INSERT 0 1" or "SELECT 3"
+}
+
+fn pg_i32(n: Int) -> String = chr((n >> 24) & 255) + chr((n >> 16) & 255) + chr((n >> 8) & 255) + chr(n & 255)
+fn pg_i16(n: Int) -> String = chr((n >> 8) & 255) + chr(n & 255)
+
+fn pg_rd32(s: String, i: Int) -> Int {
+    let v = (char_at(s, i) << 24) | (char_at(s, i + 1) << 16) | (char_at(s, i + 2) << 8) | char_at(s, i + 3)
+    if v >= 2147483648 {
+        return v - 4294967296
+    }
+    v
+}
+
+fn pg_rd16(s: String, i: Int) -> Int = (char_at(s, i) << 8) | char_at(s, i + 1)
+
+fn pg_msg(tag: String, body: String) -> String = tag + pg_i32(len(body) + 4) + body
+
+// pg_cstr reads a NUL-terminated string at i; returns it and the offset after the NUL.
+fn pg_cstr(s: String, i: Int) -> (String, Int) {
+    var e = i
+    while e < len(s) && char_at(s, e) != 0 {
+        e += 1
+    }
+    (substr(s, i, e - i), e + 1)
+}
+
+fn pg_fill(c: PgConn) -> Unit! {
+    if c.pos > 65536 {
+        c.buf = substr(c.buf, c.pos, len(c.buf) - c.pos)
+        c.pos = 0
+    }
+    let s = tcp_read(c.fd)
+    if len(s) == 0 {
+        c.open = false
+        return fail("postgres: connection closed by the server")
+    }
+    c.buf = c.buf + s
+}
+
+// pg_read reads one backend message: its type byte and payload.
+fn pg_read(c: PgConn) -> (Int, String)! {
+    while len(c.buf) - c.pos < 5 {
+        pg_fill(c)?
+    }
+    let n = pg_rd32(c.buf, c.pos + 1)
+    if n < 4 || n > 1073741824 {
+        c.open = false
+        return fail("postgres: malformed message length")
+    }
+    while len(c.buf) - c.pos < 1 + n {
+        pg_fill(c)?
+    }
+    let t = char_at(c.buf, c.pos)
+    let payload = substr(c.buf, c.pos + 5, n - 4)
+    c.pos += 1 + n
+    (t, payload)
+}
+
+fn pg_send(c: PgConn, data: String) {
+    tcp_write(c.fd, data)
+}
+
+// pg_error_text turns an ErrorResponse payload into "SQLSTATE: message".
+fn pg_error_text(p: String) -> String {
+    var i = 0
+    var code = ""
+    var msg = ""
+    var detail = ""
+    while i < len(p) && char_at(p, i) != 0 {
+        let f = char_at(p, i)
+        let r = pg_cstr(p, i + 1)
+        if f == 'C' {
+            code = r._0
+        } else if f == 'M' {
+            msg = r._0
+        } else if f == 'D' {
+            detail = r._0
+        }
+        i = r._1
+    }
+    var out = "postgres " + code + ": " + msg
+    if len(detail) > 0 {
+        out = out + " (" + detail + ")"
+    }
+    out
+}
+
+fn pg_xor(a: String, b: String) -> String {
+    let out: [Int] = []
+    for i in 0..len(a) {
+        out.push(char_at(a, i) ^ char_at(b, i))
+    }
+    string_from_bytes(out)
+}
+
+// pg_pbkdf2 is PBKDF2-HMAC-SHA256 with a single 32-byte output block.
+fn pg_pbkdf2(password: String, salt: String, iters: Int) -> String {
+    var u = hmac_sha256(password, salt + pg_i32(1))
+    var t = u
+    var i = 1
+    while i < iters {
+        u = hmac_sha256(password, u)
+        t = pg_xor(t, u)
+        i += 1
+    }
+    t
+}
+
+fn pg_scram(c: PgConn, user: String, password: String, mechs: String) -> Unit! {
+    if !str_contains(mechs, "SCRAM-SHA-256") {
+        return fail("postgres: the server offers no supported SASL mechanism")
+    }
+    let nonce = random_hex(12)
+    let first_bare = "n=" + replace(replace(user, "=", "=3D"), ",", "=2C") + ",r=" + nonce
+    let first = "n,," + first_bare
+    pg_send(c, pg_msg("p", "SCRAM-SHA-256" + chr(0) + pg_i32(len(first)) + first))
+    let m = pg_read(c)?
+    if m._0 == 'E' {
+        return fail(pg_error_text(m._1))
+    }
+    if m._0 != 'R' || pg_rd32(m._1, 0) != 11 {
+        return fail("postgres: unexpected message during SCRAM")
+    }
+    let server_first = substr(m._1, 4, len(m._1) - 4)
+    var r = ""
+    var salt_b64 = ""
+    var iters = 0
+    for part in split(server_first, ",") {
+        if starts_with(part, "r=") {
+            r = substr(part, 2, len(part) - 2)
+        } else if starts_with(part, "s=") {
+            salt_b64 = substr(part, 2, len(part) - 2)
+        } else if starts_with(part, "i=") && is_int(substr(part, 2, len(part) - 2)) {
+            iters = parse_int(substr(part, 2, len(part) - 2))
+        }
+    }
+    if !starts_with(r, nonce) || iters < 1 || iters > 1000000 || len(salt_b64) == 0 {
+        return fail("postgres: bad SCRAM challenge")
+    }
+    let salt = base64_decode(salt_b64)?
+    let salted = pg_pbkdf2(password, salt, iters)
+    let client_key = hmac_sha256(salted, "Client Key")
+    let stored = sha256(client_key)
+    let final_no_proof = "c=biws,r=" + r
+    let auth_msg = first_bare + "," + server_first + "," + final_no_proof
+    let proof = pg_xor(client_key, hmac_sha256(stored, auth_msg))
+    pg_send(c, pg_msg("p", final_no_proof + ",p=" + base64_encode(proof)))
+    let f = pg_read(c)?
+    if f._0 == 'E' {
+        return fail(pg_error_text(f._1))
+    }
+    if f._0 != 'R' || pg_rd32(f._1, 0) != 12 {
+        return fail("postgres: unexpected message at the end of SCRAM")
+    }
+    let server_final = substr(f._1, 4, len(f._1) - 4)
+    let want = "v=" + base64_encode(hmac_sha256(hmac_sha256(salted, "Server Key"), auth_msg))
+    if !consttime_eq(server_final, want) {
+        return fail("postgres: the server's SCRAM signature does not match (wrong server or password)")
+    }
+}
+
+// pg_connect opens a connection and authenticates; it returns when the server is ready for queries.
+fn pg_connect(host: String, port: Int, user: String, password: String, database: String) -> PgConn! {
+    let fd = tcp_connect(host, port, 5000)?
+    tcp_timeout(fd, 30000)
+    let c = PgConn { fd: fd, buf: "", pos: 0, open: true, status: "I" }
+    let body = pg_i32(196608) + "user" + chr(0) + user + chr(0) + "database" + chr(0) + database + chr(0) + "client_encoding" + chr(0) + "UTF8" + chr(0) + chr(0)
+    pg_send(c, pg_i32(len(body) + 4) + body)
+    while true {
+        let m = pg_read(c)?
+        let t = m._0
+        if t == 'E' {
+            tcp_close(fd)
+            return fail(pg_error_text(m._1))
+        } else if t == 'R' {
+            let kind = pg_rd32(m._1, 0)
+            if kind == 3 {
+                pg_send(c, pg_msg("p", password + chr(0)))
+            } else if kind == 5 {
+                tcp_close(fd)
+                return fail("postgres: MD5 password authentication is not supported; use SCRAM-SHA-256")
+            } else if kind == 10 {
+                pg_scram(c, user, password, substr(m._1, 4, len(m._1) - 4))?
+            } else if kind != 0 && kind != 11 && kind != 12 {
+                tcp_close(fd)
+                return fail("postgres: unsupported authentication method ${kind}")
+            }
+        } else if t == 'Z' {
+            c.status = chr(char_at(m._1, 0))
+            return c
+        }
+    }
+    c
+}
+
+// pg_close ends the session politely and closes the socket.
+fn pg_close(c: PgConn) {
+    if c.open {
+        pg_send(c, pg_msg("X", ""))
+        c.open = false
+    }
+    tcp_close(c.fd)
+}
+
+// pg_collect reads messages up to ReadyForQuery and builds the result of the statement(s) just sent.
+fn pg_collect(c: PgConn) -> PgResult! {
+    let res = PgResult { cols: [], types: [], rows: [], tag: "" }
+    var err = ""
+    while true {
+        let m = pg_read(c)?
+        let t = m._0
+        let p = m._1
+        if t == 'T' {
+            res.cols = []
+            res.types = []
+            let n = pg_rd16(p, 0)
+            var i = 2
+            for k in 0..n {
+                let r = pg_cstr(p, i)
+                res.cols.push(r._0)
+                res.types.push(pg_rd32(p, r._1 + 6))
+                i = r._1 + 18
+            }
+        } else if t == 'D' {
+            let n = pg_rd16(p, 0)
+            let row: [String?] = []
+            var i = 2
+            for k in 0..n {
+                let l = pg_rd32(p, i)
+                i += 4
+                if l < 0 {
+                    row.push(none)
+                } else {
+                    row.push(substr(p, i, l))
+                    i += l
+                }
+            }
+            res.rows.push(row)
+        } else if t == 'C' {
+            res.tag = pg_cstr(p, 0)._0
+        } else if t == 'E' {
+            err = pg_error_text(p)
+        } else if t == 'Z' {
+            c.status = chr(char_at(p, 0))
+            if len(err) > 0 {
+                return fail(err)
+            }
+            return res
+        }
+    }
+    res
+}
+
+fn pg_param(v: String?) -> String {
+    if let s = v {
+        return pg_i32(len(s)) + s
+    }
+    pg_i32(-1)
+}
+
+// pg_query runs one statement. `params` fill $1, $2, ... (none is NULL); with no parameters the simple protocol is used,
+// otherwise the extended one, so the values can never be read as SQL.
+fn pg_query(c: PgConn, sql: String, params: [String?]) -> PgResult! {
+    if !c.open {
+        return fail("postgres: the connection is closed")
+    }
+    if len(params) == 0 {
+        pg_send(c, pg_msg("Q", sql + chr(0)))
+    } else {
+        var bind = chr(0) + chr(0) + pg_i16(0) + pg_i16(len(params))
+        for p in params {
+            bind = bind + pg_param(p)
+        }
+        bind = bind + pg_i16(0)
+        let batch = pg_msg("P", chr(0) + sql + chr(0) + pg_i16(0)) + pg_msg("B", bind) + pg_msg("D", "P" + chr(0)) + pg_msg("E", chr(0) + pg_i32(0)) + pg_msg("S", "")
+        pg_send(c, batch)
+    }
+    pg_collect(c)
+}
+
+// pg_exec runs a statement and returns the number of rows it affected (0 for statements that report none).
+fn pg_exec(c: PgConn, sql: String, params: [String?]) -> Int! {
+    let r = pg_query(c, sql, params)?
+    let parts = split(r.tag, " ")
+    if len(parts) > 1 && is_int(parts[len(parts) - 1]) {
+        return parse_int(parts[len(parts) - 1])
+    }
+    0
+}
+
+// pg_col returns the index of the column called `name`, or -1.
+fn pg_col(r: PgResult, name: String) -> Int {
+    for i in 0..len(r.cols) {
+        if r.cols[i] == name {
+            return i
+        }
+    }
+    -1
+}
+
+// pg_cell returns the text of a cell, or `dflt` when it is NULL or out of range.
+fn pg_cell(r: PgResult, row: Int, col: Int, dflt: String) -> String {
+    if row < 0 || row >= len(r.rows) || col < 0 || col >= len(r.cols) {
+        return dflt
+    }
+    r.rows[row][col] ?? dflt
+}
+
+fn pg_begin(c: PgConn) -> Unit! {
+    let r = pg_query(c, "begin", [])?
+    if len(r.rows) > 0 {
+        return
+    }
+}
+
+fn pg_commit(c: PgConn) -> Unit! {
+    let r = pg_query(c, "commit", [])?
+    if len(r.rows) > 0 {
+        return
+    }
+}
+
+fn pg_rollback(c: PgConn) -> Unit! {
+    let r = pg_query(c, "rollback", [])?
+    if len(r.rows) > 0 {
+        return
+    }
+}
+
+// pg_quote escapes a string as an SQL literal ('it''s'). Prefer parameters.
+fn pg_quote(s: String) -> String = "'" + replace(s, "'", "''") + "'"
+
+// pg_ident quotes an identifier ("my ""table""").
+fn pg_ident(s: String) -> String = "\"" + replace(s, "\"", "\"\"") + "\""
+
+// ---- a small pool ----
+
+struct PgPool {
+    host: String
+    port: Int
+    user: String
+    password: String
+    database: String
+    max_idle: Int
+    var idle: [PgConn]
+}
+
+fn pg_pool_new(host: String, port: Int, user: String, password: String, database: String, max_idle: Int) -> PgPool {
+    PgPool { host: host, port: port, user: user, password: password, database: database, max_idle: max_idle, idle: [] }
+}
+
+// pg_pool_query runs a statement on an idle connection (or a new one) and returns the connection to the pool;
+// a connection that turns out to be dead is replaced and the statement retried once.
+fn pg_pool_query(p: PgPool, sql: String, params: [String?]) -> PgResult! {
+    var attempt = 0
+    while attempt < 2 {
+        var c: PgConn? = none
+        if len(p.idle) > 0 {
+            c = p.idle[len(p.idle) - 1]
+            p.idle = p.idle[:len(p.idle) - 1]
+        }
+        var conn = pg_connect(p.host, p.port, p.user, p.password, p.database)?
+        if let have = c {
+            conn = have
+        }
+        let r: PgResult! = pg_query(conn, sql, params)
+        if let ok = r {
+            if conn.status == "I" && len(p.idle) < p.max_idle {
+                p.idle.push(conn)
+            } else {
+                pg_close(conn)
+            }
+            return ok
+        } else e {
+            let dead = !conn.open
+            pg_close(conn)
+            if !dead || attempt == 1 {
+                return fail_err(e)
+            }
+        }
+        attempt += 1
+    }
+    fail("postgres: pool query failed")
+}
+
+fn pg_pool_close(p: PgPool) {
+    for c in p.idle {
+        pg_close(c)
+    }
+    p.idle = []
+}

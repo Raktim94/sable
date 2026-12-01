@@ -399,6 +399,73 @@ when you want to `match` on Some/None). Pair with `match`:
         unwrap panics (exit 101 with the usual trace in -g builds) when the option is empty.
     fn option_map<T, U>(o: Option<T>, f: fn(T) -> U) -> Option<U>
 
+## std/postgres
+
+std/postgres: a PostgreSQL client speaking the v3 wire protocol over TCP (no TLS: use it on a private network or
+through a local proxy). Pure Sable.
+
+  import "std/postgres"
+  let db = pg_connect("127.0.0.1", 5432, "app", "secret", "appdb")?
+  pg_exec(db, "create table if not exists users (id serial primary key, name text, age int)", [])?
+  pg_exec(db, "insert into users (name, age) values ($1, $2)", ["ann", "31"])?        // parameters are sent apart from the SQL
+  let r = pg_query(db, "select id, name, age from users where age > $1 order by id", ["20"])?
+  for row in r.rows { println("${row[1] ?? "?"} is ${row[2] ?? "?"}") }                  // cells are String?; none is SQL NULL
+  pg_close(db)
+
+Always pass user data as parameters ($1, $2, ...), never by building SQL text; `pg_quote` exists for the rare
+identifier or literal you cannot parameterise. Authentication: trust, cleartext password and SCRAM-SHA-256 (the
+default of current servers); MD5 passwords are refused. Values arrive as text: convert with parse_int,
+`float`-parsing helpers, or compare to "t" for booleans. `pg_pool_*` keeps a few connections open and replaces broken ones.
+
+    struct PgConn
+    struct PgResult
+    fn pg_i32(n: Int) -> String
+    fn pg_i16(n: Int) -> String
+    fn pg_rd32(s: String, i: Int) -> Int
+    fn pg_rd16(s: String, i: Int) -> Int
+    fn pg_msg(tag: String, body: String) -> String
+    fn pg_cstr(s: String, i: Int) -> (String, Int)
+        pg_cstr reads a NUL-terminated string at i; returns it and the offset after the NUL.
+    fn pg_fill(c: PgConn) -> Unit!
+    fn pg_read(c: PgConn) -> (Int, String)!
+        pg_read reads one backend message: its type byte and payload.
+    fn pg_send(c: PgConn, data: String)
+    fn pg_error_text(p: String) -> String
+        pg_error_text turns an ErrorResponse payload into "SQLSTATE: message".
+    fn pg_xor(a: String, b: String) -> String
+    fn pg_pbkdf2(password: String, salt: String, iters: Int) -> String
+        pg_pbkdf2 is PBKDF2-HMAC-SHA256 with a single 32-byte output block.
+    fn pg_scram(c: PgConn, user: String, password: String, mechs: String) -> Unit!
+    fn pg_connect(host: String, port: Int, user: String, password: String, database: String) -> PgConn!
+        pg_connect opens a connection and authenticates; it returns when the server is ready for queries.
+    fn pg_close(c: PgConn)
+        pg_close ends the session politely and closes the socket.
+    fn pg_collect(c: PgConn) -> PgResult!
+        pg_collect reads messages up to ReadyForQuery and builds the result of the statement(s) just sent.
+    fn pg_param(v: String?) -> String
+    fn pg_query(c: PgConn, sql: String, params: [String?]) -> PgResult!
+        pg_query runs one statement. `params` fill $1, $2, ... (none is NULL); with no parameters the simple protocol is used,
+        otherwise the extended one, so the values can never be read as SQL.
+    fn pg_exec(c: PgConn, sql: String, params: [String?]) -> Int!
+        pg_exec runs a statement and returns the number of rows it affected (0 for statements that report none).
+    fn pg_col(r: PgResult, name: String) -> Int
+        pg_col returns the index of the column called `name`, or -1.
+    fn pg_cell(r: PgResult, row: Int, col: Int, dflt: String) -> String
+        pg_cell returns the text of a cell, or `dflt` when it is NULL or out of range.
+    fn pg_begin(c: PgConn) -> Unit!
+    fn pg_commit(c: PgConn) -> Unit!
+    fn pg_rollback(c: PgConn) -> Unit!
+    fn pg_quote(s: String) -> String
+        pg_quote escapes a string as an SQL literal ('it''s'). Prefer parameters.
+    fn pg_ident(s: String) -> String
+        pg_ident quotes an identifier ("my ""table""").
+    struct PgPool
+    fn pg_pool_new(host: String, port: Int, user: String, password: String, database: String, max_idle: Int) -> PgPool
+    fn pg_pool_query(p: PgPool, sql: String, params: [String?]) -> PgResult!
+        pg_pool_query runs a statement on an idle connection (or a new one) and returns the connection to the pool;
+        a connection that turns out to be dead is replaced and the statement retried once.
+    fn pg_pool_close(p: PgPool)
+
 ## std/regex
 
 std/regex: regular expressions that run in linear time (a Thompson NFA simulation, no backtracking), so a hostile

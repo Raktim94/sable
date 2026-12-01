@@ -22,7 +22,7 @@ static x86-64 Linux executable. **No gcc, no linker, no libc, no C runtime**: th
 
 > **Status: v0.2, usable for small services, CLIs and static sites; not production-hardened.** It compiles and runs real programs,
 > including HTTP/JSON servers with keep-alive, and is tested against a reference interpreter on thousands of random programs.
-> Linux x86-64 only; no TLS, threads or database drivers yet. "Sable" is a working name and is not legally cleared.
+> Linux x86-64 only; no TLS or threads yet; PostgreSQL works (`std/postgres`), SQLite does not. "Sable" is a working name and is not legally cleared.
 > See [Status](#status) and [Honest caveats](#honest-caveats) for what works and what does not.
 
 **Keywords:** Sable programming language, native compiler, self-contained compiler, no libc, static ELF binary, x86-64 assembler written from scratch,
@@ -120,7 +120,7 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 | Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run); lexer + parser also exist in Sable |
 | x86-64 backend + runtime | working, unoptimised (stack-slot code, no register allocation) |
 | `U64`, modules/visibility (`pub`) | not started (`U8`..`I32` done). Traits, `dyn`, generics, tuples, optionals everywhere and automatic JSON are done |
-| Threads, TLS, streaming/SSE, database drivers | not started (scaling today = event loop + separate worker processes) |
+| Threads, TLS, streaming/SSE, SQLite | not started (PostgreSQL client done) (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |
 | Language server, editor plugins | LSP (diagnostics, hover, go-to-definition, completion, outline; no rename or references yet), an MCP server for agents (`sable mcp`) and a VS Code grammar. No package manager |
@@ -132,7 +132,7 @@ The full ordered plan (about 100 items) is in [docs/TODO.md](docs/TODO.md); deta
 
 **What is Sable?** A statically typed, garbage-collected programming language with its own compiler that produces static x86-64 Linux executables without gcc, libc or a linker. It targets web servers, JSON APIs, CLIs and server-rendered sites.
 
-**How is it different from Go, Rust or Zig?** Sable's whole toolchain (assembler, ELF writer, runtime, GC, HTTP stack) is in this repository and the runtime is written in Sable. It is much younger and smaller: no threads, TLS or database drivers yet, and slower generated code than Go or C (no register allocation).
+**How is it different from Go, Rust or Zig?** Sable's whole toolchain (assembler, ELF writer, runtime, GC, HTTP stack) is in this repository and the runtime is written in Sable. It is much younger and smaller: no threads or TLS yet, only a PostgreSQL driver, and slower generated code than Go or C (no register allocation).
 
 **Is it production-ready?** Not yet. It is usable for small services, tools and static sites, has a large automated test suite and differential tests against reference models, but has had no external security audit. See [Honest caveats](#honest-caveats).
 
@@ -167,7 +167,7 @@ examples/  benchmarks/  docs/
 
 - Performance claims are limited to the numbers above. The code generator is naive (no register allocation).
 - The runtime and compiler have had no external audit. See [SECURITY.md](SECURITY.md).
-- No TLS (terminate it at a reverse proxy or tunnel such as Caddy, nginx or Cloudflare Tunnel), no threads (scale with worker processes), no database drivers (use files, or a service over HTTP), x86-64 Linux only.
+- No TLS (terminate it at a reverse proxy or tunnel such as Caddy, nginx or Cloudflare Tunnel), no threads (scale with worker processes), PostgreSQL only (`std/postgres`, no TLS to the database), x86-64 Linux only.
 - "Sable" is a working name and has not been legally cleared; it may change before 1.0.
 
 ## Contributing

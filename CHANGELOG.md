@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+`std/postgres`: a PostgreSQL client in pure Sable (wire protocol v3): trust, cleartext and SCRAM-SHA-256 authentication, `pg_query` / `pg_exec` with `$1` parameters over the extended protocol (values never parsed as SQL), NULL as `none`, errors as values with the SQLSTATE, transactions, `pg_quote` / `pg_ident`, and a small connection pool. Integration-tested against a real PostgreSQL 18 (`SABLE_TEST_PG=host:port go test`). No TLS, no MD5 auth. Part of #19 (SQLite is still open).
 Language server: hover (signature/type plus the doc comment above a declaration), go-to-definition (including other files), completion (locals in scope, declarations, keywords, built-ins) and document outline, on top of the live diagnostics; built from a new `compiler.BuildIndex`. Closes #34 for the core features (rename and find-references are not there yet).
 `sable mcp`: a Model Context Protocol server (stdio, newline-delimited JSON-RPC) with tools `sable_check`, `sable_run` (timeout and output caps), `sable_test`, `sable_format`, `sable_explain` and `sable_doc`. Closes #35.
 Regex capture groups: `(...)`, `(?<name>...)`, `(?P<name>...)`; `re_match` (offsets), `re_captures`, `re_captures_all`, `re_group_index`, `re_replace_with` (`$1`, `${name}`, `$$`). Matching stays linear time (a priority-ordered Pike simulation over the leftmost-longest span). Closes #25.

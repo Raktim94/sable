@@ -1299,3 +1299,18 @@ func TestGzipDifferential(t *testing.T) {
 		t.Error("a 300 MiB decompression bomb was accepted")
 	}
 }
+
+// TestPostgresIntegration runs std/postgres against a real server when SABLE_TEST_PG=host:port is set (trust
+// authentication, user and database "postgres"); otherwise it is skipped. See tests/tools/pg_check.sb.
+func TestPostgresIntegration(t *testing.T) {
+	addr := os.Getenv("SABLE_TEST_PG")
+	if addr == "" {
+		t.Skip("set SABLE_TEST_PG=host:port to test std/postgres against a server")
+	}
+	exe := build(t, "../../tests/tools/pg_check.sb")
+	got, code := run(t, exe, "SABLE_TEST_PG="+addr)
+	want, _ := os.ReadFile("../../tests/tools/pg_check.out")
+	if code != 0 || got != string(want) {
+		t.Fatalf("exit %d\n--- got ---\n%s--- want ---\n%s", code, got, want)
+	}
+}

@@ -1,0 +1,58 @@
+// Integration check for std/postgres; run by TestPostgresIntegration against a real server (SABLE_TEST_PG=host:port,
+// trust authentication, user postgres, database postgres).
+import "std/postgres"
+
+fn show_err(label: String, r: PgResult!) {
+    if let v = r { println("${label}: ok") } else e { println("${label}: ${err_msg(e)}") }
+}
+
+fn main() -> Unit! {
+    let addr = split(env("SABLE_TEST_PG"), ":")
+    let host = addr[0]
+    let port = parse_int(addr[1])
+    let db = pg_connect(host, port, "postgres", "", "postgres")?
+    pg_exec(db, "drop table if exists sable_t", [])?
+    pg_exec(db, "create table sable_t (id serial primary key, name text not null, age int, score float8, ok bool)", [])?
+    println(pg_exec(db, "insert into sable_t (name, age, score, ok) values ($1, $2, $3, $4)", ["ann", "31", "1.5", "true"])?)
+    println(pg_exec(db, "insert into sable_t (name, age) values ($1, $2)", ["bob", none])?)
+    println(pg_exec(db, "insert into sable_t (name) values ($1)", ["o'neil\"; drop table sable_t; --"])?)
+    println(pg_exec(db, "insert into sable_t (name) values ($1)", ["héllo wörld ✓"])?)
+    let r = pg_query(db, "select id, name, age, score, ok from sable_t order by id", [])?
+    println(r.cols)
+    println(r.types)
+    for row in r.rows { println(row) }
+    println(r.tag)
+    println(pg_cell(r, 0, pg_col(r, "name"), "-"))
+    println(pg_cell(r, 1, pg_col(r, "age"), "NULL"))
+
+    // errors are values and the connection stays usable
+    show_err("dup", pg_query(db, "insert into sable_t (id, name) values (1, 'x')", []))
+    show_err("syntax", pg_query(db, "selec 1", []))
+    show_err("null", pg_query(db, "insert into sable_t (name) values ($1)", [none]))
+    println(pg_query(db, "select 1 + 1", [])?.rows)
+
+    // transactions
+    pg_begin(db)?
+    pg_exec(db, "delete from sable_t", [])?
+    println(db.status)
+    pg_rollback(db)?
+    println(db.status)
+    println(pg_query(db, "select count(*) from sable_t", [])?.rows)
+
+    // a few thousand rows
+    let big = pg_query(db, "select g, repeat('x', 100) from generate_series(1, 5000) g", [])?
+    println(len(big.rows))
+    println(big.rows[4999][0])
+
+    // pool
+    let pool = pg_pool_new(host, port, "postgres", "", "postgres", 2)
+    for i in 0..5 {
+        let q = pg_pool_query(pool, "select $1::int + 1", [str(i)])?
+        println(q.rows[0][0])
+    }
+    println(len(pool.idle))
+    pg_pool_close(pool)
+    pg_exec(db, "drop table sable_t", [])?
+    pg_close(db)
+    println("done")
+}

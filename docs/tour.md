@@ -296,6 +296,7 @@ Import what you need; everything is written in Sable and compiled into your prog
 | `std/json` | strict parser + serializer: `json_parse`, `json_stringify`, `json_get`, `json_str_or`, `json_int_or` (integers and floats) |
 | `std/http` | request parsing (`http_method http_path http_header http_body http_query`), responses (`http_text http_json http_html http_redirect`), `path_seg`, `safe_rel_path` |
 | `std/html` | `h()` escaping, `html_page`, helpers |
+| `std/postgres` | PostgreSQL client: `pg_connect`, `pg_query` / `pg_exec` with `$1` parameters, transactions, `pg_pool_*` |
 | `std/gzip` | `gzip_compress`, `gzip_decompress`, `inflate`, `deflate`, `crc32`, `mw_gzip` |
 | `std/web` | typed `Request`/`Response`, route table, middleware (rate limit, CORS, CSRF, body limit, bearer auth, request ids) |
 | `std/serve` | `serve(port, workers, handler)`: epoll event loop plus pre-fork workers |
@@ -381,5 +382,5 @@ Environment variables for any compiled program: `SABLE_GC_STATS=1` prints collec
 
 ## What is not there yet
 
-Threads, TLS, streaming responses/SSE, 64-bit unsigned integers, databases, Windows/macOS/ARM64 targets, a package
+Threads, TLS, streaming responses/SSE, 64-bit unsigned integers, SQLite and other non-PostgreSQL databases, Windows/macOS/ARM64 targets, a package
 manager, namespaces/`pub`. See [STATUS.md](STATUS.md) and [TODO.md](TODO.md) for the full, honest list.
