@@ -23,7 +23,7 @@ Traits (static dispatch): `trait Shape { fn area(self) -> Int  fn describe(self)
 
 `defer call(...)` registers a call that runs when the enclosing block exits, whichever way it exits (falling off the end, `return`, `?`, `break`, `continue`), in last-in first-out order. Arguments are evaluated when the call runs, not when `defer` executes (capture a value in a `let` first if you need the earlier one). The deferred call must return nothing (E0318). A `panic` or `exit` does not run defers.
 Built-ins: `print println str len gc heap_objects heap_bytes gc_cycles assert`. Newline ends a statement (Go rule).
-Limits: <=6 params, <=64 fields; no traits/`impl` blocks, tuples, sized ints, async or modules with visibility.
+Sized integers: `U8`, `U16`, `U32`, `I8`, `I16`, `I32` are distinct types (a sign-extended 64-bit register underneath). A literal takes the type the context wants (`let b: U8 = 200`; out of range is E0327), operators need both sides the same type (a literal adapts, a shift count is an Int) and every `+ - * / % <<` and unary `-` is range-checked: leaving the range panics like Int overflow (exit 101). Conversions are explicit: `u8(n)` (n an Int; panics if it does not fit), `u8_wrap(n)` (keeps the low bits), `int(x)` and `float(x)` widen. They work in structs, arrays, maps (as keys), generics, `println`, `${}` and JSON (a number out of range is a decode error). No 64-bit unsigned type yet. Limits: <=6 params documented elsewhere; modules with visibility are not there yet.
 Struct `==` is rejected (identity vs structural undecided). Diagnostics: docs/diagnostics.md.
 
 Arrays: type `[T]`, literal `[1, 2]`, `let xs: [Int] = []`, `xs[i]` (bounds-checked, panic exit 101), `xs[i] = v`, `push(xs, v)`, `len(xs)`.

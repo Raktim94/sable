@@ -1,0 +1,7 @@
+// an arithmetic result outside the type's range panics (exit 101) like Int overflow
+fn main() {
+    var x: U8 = 250
+    println(x)
+    x += 10
+    println(x)
+}

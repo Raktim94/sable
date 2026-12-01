@@ -1,0 +1,4 @@
+fn main() {
+    let a: U8 = 300 // expect-error: E0327
+    println(a)
+}

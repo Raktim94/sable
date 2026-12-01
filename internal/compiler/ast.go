@@ -49,6 +49,9 @@ func (t Type) String() string {
 		return "<error>"
 	case TInt:
 		s = "Int"
+		if t.Name != "" {
+			s = t.Name // a sized integer: U8, U16, U32, I8, I16, I32
+		}
 	case TBool:
 		s = "Bool"
 	case TString:
@@ -595,4 +598,20 @@ type Symbol struct {
 	Slot    int     // assigned by codegen
 	Used    bool    // read (or assigned) at least once; drives the unused-variable warning
 	LetKw   *[2]Pos // the `let` keyword of the declaring statement (for the let -> var fix)
+}
+
+// sizedInts are the fixed-width integer types. They share TInt's representation (a sign-extended 64-bit
+// register) and are distinguished by Type.Name; every operation that can leave the range is checked.
+var sizedInts = map[string]struct{ lo, hi int64 }{
+	"U8": {0, 255}, "U16": {0, 65535}, "U32": {0, 4294967295},
+	"I8": {-128, 127}, "I16": {-32768, 32767}, "I32": {-2147483648, 2147483647},
+}
+
+// isSized reports whether t is one of the fixed-width integer types.
+func isSized(t Type) bool {
+	if t.Kind != TInt || t.Name == "" {
+		return false
+	}
+	_, ok := sizedInts[t.Name]
+	return ok
 }

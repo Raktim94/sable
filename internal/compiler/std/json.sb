@@ -622,6 +622,15 @@ fn json_as_int(j: Json) -> Int! {
     }
 }
 
+// json_as_int_range decodes an integer that must lie in lo..hi (the range of the sized type `name`).
+fn json_as_int_range(j: Json, name: String, lo: Int, hi: Int) -> Int! {
+    let n = json_as_int(j)?
+    if n < lo || n > hi {
+        return fail("${n} does not fit in ${name} (${lo} to ${hi})")
+    }
+    n
+}
+
 fn json_as_float(j: Json) -> Float! {
     match j {
         JFloat(f) => {

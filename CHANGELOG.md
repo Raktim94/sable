@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+Sized integers `U8 U16 U32 I8 I16 I32`: distinct types with context-typed literals (E0327 when out of range), same-type operators, range-checked arithmetic (panic, exit 101), explicit `u8(n)` / `u8_wrap(n)` / `int(x)` conversions, and support in structs, arrays, map keys, generics, printing and JSON. The assembler learned `shr`. `f([1, 2])` now types an array literal argument from the parameter. Closes #9 except `U64`.
 `std/gzip`: pure-Sable DEFLATE and gzip. `inflate` handles stored, fixed and dynamic blocks with an output limit (decompression bombs are errors), `deflate` is LZ77 with the fixed Huffman code (stored fallback), `gzip_compress` / `gzip_decompress` check CRC-32 and length, and `mw_gzip(min_size)` compresses text-like responses for clients that accept gzip. Differentially tested against Go's compress/gzip at every level. Closes #21; part of #27 (zip and tar are still open).
 `std/static`: `mw_static(root, prefix, max_age)` middleware serving files with MIME types, ETag and If-None-Match (304), single byte ranges (206/416), Cache-Control and index.html; unsafe paths are 400 and misses fall through to the routes. Part of #21 (gzip waits for #27).
 `std/web`: typed `Request` / `Response`, a route table (`router_new`, `route_get/post/put/delete`, `router_handler`: 404, 405, params, `/*`), `web_serve`, and middleware (`with_middleware`, `mw_security_headers`, `mw_request_id`, `mw_log`, `mw_body_limit`, `mw_rate_limit`, `mw_cors`, `mw_csrf`, `mw_bearer`). Closes #23 and #37.

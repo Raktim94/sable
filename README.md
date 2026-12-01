@@ -119,7 +119,7 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 |---|---|
 | Front end (lexer, parser, checker, diagnostics) | working; fuzzed only briefly (45 s run); lexer + parser also exist in Sable |
 | x86-64 backend + runtime | working, unoptimised (stack-slot code, no register allocation) |
-| Sized ints, modules/visibility (`pub`) | not started. Traits, `dyn`, generics, tuples, optionals everywhere and automatic JSON are done |
+| `U64`, modules/visibility (`pub`) | not started (`U8`..`I32` done). Traits, `dyn`, generics, tuples, optionals everywhere and automatic JSON are done |
 | Threads, TLS, streaming/SSE, database drivers | not started (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |

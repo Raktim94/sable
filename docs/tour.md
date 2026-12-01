@@ -380,5 +380,5 @@ Environment variables for any compiled program: `SABLE_GC_STATS=1` prints collec
 
 ## What is not there yet
 
-Threads, TLS, streaming responses/SSE, sized integers, databases, Windows/macOS/ARM64 targets, a package
+Threads, TLS, streaming responses/SSE, 64-bit unsigned integers, databases, Windows/macOS/ARM64 targets, a package
 manager, namespaces/`pub`. See [STATUS.md](STATUS.md) and [TODO.md](TODO.md) for the full, honest list.

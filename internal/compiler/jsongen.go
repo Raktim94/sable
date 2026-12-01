@@ -30,6 +30,9 @@ func (c *Checker) toJSONBody(t Type) string {
 	}
 	switch t.Kind {
 	case TInt:
+		if isSized(t) {
+			return "{\n    JNum(int(x))\n}"
+		}
 		return "{\n    JNum(x)\n}"
 	case TFloat:
 		return "{\n    JFloat(x)\n}"
@@ -112,6 +115,10 @@ func (c *Checker) fromJSONBody(t Type) string {
 	}
 	switch t.Kind {
 	case TInt:
+		if isSized(t) {
+			r := sizedInts[t.Name]
+			return fmt.Sprintf("{\n    let n = json_as_int_range(j, %q, %d, %d)?\n    %s(n)\n}", t.Name, r.lo, r.hi, strings.ToLower(t.Name))
+		}
 		return "{\n    json_as_int(j)\n}"
 	case TFloat:
 		return "{\n    json_as_float(j)\n}"

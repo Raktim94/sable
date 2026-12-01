@@ -109,7 +109,7 @@ func GenerateOpts(f *File, o Options) string {
 			mf = 1
 		}
 	}
-	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n\t.globl sable_divzero_trap\nsable_divzero_trap:\n\tcall sable_panic_divzero\n")
+	g.out.WriteString("\t.globl sable_overflow_trap\nsable_overflow_trap:\n\tcall sable_panic_overflow\n\t.globl sable_range_trap\nsable_range_trap:\n\tcall sable_panic_range\n\t.globl sable_divzero_trap\nsable_divzero_trap:\n\tcall sable_panic_divzero\n")
 	// Process entry: no libc. rt_start(argc, argv) never returns (it exits via syscall).
 	fmt.Fprintf(&g.out, "\t.globl _start\n_start:\n\txor ebp, ebp\n\tmov rdi, QWORD PTR [rsp]\n\tlea rsi, [rsp + 8]\n\tand rsp, -16\n"+
 		"\tlea rax, [rip + .Ldbgfile]\n\tmov QWORD PTR [rip + sable_rt_state + 16], rax\n\tmov QWORD PTR [rip + sable_rt_state + 32], %d\n"+
@@ -674,6 +674,9 @@ func (f *fgen) genRaw(e Expr) {
 		} else if x.Op == MINUS {
 			f.emit("neg rax")
 			f.emit("jo sable_overflow_trap")
+			if t := x.ty(); isSized(t) {
+				f.sizedCheck(t)
+			}
 		} else {
 			f.emit("xor rax, 1")
 		}
@@ -751,7 +754,41 @@ func (f *fgen) genRaw(e Expr) {
 	}
 }
 
+// sizedCheck emits the range check for the fixed-width integer type t on the value in rax (panics when it does
+// not fit): extend the low bits back to 64 bits and compare with the original.
+func (f *fgen) sizedCheck(t Type) {
+	f.sizedExtend(t, "rdx")
+	f.emit("cmp rdx, rax")
+	f.emit("jne sable_range_trap")
+}
+
+// sizedExtend writes the value of rax truncated to t's width and sign- or zero-extended into dst (shifts only:
+// the assembler has no movsx).
+func (f *fgen) sizedExtend(t Type, dst string) {
+	bits := map[string]int{"U8": 8, "I8": 8, "U16": 16, "I16": 16, "U32": 32, "I32": 32}[t.Name]
+	if dst != "rax" {
+		f.emit("mov %s, rax", dst)
+	}
+	f.emit("mov rcx, %d", 64-bits)
+	f.emit("shl %s, cl", dst)
+	if t.Name[0] == 'I' {
+		f.emit("sar %s, cl", dst)
+	} else {
+		f.emit("shr %s, cl", dst)
+	}
+}
+
 func (f *fgen) genBinary(x *Binary) {
+	f.genBinaryRaw(x)
+	if t := x.ty(); isSized(t) {
+		switch x.Op {
+		case PLUS, MINUS, STAR, SLASH, PERCENT, SHL:
+			f.sizedCheck(t)
+		}
+	}
+}
+
+func (f *fgen) genBinaryRaw(x *Binary) {
 	switch x.Op {
 	case ANDAND, OROR:
 		end := f.newLabel()
@@ -1066,6 +1103,17 @@ func (f *fgen) genBuiltin(x *Call) {
 		f.genExpr(x.Args[0])
 		f.emit("cvtsi2sd xmm0, rax")
 		f.emit("movq rax, xmm0")
+		return
+	case "to_sized":
+		f.genExpr(x.Args[0])
+		f.sizedCheck(x.ty())
+		return
+	case "to_sized_wrap":
+		f.genExpr(x.Args[0])
+		f.sizedExtend(x.ty(), "rax")
+		return
+	case "sized_to_int":
+		f.genExpr(x.Args[0])
 		return
 	case "sqrt":
 		f.genExpr(x.Args[0])
@@ -1552,7 +1600,7 @@ func (g *gen) emitReachable() {
 		}
 	}
 	// roots: process entry, the arithmetic trap stubs' targets, and main
-	for _, root := range []string{"sable_start", "sable_fn_main", "sable_panic_overflow", "sable_panic_divzero"} {
+	for _, root := range []string{"sable_start", "sable_fn_main", "sable_panic_overflow", "sable_panic_divzero", "sable_panic_range"} {
 		visit(root)
 	}
 	for _, ft := range g.funcs { // keep source order for deterministic output

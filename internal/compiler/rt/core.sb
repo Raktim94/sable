@@ -236,6 +236,10 @@ fn rt_panic_overflow() {
     rt_die(101, "integer overflow")
 }
 
+fn rt_panic_range() {
+    rt_die(101, "integer out of range for a sized integer type")
+}
+
 fn rt_panic_divzero() {
     rt_die(101, "division by zero")
 }

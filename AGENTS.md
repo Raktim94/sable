@@ -41,7 +41,7 @@ import "std/json"; json_encode(user); let u: User = json_decode(text)?   // any 
 xs[1:3]  s[:5]  xs[2:]                    // slices of arrays and strings (copies, bounds-checked)
 defer close_it(h)                          // runs when the block exits: fall-through, return, ?, break, continue; last-in first-out
 ```
-Types: `Int` (64-bit, overflow panics), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int, Bool, String, or a struct/enum/array of those, compared structurally),
+Types: `Int` (64-bit, overflow panics), `U8 U16 U32 I8 I16 I32` (range-checked; `u8(n)`, `u8_wrap(n)`, `int(x)` convert; literals adapt to the context), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int, Bool, String, or a struct/enum/array of those, compared structurally),
 `T?`, `T!`, function types, generics (`fn first<T>(xs: [T]) -> Option<T>`, inferred from arguments or the expected type).
 Printing: `println(x)` works for any value (structs, enums, arrays, maps, tuples, Option, results); `debug_string(x)` returns the text.
 Errors: `fail`, `fail_code(code, msg)`, `fail_err(e)`, `err_wrap(e, "context")`, `err_msg`, `err_code`, `err_trace`.
@@ -65,7 +65,7 @@ See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `exampl
 processes. `serve` shuts down gracefully on SIGTERM/SIGINT (stops accepting, drains, exits 0); non-server programs can poll `catch_shutdown()` / `shutting_down()`. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
 
 ## Not available yet (do not generate code that needs these)
-Sized ints (`U8`, `I32`), threads, TLS, databases, WebSockets/SSE, time zones, namespaces/`pub`, a package manager.
+`U64`, threads, TLS, databases, WebSockets/SSE, time zones, namespaces/`pub`, a package manager.
 Work around: a reverse proxy for TLS, files or an HTTP service instead of a database.
 Each gap is tracked as an issue: https://github.com/Raktim94/sable/issues
 

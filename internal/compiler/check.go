@@ -471,6 +471,8 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 		t = tyString
 	case "Float":
 		t = tyFloat
+	case "U8", "U16", "U32", "I8", "I16", "I32":
+		t = Type{Kind: TInt, Name: tr.Name}
 	case "Error":
 		t = tyError
 	default:
@@ -1107,7 +1109,45 @@ func (c *Checker) expectType(e Expr, want Type, ctx string) {
 	}
 }
 
+// retypeLit gives an Int literal (or a negated one) the sized integer type the context wants, checking that the
+// value fits: `let b: U8 = 200` is fine, `let b: U8 = 300` is E0327.
+func (c *Checker) retypeLit(e Expr, want Type) {
+	if want.Kind == TResult && want.inner().Kind != TErr {
+		want = want.inner()
+	}
+	if !isSized(want) || e.ty() != tyInt {
+		return
+	}
+	var val int64
+	switch x := e.(type) {
+	case *IntLit:
+		val = x.Val
+	case *Unary:
+		lit, ok := x.X.(*IntLit)
+		if !ok || x.Op != MINUS {
+			return
+		}
+		val = -lit.Val
+	default:
+		return
+	}
+	want.Opt = false
+	r := sizedInts[want.Name]
+	a, b := e.span()
+	if val < r.lo || val > r.hi {
+		d := c.ds.add("E0327", "type", a, b, fmt.Sprintf("the literal %d does not fit in %s (%d to %d)", val, want.Name, r.lo, r.hi))
+		d.Help = "use a smaller value, or a wider type"
+		e.setTy(tyErr)
+		return
+	}
+	e.setTy(want)
+	if u, ok := e.(*Unary); ok {
+		u.X.setTy(want)
+	}
+}
+
 func (c *Checker) expectAssignable(e Expr, want Type, ctx string) {
+	c.retypeLit(e, want.nonOpt())
 	if !assignable(want, e.ty()) {
 		c.mismatch(e, want, ctx)
 		return
@@ -1201,6 +1241,8 @@ func (c *Checker) checkExpr(e Expr) {
 		c.checkExpr(x.X)
 		if x.Op == MINUS && x.X.ty().Kind == TFloat {
 			x.T = tyFloat
+		} else if x.Op == MINUS && isSized(x.X.ty()) {
+			x.T = x.X.ty()
 		} else if x.Op == MINUS {
 			x.T = tyInt
 			c.expectType(x.X, tyInt, "for unary `-`")
@@ -1371,6 +1413,10 @@ func (c *Checker) checkBinary(x *Binary) {
 		c.checkCoalesce(x)
 		return
 	}
+	if (isSized(lt) || isSized(rt)) && !bad {
+		c.checkSizedBinary(x)
+		return
+	}
 	if (lt.Kind == TFloat || rt.Kind == TFloat) && !bad {
 		switch x.Op {
 		case PLUS, MINUS, STAR, SLASH:
@@ -1520,6 +1566,13 @@ func (c *Checker) checkMethodCall(x *CallValue, fe *FieldExpr) bool {
 }
 
 func (c *Checker) checkCall(x *Call) {
+	if fn := c.funcs[x.Name]; fn != nil && len(fn.TypeParams) == 0 && len(fn.Params) == len(x.Args) && c.lookup(x.Name) == nil {
+		for i, a := range x.Args { // array literals take their element type from the parameter: `f([1, 2])` for `[U8]`
+			if _, ok := a.(*ArrayLit); ok {
+				c.preLambda(a, fn.Params[i].Ty)
+			}
+		}
+	}
 	for _, a := range x.Args {
 		if _, open := isOpenLambda(a); open {
 			continue // checked once the callee's parameter types are known
@@ -1597,6 +1650,9 @@ func (c *Checker) checkCallInner(x *Call) {
 		for i := range v.Fields {
 			c.expectAssignable(x.Args[i], v.Tys[i], fmt.Sprintf("for field %d of `%s`", i+1, v.Name))
 		}
+		return
+	}
+	if c.checkSizedConversion(x) {
 		return
 	}
 	if b, ok := builtins[x.Name]; ok {
@@ -2247,6 +2303,7 @@ func (c *Checker) checkArrayLit(x *ArrayLit) {
 		et := x.Want.elem()
 		ok := et.Kind != TErr
 		for _, e := range x.Elems {
+			c.retypeLit(e, et)
 			if e.ty().Kind != TErr && !assignable(et, e.ty()) {
 				ok = false
 			}
@@ -3123,6 +3180,93 @@ func (c *Checker) hashable(t Type, seen map[string]bool) bool {
 					}
 				}
 			}
+		}
+		return true
+	}
+	return false
+}
+
+// checkSizedBinary checks an operator with a fixed-width integer operand: both sides must have the same type
+// (an Int literal takes the other side's type; a shift count is a plain Int), the result keeps that type, and
+// the generated code range-checks it.
+func (c *Checker) checkSizedBinary(x *Binary) {
+	lt, rt := x.L.ty(), x.R.ty()
+	shift := x.Op == SHL || x.Op == SHR
+	if isSized(lt) && !shift {
+		c.retypeLit(x.R, lt)
+	}
+	if isSized(rt) && !shift {
+		c.retypeLit(x.L, rt)
+	}
+	lt, rt = x.L.ty(), x.R.ty()
+	if lt.Kind == TErr || rt.Kind == TErr {
+		x.T = tyErr
+		return
+	}
+	switch x.Op {
+	case PLUS, MINUS, STAR, SLASH, PERCENT, AMP, PIPE, CARET:
+		x.T = lt
+		if !isSized(lt) {
+			x.T = rt
+		}
+		c.expectType(x.R, x.T, "for arithmetic on "+x.T.String())
+		c.expectType(x.L, x.T, "for arithmetic on "+x.T.String())
+	case SHL, SHR:
+		x.T = lt
+		if !isSized(lt) {
+			c.expectType(x.R, tyInt, "as a shift count (an Int)")
+			x.T = tyErr
+			return
+		}
+		c.expectType(x.R, tyInt, "as a shift count (an Int)")
+	case LT, LE, GT, GE, EQ, NE:
+		x.T = tyBool
+		if lt != rt {
+			a, b := x.span()
+			d := c.ds.add("E0210", "type", a, b, fmt.Sprintf("cannot compare %s with %s", lt, rt))
+			d.Expected, d.Actual = lt.String(), rt.String()
+			d.Help = "convert one side explicitly, e.g. `int(x)` or `u8(n)`"
+		}
+	default:
+		x.T = tyErr
+		a, b := x.span()
+		c.ds.add("E0210", "type", a, b, fmt.Sprintf("this operator is not defined for %s", lt))
+	}
+}
+
+// checkSizedConversion handles the conversion functions of the fixed-width integers: `u8(n)` (n an Int; panics when
+// it does not fit), `u8_wrap(n)` (keeps the low 8 bits), and `int(x)` / `float(x)` on a sized value.
+func (c *Checker) checkSizedConversion(x *Call) bool {
+	name, wrap := x.Name, false
+	if strings.HasSuffix(name, "_wrap") {
+		name, wrap = strings.TrimSuffix(name, "_wrap"), true
+	}
+	ty := strings.ToUpper(name)
+	if _, ok := sizedInts[ty]; ok && c.funcs[x.Name] == nil && c.lookup(x.Name) == nil {
+		if len(x.Args) != 1 {
+			c.ds.add("E0231", "type", x.Start, x.End, fmt.Sprintf("`%s` takes 1 argument, found %d", x.Name, len(x.Args)))
+			return true
+		}
+		x.T = Type{Kind: TInt, Name: ty}
+		x.Builtin = "to_sized"
+		if wrap {
+			x.Builtin = "to_sized_wrap"
+		}
+		if at := x.Args[0].ty(); isSized(at) {
+			// converting between sized types goes through Int explicitly
+			a, b := x.Args[0].span()
+			d := c.ds.add("E0210", "type", a, b, fmt.Sprintf("`%s` converts an Int, found %s", x.Name, at))
+			d.Help = fmt.Sprintf("write `%s(int(x))`", x.Name)
+			return true
+		}
+		c.expectType(x.Args[0], tyInt, "in call to `"+x.Name+"`")
+		return true
+	}
+	if (x.Name == "int" || x.Name == "float") && len(x.Args) == 1 && c.funcs[x.Name] == nil && isSized(x.Args[0].ty()) {
+		if x.Name == "int" {
+			x.Builtin, x.T = "sized_to_int", tyInt
+		} else {
+			x.Builtin, x.T = "float", tyFloat
 		}
 		return true
 	}

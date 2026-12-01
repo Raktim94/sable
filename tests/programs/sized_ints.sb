@@ -1,0 +1,74 @@
+// Sized integers: U8 U16 U32 I8 I16 I32. Literals take the context's type, arithmetic is range-checked,
+// conversions are explicit (u8(n) panics when it does not fit, u8_wrap(n) keeps the low bits, int(x) widens).
+import "std/json"
+
+struct Pixel { r: U8, g: U8, b: U8 }
+
+fn lum(p: Pixel) -> Int = (int(p.r) * 3 + int(p.g) * 6 + int(p.b)) / 10
+
+fn checksum(data: [U8]) -> U32 {
+    var s: U32 = 7
+    for b in data {
+        s = u32_wrap(int(s) * 31 + int(b))
+    }
+    s
+}
+
+fn fnv32(s: String) -> U32 {
+    var h: U32 = 2166136261
+    for i in 0..len(s) {
+        h = u32_wrap((int(h) ^ char_at(s, i)) * 16777619)
+    }
+    h
+}
+
+fn first<T>(xs: [T]) -> T = xs[0]
+
+fn mask(x: U16, bits: Int) -> U16 = x & 255 | (x >> bits)
+
+fn main() -> Unit! {
+    let a: U8 = 200
+    let b: U8 = 55
+    println(a + b)
+    println(a > b)
+    println(a == 200)
+    println(a - b)
+    println(a / 3)
+    println(a % 7)
+    println(a & 15)
+    println(a ^ 255)
+    let p = Pixel { r: 255, g: 128, b: 0 }
+    println(lum(p))
+    println(p)
+    println(checksum([1, 2, 3, 250]))
+    println(fnv32("hello"))
+    let big: I32 = -2147483648
+    println(big)
+    println(int(big) - 1)
+    println(u8(int(a) + 1 - 1))
+    println(u8_wrap(300))
+    println(i8_wrap(200))
+    println(u16_wrap(-1))
+    println(i16_wrap(40000))
+    println(u32_wrap(-1))
+    println(i32_wrap(2147483648))
+    println(float(a) / 2.0)
+    println(first([a, b]))
+    println(mask(0x1234, 8))
+    println("${a} and ${big}")
+    var counts: {U8: Int} = {}
+    counts[a] = 1
+    counts[b] = 2
+    println(counts[200] + counts[55])
+    var acc: U8 = 0
+    for i in 0..10 { acc += 25 }
+    println(acc)
+
+    // JSON
+    let text = json_encode(p)
+    println(text)
+    let back: Pixel = json_decode(text)?
+    println(back)
+    let over: Pixel! = json_decode("{\"r\": 300, \"g\": 0, \"b\": 0}")
+    if let v = over { println("?") } else e { println(err_msg(e)) }
+}

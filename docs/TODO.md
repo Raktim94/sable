@@ -12,7 +12,7 @@
 - [ ] A3 modules: `import "path.sb"` with per-file diagnostics
 - [ ] A4 visibility (`pub`) and namespaced names
 - [x] A5 float type (`Float`, 64-bit IEEE, no implicit conversions)
-- [ ] A6 sized ints (`U8 I32 U64`), explicit conversions
+- [x] A6 sized ints `U8 U16 U32 I8 I16 I32` with explicit conversions (`U64` still missing: needs unsigned compare/divide)
 - [x] A7 maps `{K: V}` (Int/String keys; sets: std/set)
 - [x] A8 generics for functions, structs, enums (monomorphisation, inference, instance limit)
 - [x] A9 traits/interfaces + impl blocks, methods `x.f()`

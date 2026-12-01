@@ -1,0 +1,5 @@
+fn need(n: Int) -> Int = n
+fn main() {
+    let a: U8 = 1
+    println(need(a)) // expect-error: E0210
+}

@@ -1,0 +1,5 @@
+fn main() {
+    let a: U8 = 1
+    let b = u16(a) // expect-error: E0210
+    println(b)
+}

@@ -56,6 +56,7 @@ No automatic fix is emitted yet (`help` is advice, not a patch). Warnings (codes
 | E0322 | type | a type argument does not implement a trait required by a generic bound |
 | E0323 | type | slice `x[a:b]` on something that is not an array or String |
 | E0324 | type | `a ?? b` where `a` is not optional |
+| E0327 | type | an integer literal does not fit the sized integer type it is used as |
 | E0326 | type | malformed `impl` for a generic type (needs `impl<T> ... for Box<T>`) |
 | E0325 | type | `dyn Trait` with no implementing type, or a method that mentions `Self` |
 | W0001 | name (warning) | unused `let`/`var` variable; non-fatal, silence by renaming it `_name` |

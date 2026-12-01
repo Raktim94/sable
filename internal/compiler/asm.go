@@ -377,11 +377,13 @@ func (a *assembler) instr(mn string, ops []operand) {
 			}
 			a.emitRM(true, []byte{0xF7}, digit, ops[0], false, 0)
 		}
-	case "shl", "sar":
+	case "shl", "sar", "shr":
 		if need(2) && ops[1].kind == 'r' && ops[1].reg.size == 1 && ops[1].reg.num == 1 {
 			digit := 4
 			if mn == "sar" {
 				digit = 7
+			} else if mn == "shr" {
+				digit = 5
 			}
 			a.emitRM(true, []byte{0xD3}, digit, ops[0], false, 0)
 		} else {

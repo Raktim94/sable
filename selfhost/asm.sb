@@ -541,9 +541,9 @@ fn instr(a: Asm, mn: String, ops: [Operand]) {
                 emit_rm(a, true, [247], if mn == "idiv" { 7 } else { 3 }, ops[0], 0)
             }
         }
-        "shl" | "sar" => {
+        "shl" | "sar" | "shr" => {
             if need(a, mn, ops, 2) && ops[1].kind == 114 && ops[1].rsize == 1 && ops[1].rnum == 1 {
-                emit_rm(a, true, [211], if mn == "sar" { 7 } else { 4 }, ops[0], 0)
+                emit_rm(a, true, [211], if mn == "sar" { 7 } else if mn == "shr" { 5 } else { 4 }, ops[0], 0)
             } else {
                 fail_at(a, "${mn} only supports a CL count")
             }

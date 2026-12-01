@@ -301,6 +301,8 @@ control characters in strings, bad escapes, leading zeros, and input over 1 MiB.
     fn json_kind(j: Json) -> String
     fn json_is_null(j: Json) -> Bool
     fn json_as_int(j: Json) -> Int!
+    fn json_as_int_range(j: Json, name: String, lo: Int, hi: Int) -> Int!
+        json_as_int_range decodes an integer that must lie in lo..hi (the range of the sized type `name`).
     fn json_as_float(j: Json) -> Float!
     fn json_as_bool(j: Json) -> Bool!
     fn json_as_str(j: Json) -> String!

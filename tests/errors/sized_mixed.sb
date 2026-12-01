@@ -1,0 +1,5 @@
+fn main() {
+    let a: U8 = 1
+    let n = 5
+    println(a + n) // expect-error: E0210
+}
