@@ -1,0 +1,39 @@
+// std/static: files, MIME types, ETag/304, ranges, index.html, traversal rejection, fall-through to routes.
+import "std/web"
+import "std/static"
+
+fn show(h: fn(Request) -> Response, raw: String) {
+    let r = h(req_parse(raw))
+    println("${r.status} [${r.body}] type=${get_or(r.headers, "Content-Type", "-")} range=${get_or(r.headers, "Content-Range", "-")} cache=${get_or(r.headers, "Cache-Control", "-")}")
+}
+
+fn main() -> Unit! {
+    let root = "/tmp/sable_static_test"
+    mkdir_p(root + "/sub")?
+    write_file(root + "/a.txt", "hello world")?
+    write_file(root + "/app.css", "body{}")?
+    write_file(root + "/sub/index.html", "<p>hi</p>")?
+    let app = router_new()
+    route_get(app, "/api", fn(r: Request) -> Response = resp_text(200, "api"))
+    let h = with_middleware(router_handler(app), [mw_static(root, "/static/", 60)])
+    show(h, "GET /static/a.txt HTTP/1.1\r\nHost: x\r\n\r\n")
+    show(h, "GET /static/app.css HTTP/1.1\r\nHost: x\r\n\r\n")
+    show(h, "GET /static/sub/ HTTP/1.1\r\nHost: x\r\n\r\n")
+    show(h, "GET /static/sub HTTP/1.1\r\nHost: x\r\n\r\n")
+    show(h, "GET /static/missing.js HTTP/1.1\r\nHost: x\r\n\r\n")
+    show(h, "GET /static/../etc/passwd HTTP/1.1\r\nHost: x\r\n\r\n")
+    show(h, "GET /static/%2e%2e/x HTTP/1.1\r\nHost: x\r\n\r\n")
+    show(h, "GET /api HTTP/1.1\r\nHost: x\r\n\r\n")
+    show(h, "GET /static/a.txt HTTP/1.1\r\nHost: x\r\nRange: bytes=0-4\r\n\r\n")
+    show(h, "GET /static/a.txt HTTP/1.1\r\nHost: x\r\nRange: bytes=-5\r\n\r\n")
+    show(h, "GET /static/a.txt HTTP/1.1\r\nHost: x\r\nRange: bytes=6-\r\n\r\n")
+    show(h, "GET /static/a.txt HTTP/1.1\r\nHost: x\r\nRange: bytes=50-\r\n\r\n")
+    let first = h(req_parse("GET /static/a.txt HTTP/1.1\r\nHost: x\r\n\r\n"))
+    let tag = get_or(first.headers, "ETag", "")
+    println(len(tag) > 10)
+    show(h, "GET /static/a.txt HTTP/1.1\r\nHost: x\r\nIf-None-Match: " + tag + "\r\n\r\n")
+    show(h, "GET /static/a.txt HTTP/1.1\r\nHost: x\r\nIf-None-Match: \"other\"\r\n\r\n")
+    remove_file(root + "/a.txt")?
+    remove_file(root + "/app.css")?
+    remove_file(root + "/sub/index.html")?
+}

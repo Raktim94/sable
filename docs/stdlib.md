@@ -539,6 +539,34 @@ Elements must be valid map keys. set_items returns the elements in insertion ord
         set_diff returns the elements of a that are not in b.
     fn set_is_subset<T>(a: Set<T>, b: Set<T>) -> Bool
 
+## std/static
+
+std/static: serve files from a directory as a std/web middleware: MIME types, ETag with If-None-Match (304),
+single byte ranges (206 / 416), Cache-Control, index.html for directories. Requests it cannot answer fall through
+to the next handler, so API routes and files can share one server.
+
+  import "std/web"
+  import "std/static"
+  let h = with_middleware(router_handler(app), [mw_static("public", "/static/", 3600)])
+
+Only GET requests are answered (HEAD falls through). Paths with `..`, backslashes or NUL bytes are never served.
+Files are read whole into memory per request; this is meant for small assets behind a CDN or proxy cache, not for
+multi-gigabyte downloads.
+
+    fn mime_type(path: String) -> String
+    fn last_index_of_dot(path: String) -> Int
+    fn etag_of(body: String) -> String
+        etag_of is a strong validator: two independent 31-bit polynomial hashes of the bytes plus the length, in hex.
+    fn hex_of(v: Int) -> String
+    fn parse_range(h: String, size: Int) -> [Int]
+        parse_range reads `bytes=a-b`, `bytes=a-` or `bytes=-n` against a body of `size` bytes and returns [first, last]
+        (inclusive), or an empty array when the header is absent, malformed or asks for several ranges (served whole).
+        An unsatisfiable range returns [-1, -1].
+    fn static_file(root: String, rel: String) -> String
+    fn mw_static(root: String, prefix: String, max_age_seconds: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Response
+        mw_static serves files under `root` for request paths that start with `prefix` (e.g. "/static/"),
+        with `Cache-Control: public, max-age=<max_age_seconds>`.
+
 ## std/str
 
 std/str: everyday string helpers, written in Sable. Strings are immutable byte sequences (UTF-8 passes through

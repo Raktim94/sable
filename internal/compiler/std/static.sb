@@ -1,0 +1,179 @@
+// std/static: serve files from a directory as a std/web middleware: MIME types, ETag with If-None-Match (304),
+// single byte ranges (206 / 416), Cache-Control, index.html for directories. Requests it cannot answer fall through
+// to the next handler, so API routes and files can share one server.
+//
+//   import "std/web"
+//   import "std/static"
+//   let h = with_middleware(router_handler(app), [mw_static("public", "/static/", 3600)])
+//
+// Only GET requests are answered (HEAD falls through). Paths with `..`, backslashes or NUL bytes are never served.
+// Files are read whole into memory per request; this is meant for small assets behind a CDN or proxy cache, not for
+// multi-gigabyte downloads.
+import "std/web"
+
+fn mime_type(path: String) -> String {
+    let dot = last_index_of_dot(path)
+    if dot < 0 {
+        return "application/octet-stream"
+    }
+    let ext = to_lower(substr(path, dot + 1, len(path) - dot - 1))
+    if ext == "html" || ext == "htm" { return "text/html; charset=utf-8" }
+    if ext == "css" { return "text/css; charset=utf-8" }
+    if ext == "js" || ext == "mjs" { return "text/javascript; charset=utf-8" }
+    if ext == "json" || ext == "map" { return "application/json" }
+    if ext == "txt" { return "text/plain; charset=utf-8" }
+    if ext == "xml" { return "application/xml" }
+    if ext == "svg" { return "image/svg+xml" }
+    if ext == "png" { return "image/png" }
+    if ext == "jpg" || ext == "jpeg" { return "image/jpeg" }
+    if ext == "gif" { return "image/gif" }
+    if ext == "webp" { return "image/webp" }
+    if ext == "ico" { return "image/x-icon" }
+    if ext == "woff2" { return "font/woff2" }
+    if ext == "woff" { return "font/woff" }
+    if ext == "pdf" { return "application/pdf" }
+    if ext == "wasm" { return "application/wasm" }
+    if ext == "mp4" { return "video/mp4" }
+    if ext == "mp3" { return "audio/mpeg" }
+    "application/octet-stream"
+}
+
+fn last_index_of_dot(path: String) -> Int {
+    var i = len(path) - 1
+    while i >= 0 {
+        let c = char_at(path, i)
+        if c == '.' {
+            return i
+        }
+        if c == '/' {
+            return -1
+        }
+        i -= 1
+    }
+    -1
+}
+
+// etag_of is a strong validator: two independent 31-bit polynomial hashes of the bytes plus the length, in hex.
+fn etag_of(body: String) -> String {
+    var h1 = 7
+    var h2 = 13
+    var i = 0
+    let n = len(body)
+    while i < n {
+        let c = char_at(body, i)
+        h1 = (h1 * 131 + c + 1) % 2147483629
+        h2 = (h2 * 257 + c + 7) % 2147483587
+        i += 1
+    }
+    "\"" + hex_of(h1) + hex_of(h2) + "-" + str(n) + "\""
+}
+
+fn hex_of(v: Int) -> String {
+    let out: [Int] = []
+    var k = 28
+    while k >= 0 {
+        let d = (v >> k) & 15
+        out.push(d + 48 + 39 * (d / 10))
+        k -= 4
+    }
+    string_from_bytes(out)
+}
+
+// parse_range reads `bytes=a-b`, `bytes=a-` or `bytes=-n` against a body of `size` bytes and returns [first, last]
+// (inclusive), or an empty array when the header is absent, malformed or asks for several ranges (served whole).
+// An unsatisfiable range returns [-1, -1].
+fn parse_range(h: String, size: Int) -> [Int] {
+    if !starts_with(h, "bytes=") || index_of(h, ",") >= 0 {
+        return []
+    }
+    let spec = substr(h, 6, len(h) - 6)
+    let dash = index_of(spec, "-")
+    if dash < 0 {
+        return []
+    }
+    let a = substr(spec, 0, dash)
+    let b = substr(spec, dash + 1, len(spec) - dash - 1)
+    if len(a) == 0 {
+        if !is_int(b) {
+            return []
+        }
+        let n = parse_int(b)
+        if n <= 0 {
+            return [-1, -1]
+        }
+        var first = size - n
+        if first < 0 {
+            first = 0
+        }
+        return [first, size - 1]
+    }
+    if !is_int(a) || (len(b) > 0 && !is_int(b)) {
+        return []
+    }
+    let first = parse_int(a)
+    var last = size - 1
+    if len(b) > 0 {
+        last = parse_int(b)
+        if last > size - 1 {
+            last = size - 1
+        }
+    }
+    if first < 0 || first >= size || last < first {
+        return [-1, -1]
+    }
+    [first, last]
+}
+
+fn static_file(root: String, rel: String) -> String {
+    var p = rel
+    if len(p) == 0 || p[len(p) - 1:] == "/" {
+        p = p + "index.html"
+    }
+    if !file_exists(root + "/" + p) {
+        return ""
+    }
+    var full = root + "/" + p
+    if len(read_file(full)) == 0 && file_exists(full + "/index.html") { // a directory named without its slash
+        full = full + "/index.html"
+    }
+    full
+}
+
+// mw_static serves files under `root` for request paths that start with `prefix` (e.g. "/static/"),
+// with `Cache-Control: public, max-age=<max_age_seconds>`.
+fn mw_static(root: String, prefix: String, max_age_seconds: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(next: fn(Request) -> Response) -> fn(Request) -> Response {
+        fn(req: Request) -> Response {
+            if req.method != "GET" || !starts_with(req.path, prefix) {
+                return next(req)
+            }
+            let rel = url_decode(substr(req.path, len(prefix), len(req.path) - len(prefix)))
+            if len(rel) > 0 && !safe_rel_path(rel) {
+                return resp_text(400, "bad path\n")
+            }
+            let full = static_file(root, rel)
+            if len(full) == 0 {
+                return next(req)
+            }
+            let body = read_file(full)
+            let tag = etag_of(body)
+            let inm = req_header(req, "if-none-match")
+            var base = resp_new(200, mime_type(full), body)
+            base = resp_header(base, "ETag", tag)
+            base = resp_header(base, "Accept-Ranges", "bytes")
+            base = resp_header(base, "Cache-Control", "public, max-age=" + str(max_age_seconds))
+            if len(inm) > 0 && (inm == tag || inm == "*") {
+                return Response { status: 304, headers: base.headers, body: "" }
+            }
+            let range = parse_range(req_header(req, "range"), len(body))
+            if len(range) == 2 {
+                if range[0] < 0 {
+                    return resp_header(resp_text(416, ""), "Content-Range", "bytes */" + str(len(body)))
+                }
+                let part = Response { status: 206, headers: base.headers, body: body[range[0]:range[1] + 1] }
+                return resp_header(part, "Content-Range", "bytes " + str(range[0]) + "-" + str(range[1]) + "/" + str(len(body)))
+            }
+            base
+        }
+    }
+}

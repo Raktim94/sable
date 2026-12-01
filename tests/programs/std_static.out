@@ -1,0 +1,18 @@
+200 [hello world] type=text/plain; charset=utf-8 range=- cache=public, max-age=60
+200 [body{}] type=text/css; charset=utf-8 range=- cache=public, max-age=60
+200 [<p>hi</p>] type=text/html; charset=utf-8 range=- cache=public, max-age=60
+200 [<p>hi</p>] type=text/html; charset=utf-8 range=- cache=public, max-age=60
+404 [not found
+] type=text/plain; charset=utf-8 range=- cache=-
+400 [bad path
+] type=text/plain; charset=utf-8 range=- cache=-
+400 [bad path
+] type=text/plain; charset=utf-8 range=- cache=-
+200 [api] type=text/plain; charset=utf-8 range=- cache=-
+206 [hello] type=text/plain; charset=utf-8 range=bytes 0-4/11 cache=public, max-age=60
+206 [world] type=text/plain; charset=utf-8 range=bytes 6-10/11 cache=public, max-age=60
+206 [world] type=text/plain; charset=utf-8 range=bytes 6-10/11 cache=public, max-age=60
+416 [] type=text/plain; charset=utf-8 range=bytes */11 cache=-
+true
+304 [] type=text/plain; charset=utf-8 range=- cache=public, max-age=60
+200 [hello world] type=text/plain; charset=utf-8 range=- cache=public, max-age=60

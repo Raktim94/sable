@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+`std/static`: `mw_static(root, prefix, max_age)` middleware serving files with MIME types, ETag and If-None-Match (304), single byte ranges (206/416), Cache-Control and index.html; unsafe paths are 400 and misses fall through to the routes. Part of #21 (gzip waits for #27).
 `std/web`: typed `Request` / `Response`, a route table (`router_new`, `route_get/post/put/delete`, `router_handler`: 404, 405, params, `/*`), `web_serve`, and middleware (`with_middleware`, `mw_security_headers`, `mw_request_id`, `mw_log`, `mw_body_limit`, `mw_rate_limit`, `mw_cors`, `mw_csrf`, `mw_bearer`). Closes #23 and #37.
 `sable check --json` diagnostics can carry `fixes`: machine-applicable edits (`{title, edits: [{start, end, text}]}`, byte offsets) for E0220 (`let` to `var`) and W0001 (rename to `_name`); a test applies them and rechecks. Closes #33 together with `sable explain`.
 `sable explain Exxxx` prints a long-form explanation with a failing and a fixed example for the common codes (docs/explain.md; the test suite compiles every example). Part of #33.
