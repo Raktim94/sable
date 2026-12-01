@@ -15,7 +15,7 @@
 - [ ] A6 sized ints (`U8 I32 U64`), explicit conversions
 - [x] A7 maps `{K: V}` (Int/String keys; sets: std/set)
 - [x] A8 generics for functions, structs, enums (monomorphisation, inference, instance limit)
-- [ ] A9 traits/interfaces + impl blocks, methods `x.f()`
+- [x] A9 traits/interfaces + impl blocks, methods `x.f()`
 - [x] A10a function values (named functions, indirect calls)
 - [x] A10 closures that capture `let` variables by value
 - [x] A10b closures capturing `var` by reference (heap cells)

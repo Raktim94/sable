@@ -166,9 +166,10 @@ type Param struct {
 }
 
 type FuncDecl struct {
-	Sym        string   // assembler symbol suffix for generic instances
-	File       string   // defining source file (for diagnostics)
-	TypeParams []string // generic type parameters: fn f<T, U>
+	Sym        string              // assembler symbol suffix for generic instances
+	File       string              // defining source file (for diagnostics)
+	TypeParams []string            // generic type parameters: fn f<T, U>
+	Bounds     map[string][]string // trait bounds per type parameter: fn f<T: Show + Eq>
 	Name       string
 	Params     []*Param
 	Ret        *TypeRef
@@ -206,6 +207,31 @@ type File struct {
 	Enums   []*EnumDecl
 	Structs []*StructDecl
 	Funcs   []*FuncDecl
+	Traits  []*TraitDecl
+	Impls   []*ImplDecl
+}
+
+// TraitDecl is `trait Name { fn m(self) -> T  fn d(self) -> T { default body } }`.
+// Traits are checked statically: an `impl` adds methods named Type__m that
+// `x.m()` resolves to, and a bound `<T: Name>` is checked when a generic is instantiated.
+type TraitDecl struct {
+	Name       string
+	Methods    []*FuncDecl // Body == nil for a required method
+	File       string
+	Start, End Pos
+	NameStart  Pos
+	NameEnd    Pos
+}
+
+// ImplDecl is `impl Trait for Type { ... }` or, with Trait == "", `impl Type { ... }`.
+type ImplDecl struct {
+	Trait      string
+	Type       string
+	Methods    []*FuncDecl
+	File       string
+	Start, End Pos
+	TypeStart  Pos
+	TypeEnd    Pos
 }
 
 // Variant is one case of an enum. Heap layout: field 0 = tag, then payload.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+Traits with static dispatch: `trait`, `impl Trait for Type`, inherent `impl Type`, default methods, `self`, associated functions (`Type.f()`), `impl` on Int/Float/Bool/String, generic bounds `<T: A + B>` checked at instantiation (E0320-E0322). No trait objects or generic impl targets yet; part of #8.
 `std/fmt`: `format("%5d|%-6s|%08.2f|%x|%q|%v", ...)`, printf-style with `%d %s %v %f %x %X %b %o %q %%`, flags `-0+ `, width and precision. The format string is a literal parsed at compile time, so a wrong verb or value count is error E0319. Float printing and `fmt_float` were already done; closes #13.
 Match guards and qualified variants: `Circle(r) if r > 10 =>`, `_ if n < 0 =>`, `Shape.Circle(r)`; guarded arms do not count toward exhaustiveness. Nested patterns: `Painted(Red, Circle(0))`, `Some(Some(x))`, literals inside variant patterns, with exhaustiveness checked across the nesting; closes #10.
 `defer call(...)`: deterministic cleanup. The call runs when the enclosing block exits on every path (fall-through, `return`, `?`, `break`, `continue`), last-in first-out; the deferred call must return nothing (E0318); closes #12.

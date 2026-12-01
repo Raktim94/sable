@@ -103,13 +103,25 @@ func DumpAST(src string) (string, bool) {
 		items = append(items, item{e.Start.Off, n})
 	}
 	for _, fn := range f.Funcs {
-		n := dn("Fn", fn.Name, d.tparams(fn.TypeParams))
-		ps := dn("Params", "")
-		for _, p := range fn.Params {
-			ps.kids = append(ps.kids, dn("Param", p.Name, d.typ(&p.Type)))
+		items = append(items, item{fn.Start.Off, d.fn(fn)})
+	}
+	for _, t := range f.Traits {
+		n := dn("Trait", t.Name)
+		for _, m := range t.Methods {
+			n.kids = append(n.kids, d.fn(m))
 		}
-		n.kids = append(n.kids, ps, d.optType(fn.Ret), d.block(fn.Body))
-		items = append(items, item{fn.Start.Off, n})
+		items = append(items, item{t.Start.Off, n})
+	}
+	for _, im := range f.Impls {
+		name := im.Type
+		if im.Trait != "" {
+			name = im.Trait + " for " + im.Type
+		}
+		n := dn("Impl", name)
+		for _, m := range im.Methods {
+			n.kids = append(n.kids, d.fn(m))
+		}
+		items = append(items, item{im.Start.Off, n})
 	}
 	for i := 1; i < len(items); i++ { // insertion sort by source offset
 		for j := i; j > 0 && items[j].off < items[j-1].off; j-- {
@@ -126,11 +138,31 @@ func DumpAST(src string) (string, bool) {
 	return b.String(), true
 }
 
-func (d *astDumper) tparams(names []string) *dnode {
+func (d *astDumper) tparams(names []string) *dnode { return d.tparamsB(names, nil) }
+
+func (d *astDumper) tparamsB(names []string, bounds map[string][]string) *dnode {
 	n := dn("TPs", "")
 	for _, s := range names {
-		n.kids = append(n.kids, dn("TP", s))
+		tp := dn("TP", s)
+		for _, b := range bounds[s] {
+			tp.kids = append(tp.kids, dn("Bound", b))
+		}
+		n.kids = append(n.kids, tp)
 	}
+	return n
+}
+
+func (d *astDumper) fn(fn *FuncDecl) *dnode {
+	n := dn("Fn", fn.Name, d.tparamsB(fn.TypeParams, fn.Bounds))
+	ps := dn("Params", "")
+	for _, p := range fn.Params {
+		ps.kids = append(ps.kids, dn("Param", p.Name, d.typ(&p.Type)))
+	}
+	body := dnone()
+	if fn.Body != nil {
+		body = d.block(fn.Body)
+	}
+	n.kids = append(n.kids, ps, d.optType(fn.Ret), body)
 	return n
 }
 

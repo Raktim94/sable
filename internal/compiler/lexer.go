@@ -76,6 +76,8 @@ const (
 	RBRACKET
 	KW_MATCH
 	KW_DEFER
+	KW_TRAIT
+	KW_IMPL
 	FATARROW
 )
 
@@ -83,7 +85,7 @@ var keywords = map[string]TokKind{
 	"fn": KW_FN, "let": KW_LET, "var": KW_VAR, "if": KW_IF, "else": KW_ELSE,
 	"while": KW_WHILE, "return": KW_RETURN, "struct": KW_STRUCT,
 	"true": KW_TRUE, "false": KW_FALSE, "none": KW_NONE,
-	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "const": KW_CONST, "import": KW_IMPORT, "for": KW_FOR, "in": KW_IN, "match": KW_MATCH, "defer": KW_DEFER,
+	"break": KW_BREAK, "continue": KW_CONTINUE, "enum": KW_ENUM, "const": KW_CONST, "import": KW_IMPORT, "for": KW_FOR, "in": KW_IN, "match": KW_MATCH, "defer": KW_DEFER, "trait": KW_TRAIT, "impl": KW_IMPL,
 }
 
 // InterpPart is a piece of an interpolated string "text ${expr} text".

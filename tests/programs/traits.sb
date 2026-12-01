@@ -1,0 +1,74 @@
+// traits: static dispatch through `impl`, default methods, generic bounds, impls for builtin types.
+trait Shape {
+    fn area(self) -> Int
+    fn name(self) -> String
+    fn describe(self) -> String { "${self.name()} with area ${self.area()}" }
+}
+
+struct Circle { r: Int }
+struct Rect { w: Int, h: Int }
+enum Poly { Tri(Int, Int), Quad(Int) }
+
+impl Shape for Circle {
+    fn area(self) -> Int { 3 * self.r * self.r }
+    fn name(self) -> String { "circle" }
+}
+
+impl Shape for Rect {
+    fn area(self) -> Int { self.w * self.h }
+    fn name(self) -> String { "rect" }
+    fn describe(self) -> String { "a ${self.w}x${self.h} rect" }
+}
+
+impl Shape for Poly {
+    fn area(self) -> Int {
+        match self {
+            Tri(b, h) => b * h / 2
+            Quad(s) => s * s
+        }
+    }
+    fn name(self) -> String { "poly" }
+}
+
+trait Show { fn show(self) -> String }
+impl Show for Int { fn show(self) -> String { "int:${self}" } }
+impl Show for String { fn show(self) -> String { "str:${self}" } }
+impl Show for Circle { fn show(self) -> String { "Circle(${self.r})" } }
+
+// inherent methods
+impl Rect {
+    fn grow(self, by: Int) -> Rect { Rect { w: self.w + by, h: self.h + by } }
+    fn square(side: Int) -> Rect { Rect { w: side, h: side } }
+}
+
+fn total_area<T: Shape>(xs: [T]) -> Int {
+    var sum = 0
+    for x in xs {
+        sum += x.area()
+    }
+    sum
+}
+
+fn show_all<T: Show>(xs: [T]) -> [String] {
+    var out: [String] = []
+    for x in xs {
+        out.push(x.show())
+    }
+    out
+}
+
+fn banner<T: Shape + Show>(x: T) -> String = "${x.show()} / ${x.describe()}"
+
+fn main() {
+    println(Circle { r: 2 }.describe())
+    println(Rect { w: 3, h: 4 }.describe())
+    println(Tri(4, 5).describe())
+    println(total_area([Circle { r: 1 }, Circle { r: 2 }]))
+    println(total_area([Rect { w: 2, h: 3 }]))
+    println(show_all([1, 2]))
+    println(show_all(["a"]))
+    println(banner(Circle { r: 3 }))
+    println(Rect { w: 1, h: 2 }.grow(1).area())
+    println(Rect.square(5).area())
+    println(5.show())
+}

@@ -181,7 +181,9 @@ func (c *Checker) warnUnused() {
 }
 
 type Checker struct {
-	lets         []letInfo // every `let`/`var` binding, for the unused-variable warning
+	traits       map[string]*TraitDecl
+	impls        map[string]map[string]bool // type name -> traits it implements
+	lets         []letInfo                  // every `let`/`var` binding, for the unused-variable warning
 	file         *File
 	genFuncs     map[string]*FuncDecl
 	genStructs   map[string]*StructDecl
@@ -221,6 +223,7 @@ func Check(f *File, ds *Diagnostics) {
 	c.file = f
 	c.genFuncs, c.genStructs, c.genEnums = map[string]*FuncDecl{}, map[string]*StructDecl{}, map[string]*EnumDecl{}
 	c.genVariants, c.funcInst = map[string]*genVariant{}, map[string]*FuncDecl{}
+	c.lowerImpls(f)
 	c.extractGenerics(f)
 	for _, s := range f.Structs {
 		ds.File = s.File
@@ -1405,6 +1408,19 @@ func opText(k TokKind) string {
 
 // checkMethodCall rewrites `x.f(args)` to `f(x, args)` when x has no field `f` but a function `f` exists.
 func (c *Checker) checkMethodCall(x *CallValue, fe *FieldExpr) bool {
+	if id, ok := fe.X.(*Ident); ok && c.lookup(id.Name) == nil { // `Type.function(args)`: an associated function from an impl
+		m := id.Name + "__" + fe.Name
+		_, isFn := c.funcs[m]
+		_, isGen := c.genFuncs[m]
+		if isFn || isGen {
+			call := &Call{exprBase: exprBase{Start: fe.Start, End: x.End}, Name: m, NameStart: id.Start,
+				NameEnd: Pos{fe.NameStart.Off + len(fe.Name), fe.NameStart.Line, fe.NameStart.Col + len(fe.Name)}, Args: x.Args}
+			c.checkCall(call)
+			call.markChecked()
+			x.UFCS, x.T = call, call.T
+			return true
+		}
+	}
 	c.checkExpr(fe.X)
 	xt := fe.X.ty()
 	if xt.Kind == TErr {
@@ -1416,13 +1432,22 @@ func (c *Checker) checkMethodCall(x *CallValue, fe *FieldExpr) bool {
 			return false
 		}
 	}
-	_, isFn := c.funcs[fe.Name]
-	_, isGen := c.genFuncs[fe.Name]
-	_, isBuiltin := builtins[fe.Name]
+	callName := fe.Name
+	if key := typeKey(xt); key != "" { // a method from an `impl` wins over a plain function of the same name
+		m := key + "__" + fe.Name
+		if _, ok := c.funcs[m]; ok {
+			callName = m
+		} else if _, ok := c.genFuncs[m]; ok {
+			callName = m
+		}
+	}
+	_, isFn := c.funcs[callName]
+	_, isGen := c.genFuncs[callName]
+	_, isBuiltin := builtins[callName]
 	if !isFn && !isGen && !isBuiltin {
 		return false
 	}
-	call := &Call{exprBase: exprBase{Start: fe.Start, End: x.End}, Name: fe.Name, NameStart: fe.NameStart,
+	call := &Call{exprBase: exprBase{Start: fe.Start, End: x.End}, Name: callName, NameStart: fe.NameStart,
 		NameEnd: Pos{fe.NameStart.Off + len(fe.Name), fe.NameStart.Line, fe.NameStart.Col + len(fe.Name)}}
 	call.Args = append([]Expr{fe.X}, x.Args...)
 	c.checkCall(call)
@@ -2561,4 +2586,163 @@ func (c *Checker) lowerFormat(x *Call) {
 	in := &InterpExpr{exprBase: base, Parts: parts}
 	c.checkExpr(in)
 	x.Lowered, x.T = in, tyString
+}
+
+// typeKey names a type for impl lookup: a struct or enum name, or Int, Float, Bool, String.
+func typeKey(t Type) string {
+	if t.Opt {
+		return ""
+	}
+	switch t.Kind {
+	case TStruct, TEnum:
+		return t.Name
+	case TInt, TFloat, TBool, TString:
+		return t.String()
+	}
+	return ""
+}
+
+// lowerImpls turns every `impl` into plain functions named Type__method (so `x.method()` resolves
+// to them), checks each trait impl against its trait, and copies in default methods.
+func (c *Checker) lowerImpls(f *File) {
+	c.traits = map[string]*TraitDecl{}
+	c.impls = map[string]map[string]bool{}
+	for _, t := range f.Traits {
+		c.ds.File = t.File
+		if _, dup := c.traits[t.Name]; dup {
+			c.ds.add("E0201", "name", t.NameStart, t.NameEnd, fmt.Sprintf("trait `%s` is already defined", t.Name))
+			continue
+		}
+		c.traits[t.Name] = t
+		seen := map[string]bool{}
+		for _, m := range t.Methods {
+			if seen[m.Name] {
+				c.ds.add("E0205", "name", m.NameStart, m.NameEnd, fmt.Sprintf("method `%s` is declared twice in trait `%s`", m.Name, t.Name))
+			}
+			seen[m.Name] = true
+		}
+	}
+	types := map[string]Type{"Int": tyInt, "Float": tyFloat, "Bool": tyBool, "String": tyString}
+	generic := map[string]bool{}
+	for _, s := range f.Structs {
+		if len(s.TypeParams) == 0 {
+			types[s.Name] = Type{Kind: TStruct, Name: s.Name}
+		} else {
+			generic[s.Name] = true
+		}
+	}
+	for _, e := range f.Enums {
+		if len(e.TypeParams) == 0 {
+			types[e.Name] = Type{Kind: TEnum, Name: e.Name}
+		} else {
+			generic[e.Name] = true
+		}
+	}
+	selfFn := func(m *FuncDecl, ty Type) *FuncDecl {
+		fn := cloneFuncDecl(m, map[string]Type{"Self": ty})
+		fn.TypeParams, fn.Bounds = m.TypeParams, m.Bounds
+		return fn
+	}
+	for _, im := range f.Impls {
+		c.ds.File = im.File
+		ty, ok := types[im.Type]
+		if !ok {
+			msg := fmt.Sprintf("cannot implement for unknown type `%s`", im.Type)
+			if generic[im.Type] {
+				msg = fmt.Sprintf("`impl` for the generic type `%s` is not supported yet", im.Type)
+			}
+			c.ds.add("E0320", "name", im.TypeStart, im.TypeEnd, msg)
+			continue
+		}
+		var tr *TraitDecl
+		if im.Trait != "" {
+			if tr = c.traits[im.Trait]; tr == nil {
+				c.ds.add("E0320", "name", im.Start, im.Start, fmt.Sprintf("unknown trait `%s`", im.Trait))
+				continue
+			}
+			if c.impls[im.Type][im.Trait] {
+				c.ds.add("E0321", "type", im.Start, im.Start, fmt.Sprintf("`%s` already implements `%s`", im.Type, im.Trait))
+				continue
+			}
+			if c.impls[im.Type] == nil {
+				c.impls[im.Type] = map[string]bool{}
+			}
+			c.impls[im.Type][im.Trait] = true
+		}
+		have := map[string]bool{}
+		for _, m := range im.Methods {
+			if have[m.Name] {
+				c.ds.add("E0205", "name", m.NameStart, m.NameEnd, fmt.Sprintf("method `%s` is defined twice for `%s`", m.Name, im.Type))
+				continue
+			}
+			have[m.Name] = true
+			if tr != nil {
+				var decl *FuncDecl
+				for _, tm := range tr.Methods {
+					if tm.Name == m.Name {
+						decl = tm
+					}
+				}
+				if decl == nil {
+					c.ds.add("E0321", "name", m.NameStart, m.NameEnd, fmt.Sprintf("`%s` is not a method of trait `%s`", m.Name, tr.Name))
+					continue
+				}
+				if len(decl.Params) != len(m.Params) || (decl.Ret == nil) != (m.Ret == nil) {
+					d := c.ds.add("E0321", "type", m.NameStart, m.NameEnd, fmt.Sprintf("method `%s` does not match the signature in trait `%s`", m.Name, tr.Name))
+					d.Expected = fmt.Sprintf("%d parameter(s)", len(decl.Params))
+					d.Actual = fmt.Sprintf("%d parameter(s)", len(m.Params))
+				}
+			}
+			fn := selfFn(m, ty)
+			fn.Name = im.Type + "__" + m.Name
+			f.Funcs = append(f.Funcs, fn)
+		}
+		if tr == nil {
+			continue
+		}
+		var missing []string
+		for _, tm := range tr.Methods {
+			if have[tm.Name] {
+				continue
+			}
+			if tm.Body == nil {
+				missing = append(missing, tm.Name)
+				continue
+			}
+			fn := selfFn(tm, ty) // the default body, compiled for this type
+			fn.Name = im.Type + "__" + tm.Name
+			fn.File = tr.File
+			f.Funcs = append(f.Funcs, fn)
+		}
+		if len(missing) > 0 {
+			d := c.ds.add("E0321", "type", im.Start, im.Start, fmt.Sprintf("`impl %s for %s` is missing method(s): %s", im.Trait, im.Type, strings.Join(missing, ", ")))
+			d.Help = "add the missing method(s), or give them a default body in the trait"
+		}
+	}
+	for _, fn := range f.Funcs { // bounds must name known traits
+		for _, bs := range fn.Bounds {
+			for _, b := range bs {
+				if c.traits[b] == nil {
+					c.ds.File = fn.File
+					c.ds.add("E0320", "name", fn.NameStart, fn.NameEnd, fmt.Sprintf("unknown trait `%s` in a bound of `%s`", b, fn.Name))
+				}
+			}
+		}
+	}
+}
+
+// checkBounds verifies that each type argument of a generic call implements the traits its parameter requires.
+func (c *Checker) checkBounds(g *FuncDecl, targs []Type, x *Call) bool {
+	ok := true
+	for i, p := range g.TypeParams {
+		for _, b := range g.Bounds[p] {
+			if c.impls[typeKey(targs[i])][b] {
+				continue
+			}
+			d := c.ds.add("E0322", "type", x.Start, x.End, fmt.Sprintf("`%s` does not implement trait `%s`, required by `%s` for `%s`", targs[i], b, g.Name, p))
+			d.Help = fmt.Sprintf("add `impl %s for %s { ... }`", b, targs[i])
+			ok = false
+		}
+	}
+	return ok
 }

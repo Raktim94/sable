@@ -1,0 +1,7 @@
+trait T { fn a(self) -> Int }
+struct A { x: Int }
+impl T for A {
+    fn a(self) -> Int { 1 }
+    fn b(self) -> Int { 2 } // expect-error: E0321
+}
+fn main() { println(A { x: 1 }.a()) }

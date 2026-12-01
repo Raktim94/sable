@@ -65,10 +65,24 @@ func loadAll(name, src string, visited map[string]bool, all *Diagnostics, out *F
 	for _, k := range ast.Consts {
 		k.File = name
 	}
+	for _, t := range ast.Traits {
+		t.File = name
+		for _, m := range t.Methods {
+			m.File = name
+		}
+	}
+	for _, im := range ast.Impls {
+		im.File = name
+		for _, m := range im.Methods {
+			m.File = name
+		}
+	}
 	out.Consts = append(out.Consts, ast.Consts...)
 	out.Structs = append(out.Structs, ast.Structs...)
 	out.Enums = append(out.Enums, ast.Enums...)
 	out.Funcs = append(out.Funcs, ast.Funcs...)
+	out.Traits = append(out.Traits, ast.Traits...)
+	out.Impls = append(out.Impls, ast.Impls...)
 }
 
 // Frontend runs lex, parse and check on src (and its imports).
@@ -185,4 +199,4 @@ var tokNames = map[TokKind]string{EOF: "EOF", IDENT: "IDENT", INT: "INT", FLOAT:
 	KW_FALSE: "KW_FALSE", KW_NONE: "KW_NONE", KW_BREAK: "KW_BREAK", KW_CONTINUE: "KW_CONTINUE", KW_ENUM: "KW_ENUM", KW_CONST: "KW_CONST",
 	AMP: "AMP", PIPE: "PIPE", CARET: "CARET", SHL: "SHL", SHR: "SHR", KW_IMPORT: "KW_IMPORT", KW_FOR: "KW_FOR", KW_IN: "KW_IN",
 	DOTDOT: "DOTDOT", PLUSEQ: "PLUSEQ", MINUSEQ: "MINUSEQ", STAREQ: "STAREQ", SLASHEQ: "SLASHEQ", PERCENTEQ: "PERCENTEQ",
-	LBRACKET: "LBRACKET", RBRACKET: "RBRACKET", KW_MATCH: "KW_MATCH", KW_DEFER: "KW_DEFER", FATARROW: "FATARROW"}
+	LBRACKET: "LBRACKET", RBRACKET: "RBRACKET", KW_MATCH: "KW_MATCH", KW_DEFER: "KW_DEFER", KW_TRAIT: "KW_TRAIT", KW_IMPL: "KW_IMPL", FATARROW: "FATARROW"}

@@ -51,4 +51,7 @@ No automatic fix is emitted yet (`help` is advice, not a patch). Warnings (codes
 | E0317 | syntax | a tuple type, literal or pattern with fewer than 2 or more than 4 elements |
 | E0318 | syntax/type | `defer` operand is not a call, or the deferred call returns a value |
 | E0319 | type | `format` misuse: not a string literal, verb/value count or type mismatch, unknown verb, or `std/fmt` not imported |
+| E0320 | name | unknown trait, unknown or generic `impl` target type, or trait bounds on a struct/enum |
+| E0321 | type | an `impl` does not match its trait: missing method, extra method, wrong parameter count, or implemented twice |
+| E0322 | type | a type argument does not implement a trait required by a generic bound |
 | W0001 | name (warning) | unused `let`/`var` variable; non-fatal, silence by renaming it `_name` |

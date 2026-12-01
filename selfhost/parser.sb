@@ -284,7 +284,19 @@ fn parse_tparams(ps: Parser) -> Node! {
     advance(ps)
     while kind(ps) != "GT" && kind(ps) != "EOF" {
         let n = expect(ps, "IDENT", "a type parameter name")?
-        tps.kids.push(mk("TP", tok_text(ps, n)))
+        let tp = mk("TP", tok_text(ps, n))
+        if kind(ps) == "COLON" {
+            advance(ps)
+            while true {
+                let b = expect(ps, "IDENT", "a trait name")?
+                tp.kids.push(mk("Bound", tok_text(ps, b)))
+                if kind(ps) != "PLUS" {
+                    break
+                }
+                advance(ps)
+            }
+        }
+        tps.kids.push(tp)
         if kind(ps) == "COMMA" {
             advance(ps)
         } else {
@@ -359,7 +371,10 @@ fn parse_enum(ps: Parser) -> Node! {
     ed
 }
 
-fn parse_func(ps: Parser) -> Node! {
+fn parse_func(ps: Parser) -> Node! = parse_func_decl(ps, false)
+
+// parse_func_decl parses a function; with no_body (inside a trait) the body may be left out.
+fn parse_func_decl(ps: Parser, no_body: Bool) -> Node! {
     advance(ps)
     let name = expect(ps, "IDENT", "a function name")?
     let fn_ = mk("Fn", tok_text(ps, name))
@@ -368,6 +383,14 @@ fn parse_func(ps: Parser) -> Node! {
     let params = mk("Params", "")
     while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
         let pn = expect(ps, "IDENT", "a parameter name")?
+        if tok_text(ps, pn) == "self" && len(params.kids) == 0 && kind(ps) != "COLON" {
+            params.kids.push(mk1("Param", "self", mk("Ty", "Self")))
+            if kind(ps) == "COMMA" {
+                advance(ps)
+                continue
+            }
+            break
+        }
         expect(ps, "COLON", "`:` after parameter name")?
         let ty = parse_type(ps)?
         params.kids.push(mk1("Param", tok_text(ps, pn), ty))
@@ -385,6 +408,10 @@ fn parse_func(ps: Parser) -> Node! {
     } else {
         fn_.kids.push(mk("None", ""))
     }
+    if no_body && kind(ps) != "LBRACE" && kind(ps) != "ASSIGN" {
+        fn_.kids.push(mk("None", ""))
+        return fn_
+    }
     if kind(ps) == "ASSIGN" {
         advance(ps)
         let x = parse_expr(ps)?
@@ -393,6 +420,52 @@ fn parse_func(ps: Parser) -> Node! {
         fn_.kids.push(parse_block(ps)?)
     }
     fn_
+}
+
+// parse_trait parses `trait Name { fn m(self) -> T ... }`.
+fn parse_trait(ps: Parser) -> Node! {
+    advance(ps)
+    let name = expect(ps, "IDENT", "a trait name")?
+    let t = mk("Trait", tok_text(ps, name))
+    expect(ps, "LBRACE", "`{`")?
+    while true {
+        skip_semis(ps)
+        if kind(ps) == "RBRACE" || kind(ps) == "EOF" {
+            break
+        }
+        if kind(ps) != "KW_FN" {
+            return fail(syntax_error(ps, "expected `fn` in a trait"))
+        }
+        t.kids.push(parse_func_decl(ps, true)?)
+    }
+    expect(ps, "RBRACE", "`}`")?
+    t
+}
+
+// parse_impl parses `impl Trait for Type { ... }` or `impl Type { ... }`.
+fn parse_impl(ps: Parser) -> Node! {
+    advance(ps)
+    let first = expect(ps, "IDENT", "a trait or type name")?
+    var name = tok_text(ps, first)
+    if kind(ps) == "KW_FOR" {
+        advance(ps)
+        let tn = expect(ps, "IDENT", "a type name after `for`")?
+        name = "${name} for ${tok_text(ps, tn)}"
+    }
+    let im = mk("Impl", name)
+    expect(ps, "LBRACE", "`{`")?
+    while true {
+        skip_semis(ps)
+        if kind(ps) == "RBRACE" || kind(ps) == "EOF" {
+            break
+        }
+        if kind(ps) != "KW_FN" {
+            return fail(syntax_error(ps, "expected `fn` in an impl"))
+        }
+        im.kids.push(parse_func(ps)?)
+    }
+    expect(ps, "RBRACE", "`}`")?
+    im
 }
 
 // ---- statements ----
@@ -1135,6 +1208,10 @@ fn parse_file(ps: Parser) -> Node! {
             f.kids.push(parse_struct(ps)?)
         } else if k == "KW_ENUM" {
             f.kids.push(parse_enum(ps)?)
+        } else if k == "KW_TRAIT" {
+            f.kids.push(parse_trait(ps)?)
+        } else if k == "KW_IMPL" {
+            f.kids.push(parse_impl(ps)?)
         } else if k == "KW_CONST" {
             advance(ps)
             let n = expect(ps, "IDENT", "a constant name")?
@@ -1145,7 +1222,7 @@ fn parse_file(ps: Parser) -> Node! {
             let p = expect(ps, "STRING", "a quoted file path after `import`")?
             f.kids.push(mk("Import", decode_string(tok_text(ps, p))))
         } else if k != "EOF" {
-            return fail(syntax_error(ps, "expected `fn`, `struct`, `enum`, `const` or `import` at top level"))
+            return fail(syntax_error(ps, "expected `fn`, `struct`, `enum`, `trait`, `impl`, `const` or `import` at top level"))
         }
     }
     f

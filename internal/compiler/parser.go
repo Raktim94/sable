@@ -56,10 +56,18 @@ func Parse(toks []Token, ds *Diagnostics) *File {
 			if e := ps.parseEnum(); e != nil {
 				f.Enums = append(f.Enums, e)
 			}
+		case KW_TRAIT:
+			if t := ps.parseTrait(); t != nil {
+				f.Traits = append(f.Traits, t)
+			}
+		case KW_IMPL:
+			if im := ps.parseImpl(); im != nil {
+				f.Impls = append(f.Impls, im)
+			}
 		case EOF:
 		default:
 			t := ps.cur()
-			ps.errTok("E0101", "expected `fn`, `struct`, `enum`, `const` or `import` at top level", t)
+			ps.errTok("E0101", "expected `fn`, `struct`, `enum`, `trait`, `impl`, `const` or `import` at top level", t)
 			ps.syncTop()
 		}
 	}
@@ -311,7 +319,10 @@ func (ps *parser) parseStruct() *StructDecl {
 	return sd
 }
 
-func (ps *parser) parseFunc() *FuncDecl {
+func (ps *parser) parseFunc() *FuncDecl { return ps.parseFuncDecl(false) }
+
+// parseFuncDecl parses a function; with noBody (inside a trait) the body may be left out.
+func (ps *parser) parseFuncDecl(noBody bool) *FuncDecl {
 	start := ps.next().Start
 	name, ok := ps.expect(IDENT, "a function name")
 	if !ok {
@@ -319,7 +330,7 @@ func (ps *parser) parseFunc() *FuncDecl {
 		return nil
 	}
 	fn := &FuncDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
-	fn.TypeParams = ps.parseTypeParams()
+	fn.TypeParams, fn.Bounds = ps.parseTypeParamsB()
 	if _, ok := ps.expect(LPAREN, "`(`"); !ok {
 		ps.syncTop()
 		return nil
@@ -329,6 +340,14 @@ func (ps *parser) parseFunc() *FuncDecl {
 		if !ok {
 			ps.syncTop()
 			return nil
+		}
+		if pn.Text == "self" && len(fn.Params) == 0 && ps.cur().Kind != COLON { // `self` takes the type of the impl
+			fn.Params = append(fn.Params, &Param{Name: "self", Type: TypeRef{Name: "Self", Start: pn.Start, End: pn.End}, Start: pn.Start, End: pn.End})
+			if ps.cur().Kind == COMMA {
+				ps.next()
+				continue
+			}
+			break
 		}
 		if _, ok := ps.expect(COLON, "`:` after parameter name"); !ok {
 			ps.syncTop()
@@ -358,6 +377,10 @@ func (ps *parser) parseFunc() *FuncDecl {
 			return nil
 		}
 		fn.Ret = &tr
+	}
+	if noBody && ps.cur().Kind != LBRACE && ps.cur().Kind != ASSIGN {
+		fn.End = ps.toks[ps.p-1].End
+		return fn
 	}
 	var body *Block
 	if ps.cur().Kind == ASSIGN { // expression-bodied: fn f(x: Int) -> Int = x * x
@@ -1417,17 +1440,44 @@ func (ps *parser) parseInterp(t Token) Expr {
 
 // parseTypeParams parses an optional `<T, U>` list after a declaration name.
 func (ps *parser) parseTypeParams() []string {
+	names, bounds := ps.parseTypeParamsB()
+	if len(bounds) > 0 {
+		ps.errTok("E0320", "trait bounds are only allowed on functions", ps.toks[ps.p-1])
+	}
+	return names
+}
+
+// parseTypeParamsB parses `<T, U: Trait + Other>` and returns the names and the bounds per name.
+func (ps *parser) parseTypeParamsB() ([]string, map[string][]string) {
 	if ps.cur().Kind != LT {
-		return nil
+		return nil, nil
 	}
 	ps.next()
 	var names []string
+	var bounds map[string][]string
 	for ps.cur().Kind != GT && ps.cur().Kind != EOF {
 		n, ok := ps.expect(IDENT, "a type parameter name")
 		if !ok {
-			return names
+			return names, bounds
 		}
 		names = append(names, n.Text)
+		if ps.cur().Kind == COLON {
+			ps.next()
+			for {
+				b, ok := ps.expect(IDENT, "a trait name")
+				if !ok {
+					return names, bounds
+				}
+				if bounds == nil {
+					bounds = map[string][]string{}
+				}
+				bounds[n.Text] = append(bounds[n.Text], b.Text)
+				if ps.cur().Kind != PLUS {
+					break
+				}
+				ps.next()
+			}
+		}
 		if ps.cur().Kind == COMMA {
 			ps.next()
 		} else {
@@ -1435,7 +1485,90 @@ func (ps *parser) parseTypeParams() []string {
 		}
 	}
 	ps.expect(GT, "`>`")
-	return names
+	return names, bounds
+}
+
+// parseTrait parses `trait Name { fn m(self) -> T ... }`; a method without a body is required.
+func (ps *parser) parseTrait() *TraitDecl {
+	start := ps.next().Start
+	name, ok := ps.expect(IDENT, "a trait name")
+	if !ok {
+		ps.syncTop()
+		return nil
+	}
+	td := &TraitDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
+	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
+		ps.syncTop()
+		return nil
+	}
+	for {
+		ps.skipSemis()
+		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
+			break
+		}
+		if ps.cur().Kind != KW_FN {
+			ps.errTok("E0101", "expected `fn` in a trait", ps.cur())
+			ps.syncTop()
+			return nil
+		}
+		fn := ps.parseFuncDecl(true)
+		if fn == nil {
+			return nil
+		}
+		td.Methods = append(td.Methods, fn)
+	}
+	rb, ok := ps.expect(RBRACE, "`}`")
+	if !ok {
+		return nil
+	}
+	td.End = rb.End
+	return td
+}
+
+// parseImpl parses `impl Trait for Type { ... }` or `impl Type { ... }`.
+func (ps *parser) parseImpl() *ImplDecl {
+	start := ps.next().Start
+	first, ok := ps.expect(IDENT, "a trait or type name")
+	if !ok {
+		ps.syncTop()
+		return nil
+	}
+	im := &ImplDecl{Type: first.Text, Start: start, TypeStart: first.Start, TypeEnd: first.End}
+	if ps.cur().Kind == KW_FOR {
+		ps.next()
+		tn, ok := ps.expect(IDENT, "a type name after `for`")
+		if !ok {
+			ps.syncTop()
+			return nil
+		}
+		im.Trait, im.Type, im.TypeStart, im.TypeEnd = first.Text, tn.Text, tn.Start, tn.End
+	}
+	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
+		ps.syncTop()
+		return nil
+	}
+	for {
+		ps.skipSemis()
+		if ps.cur().Kind == RBRACE || ps.cur().Kind == EOF {
+			break
+		}
+		if ps.cur().Kind != KW_FN {
+			ps.errTok("E0101", "expected `fn` in an impl", ps.cur())
+			ps.syncTop()
+			return nil
+		}
+		fn := ps.parseFunc()
+		if fn == nil {
+			return nil
+		}
+		im.Methods = append(im.Methods, fn)
+	}
+	rb, ok := ps.expect(RBRACE, "`}`")
+	if !ok {
+		return nil
+	}
+	im.End = rb.End
+	return im
 }
 
 // closeAngle consumes one `>`, splitting a `>>` token so `Box<Box<Int>>` parses.

@@ -308,6 +308,9 @@ func (c *Checker) callGeneric(x *Call, g *FuncDecl) {
 	if targs == nil {
 		return
 	}
+	if !c.checkBounds(g, targs, x) {
+		return
+	}
 	if !c.instLimit(x.Start, x.End) {
 		return
 	}

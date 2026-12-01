@@ -1,0 +1,9 @@
+trait Shape {
+    fn area(self) -> Int
+    fn name(self) -> String
+}
+struct Sq { s: Int }
+impl Shape for Sq { // expect-error: E0321
+    fn area(self) -> Int { self.s * self.s }
+}
+fn main() { println(Sq { s: 2 }.area()) }

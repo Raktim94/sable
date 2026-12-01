@@ -33,6 +33,8 @@ let xs = [1, 2, 3]; let m: {String: Int} = {}; let o: Int? = none     // arrays,
 if let v = parse("1") { ... } else e { println(err_msg(e)) }
 let f = fn(x: Int) -> Int = x + 1          // closures capture let by value, var by reference
 import "std/fmt"; format("%5d|%-6s|%.2f|%x", n, s, f, k)   // printf-style, checked at compile time
+trait Shape { fn area(self) -> Int }; impl Shape for Circle { fn area(self) -> Int { 3 * self.r * self.r } }   // static dispatch
+fn total<T: Shape>(xs: [T]) -> Int { ... x.area() ... }      // c.area(), Circle.unit(), impl Show for Int
 defer close_it(h)                          // runs when the block exits: fall-through, return, ?, break, continue; last-in first-out
 ```
 Types: `Int` (64-bit, overflow panics), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int or String),
@@ -58,7 +60,7 @@ See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `exampl
 processes. `serve` shuts down gracefully on SIGTERM/SIGINT (stops accepting, drains, exits 0); non-server programs can poll `catch_shutdown()` / `shutting_down()`. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
 
 ## Not available yet (do not generate code that needs these)
-Traits/`impl`, sized ints (`U8`, `I32`), automatic JSON for structs, threads, TLS, databases, WebSockets/SSE, time zones, namespaces/`pub`, a package manager.
+Trait objects (`dyn`), `impl` for generic types, sized ints (`U8`, `I32`), automatic JSON for structs, threads, TLS, databases, WebSockets/SSE, time zones, namespaces/`pub`, a package manager.
 Work around: plain functions instead of traits, a reverse proxy for TLS, files or an HTTP service instead of a database.
 Each gap is tracked as an issue: https://github.com/Raktim94/sable/issues
 

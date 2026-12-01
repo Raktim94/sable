@@ -44,6 +44,8 @@ fn keyword_kind(text: String) -> String {
         "in" => "KW_IN"
         "match" => "KW_MATCH"
         "defer" => "KW_DEFER"
+        "trait" => "KW_TRAIT"
+        "impl" => "KW_IMPL"
         _ => "IDENT"
     }
 }

@@ -1,0 +1,5 @@
+struct A { x: Int }
+impl Nope for A { // expect-error: E0320
+    fn f(self) -> Int { self.x }
+}
+fn main() { println(1) }
