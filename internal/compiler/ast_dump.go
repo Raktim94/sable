@@ -246,7 +246,16 @@ func (d *astDumper) match(m *MatchStmt) *dnode {
 		for _, l := range a.Lits {
 			lits.kids = append(lits.kids, d.expr(l))
 		}
-		n.kids = append(n.kids, dn("Arm", a.Variant, binds, lits, d.block(a.Body)))
+		name := a.Variant
+		if a.Qual != "" {
+			name = a.Qual + "." + a.Variant
+		}
+		arm := dn("Arm", name, binds, lits)
+		if a.Guard != nil {
+			arm.kids = append(arm.kids, dn("Guard", "", d.expr(a.Guard)))
+		}
+		arm.kids = append(arm.kids, d.block(a.Body))
+		n.kids = append(n.kids, arm)
 	}
 	return n
 }

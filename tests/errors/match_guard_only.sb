@@ -1,0 +1,8 @@
+enum E { A, B }
+fn f(e: E) -> Int {
+    match e { // expect-error: E0263
+        A if true => 1
+        B => 2
+    }
+}
+fn main() { println(f(A)) }

@@ -1696,6 +1696,7 @@ func (c *Checker) matchCore(s *MatchStmt, value bool, want *Type) []Expr {
 	var vals []Expr
 	for _, a := range s.Arms {
 		c.push()
+		guarded := a.Guard != nil // a guarded arm may fail, so it never counts toward coverage
 		if wild {
 			c.ds.add("E0265", "syntax", a.Start, a.Start, "unreachable arm after `_`")
 		}
@@ -1714,10 +1715,12 @@ func (c *Checker) matchCore(s *MatchStmt, value bool, want *Type) []Expr {
 					ls, le := l.span()
 					c.ds.add("E0265", "syntax", ls, le, "this pattern is matched twice")
 				}
-				seenLit[key] = true
+				if !guarded {
+					seenLit[key] = true
+				}
 			}
 		case a.Wildcard:
-			wild = true
+			wild = wild || !guarded
 			if len(a.Binds) > 0 {
 				c.ds.add("E0266", "syntax", a.Start, a.End, "`_` takes no bindings")
 			}
@@ -1742,10 +1745,16 @@ func (c *Checker) matchCore(s *MatchStmt, value bool, want *Type) []Expr {
 				d.Help = "variants: " + names
 			} else {
 				a.V = v
+				if a.Qual != "" && a.Qual != enum.Name {
+					d := c.ds.add("E0267", "name", a.Start, a.Start, fmt.Sprintf("`%s.%s`: the value matched is of enum `%s`", a.Qual, a.Variant, enum.Name))
+					d.Help = "write `" + enum.Name + "." + a.Variant + "` or just `" + a.Variant + "`"
+				}
 				if covered[v.Name] {
 					c.ds.add("E0265", "syntax", a.Start, a.Start, fmt.Sprintf("variant `%s` is matched twice", v.Name))
 				}
-				covered[v.Name] = true
+				if !guarded {
+					covered[v.Name] = true
+				}
 				if len(a.Binds) != len(v.Fields) {
 					d := c.ds.add("E0268", "type", a.Start, a.End, fmt.Sprintf("variant `%s` has %d field(s), pattern binds %d", v.Name, len(v.Fields), len(a.Binds)))
 					d.Expected, d.Actual = fmt.Sprint(len(v.Fields)), fmt.Sprint(len(a.Binds))
@@ -1764,6 +1773,10 @@ func (c *Checker) matchCore(s *MatchStmt, value bool, want *Type) []Expr {
 					a.Syms = append(a.Syms, sym)
 				}
 			}
+		}
+		if guarded {
+			c.checkExpr(a.Guard)
+			c.expectType(a.Guard, tyBool, "in match guard")
 		}
 		if value {
 			vals = append(vals, c.checkValueBlock(a.Body, want))

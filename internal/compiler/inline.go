@@ -234,6 +234,9 @@ func (in *inliner) stmt(st Stmt) {
 	case *MatchStmt:
 		s.X = in.expr(s.X)
 		for _, a := range s.Arms {
+			if a.Guard != nil {
+				a.Guard = in.expr(a.Guard)
+			}
 			in.block(a.Body)
 		}
 	}
@@ -269,6 +272,9 @@ func (in *inliner) expr(e Expr) Expr {
 	case *MatchExpr:
 		x.M.X = in.expr(x.M.X)
 		for _, a := range x.M.Arms {
+			if a.Guard != nil {
+				a.Guard = in.expr(a.Guard)
+			}
 			in.block(a.Body)
 		}
 	case *TryExpr:

@@ -1,0 +1,46 @@
+// match guards (`pattern if cond =>`) and qualified variants (`Enum.Variant`).
+enum Shape { Circle(Int), Rect(Int, Int), Empty }
+enum Level { Low, Mid, High }
+
+fn describe(s: Shape) -> String {
+    match s {
+        Shape.Circle(r) if r > 100 => "huge circle"
+        Shape.Circle(r) if r > 10 => "big circle ${r}"
+        Circle(r) => "circle ${r}"
+        Rect(w, h) if w == h => "square ${w}"
+        Rect(w, h) => "rect ${w}x${h}"
+        Shape.Empty => "empty"
+    }
+}
+
+fn bucket(n: Int) -> String {
+    match n {
+        0 => "zero"
+        1 | 2 | 3 if n % 2 == 1 => "small odd"
+        1 | 2 | 3 => "small even"
+        _ if n < 0 => "negative"
+        _ if n > 1000 => "huge"
+        _ => "other"
+    }
+}
+
+fn level(l: Level, boost: Bool) -> Int {
+    match l {
+        Level.Low if boost => 10
+        Level.Low => 1
+        Mid => 5
+        High => 9
+    }
+}
+
+fn main() {
+    for s in [Circle(500), Circle(50), Circle(5), Rect(3, 3), Rect(2, 5), Empty] {
+        println(describe(s))
+    }
+    for n in [0, 1, 2, 3, 7, -4, 5000] {
+        println("${n}: ${bucket(n)}")
+    }
+    println(level(Low, true))
+    println(level(Low, false))
+    println(level(High, true))
+}

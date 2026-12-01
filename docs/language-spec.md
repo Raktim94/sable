@@ -46,7 +46,7 @@ Limits: no explicit call-site type arguments, generic functions cannot be used a
 expression (an `else` is then required); all branches must have one type (or the context's type, e.g. the declared
 return type). A function whose body ends in an `if`/`match` returns it. `match` arms may be `Pattern => expr` or
 `Pattern => { block }`; patterns are variants, `_`, or Int / String / Bool literals (`1 | 2 => ...`, `-1`, `"en"`, `true`).
-Literal matches need `_` unless both Bool values appear. Compound assignment: `+= -= *= /= %=`.
+Literal matches need `_` unless both Bool values appear. An arm may carry a guard, `Circle(r) if r > 10 => ...` or `_ if n < 0 => ...`: it matches only when the Bool guard is true (bindings are visible in the guard), and a guarded arm never counts toward exhaustiveness, so a final unguarded arm or `_` is still required. Variants may be written qualified, `Shape.Circle(r)`. Compound assignment: `+= -= *= /= %=`.
 `x.f(a, b)` is sugar for `f(x, a, b)` when `x` has no field `f` (works for user functions, generics and built-ins:
 `xs.push(1)`, `s.len()`, `xs.map(g)`).
 

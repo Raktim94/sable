@@ -94,7 +94,7 @@ func cloneStmt(st Stmt, sb map[string]Type) Stmt {
 	case *MatchStmt:
 		n := &MatchStmt{X: cloneExpr(s.X, sb), Start: s.Start, End: s.End}
 		for _, a := range s.Arms {
-			n.Arms = append(n.Arms, &MatchArm{Variant: a.Variant, Wildcard: a.Wildcard, Lits: cloneExprs(a.Lits, sb), Binds: append([]string(nil), a.Binds...),
+			n.Arms = append(n.Arms, &MatchArm{Variant: a.Variant, Qual: a.Qual, Guard: cloneExpr(a.Guard, sb), Wildcard: a.Wildcard, Lits: cloneExprs(a.Lits, sb), Binds: append([]string(nil), a.Binds...),
 				BindStarts: append([]Pos(nil), a.BindStarts...), Body: cloneBlock(a.Body, sb), Start: a.Start, End: a.End})
 		}
 		return n

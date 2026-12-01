@@ -1257,6 +1257,9 @@ func (f *fgen) genMatch(s *MatchStmt, value bool) {
 				f.store(f.slotFor(sym))
 			}
 		}
+		if a.Guard != nil {
+			f.genCond(a.Guard, next, false)
+		}
 		if value {
 			f.genValueBlock(a.Body)
 		} else {

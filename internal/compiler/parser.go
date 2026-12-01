@@ -1243,6 +1243,14 @@ func (ps *parser) parseMatch() Stmt {
 				return nil
 			}
 			arm.Variant, arm.Wildcard = pn.Text, pn.Text == "_"
+			if ps.cur().Kind == DOT && !arm.Wildcard {
+				ps.next()
+				vn, ok := ps.expect(IDENT, "a variant name after `.`")
+				if !ok {
+					return nil
+				}
+				arm.Qual, arm.Variant = pn.Text, vn.Text
+			}
 			if ps.cur().Kind == LPAREN {
 				ps.next()
 				for ps.cur().Kind != RPAREN && ps.cur().Kind != EOF {
@@ -1261,6 +1269,12 @@ func (ps *parser) parseMatch() Stmt {
 				if _, ok := ps.expect(RPAREN, "`)`"); !ok {
 					return nil
 				}
+			}
+		}
+		if ps.cur().Kind == KW_IF {
+			ps.next()
+			if arm.Guard = ps.parseExpr(); arm.Guard == nil {
+				return nil
 			}
 		}
 		fat, ok := ps.expect(FATARROW, "`=>`")

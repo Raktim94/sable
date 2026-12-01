@@ -237,6 +237,8 @@ type MatchArm struct {
 	V          *Variant
 	Syms       []*Symbol
 	Lits       []Expr // literal patterns (Int, String, Bool): `1 | 2 =>`
+	Qual       string // `Enum.Variant(..)`: the enum name written before the variant
+	Guard      Expr   // `pattern if cond =>`: the arm matches only when cond is true
 	Start, End Pos
 }
 

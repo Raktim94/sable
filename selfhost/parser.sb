@@ -1041,6 +1041,11 @@ fn parse_match(ps: Parser) -> Node! {
         } else {
             let pn = expect(ps, "IDENT", "a variant name, a literal or `_`")?
             arm.text = tok_text(ps, pn)
+            if kind(ps) == "DOT" && arm.text != "_" {
+                advance(ps)
+                let vn = expect(ps, "IDENT", "a variant name after `.`")?
+                arm.text = "${arm.text}.${tok_text(ps, vn)}"
+            }
             if kind(ps) == "LPAREN" {
                 advance(ps)
                 while kind(ps) != "RPAREN" && kind(ps) != "EOF" {
@@ -1055,9 +1060,13 @@ fn parse_match(ps: Parser) -> Node! {
                 expect(ps, "RPAREN", "`)`")?
             }
         }
-        expect(ps, "FATARROW", "`=>`")?
         arm.kids.push(binds)
         arm.kids.push(lits)
+        if kind(ps) == "KW_IF" {
+            advance(ps)
+            arm.kids.push(mk1("Guard", "", parse_expr(ps)?))
+        }
+        expect(ps, "FATARROW", "`=>`")?
         let bk = kind(ps)
         if bk == "LBRACE" {
             arm.kids.push(parse_block(ps)?)

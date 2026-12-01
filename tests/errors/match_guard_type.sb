@@ -1,0 +1,6 @@
+fn main() {
+    match 3 {
+        _ if 1 => println("x") // expect-error: E0210
+        _ => println("y")
+    }
+}
