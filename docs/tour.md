@@ -140,7 +140,7 @@ Run with `sable run -g file.sb` to get a stack trace with file and line numbers.
 
 ## Optionals
 
-`T?` exists for strings and structs; `none` is its empty value.
+Any type can be optional (`String?`, `Int?`, `Node?`, ...); `none` is its empty value.
 
 ```sable
 struct Node { value: Int, var next: Node? }
@@ -161,7 +161,25 @@ fn main() {
 }
 ```
 
-`Int?`, `Float?` and `Bool?` work the same way. Use the generic `Option<T>` from `std/option` when you want `match` on `Some`/`None`.
+`a ?? b` is `a` when present and `b` otherwise, and `Int?`, `Float?` and `Bool?` behave like the rest (a present `0` is not `none`):
+
+```sable
+fn find(xs: [Int], target: Int) -> Int? {
+    var i = 0
+    while i < len(xs) {
+        if xs[i] == target { return i }
+        i += 1
+    }
+    none
+}
+
+fn main() {
+    println(find([5, 7, 0], 0) ?? -1)    // 2
+    println(find([5, 7, 0], 9) ?? -1)    // -1
+}
+```
+
+Use the generic `Option<T>` from `std/option` when you want `match` on `Some`/`None`.
 
 ## Generics and function values
 
@@ -212,6 +230,56 @@ fn each(xs: [Int], f: fn(Int)) {
     for x in xs {
         f(x)
     }
+}
+```
+
+## Traits and `dyn`
+
+A trait names methods; `impl Trait for Type` implements them. Generic functions can require a trait, and a
+`dyn Trait` value is any implementor, chosen at run time:
+
+```sable
+trait Shape {
+    fn area(self) -> Int
+    fn describe(self) -> String { "area ${self.area()}" }     // default method
+}
+
+struct Circle { r: Int }
+struct Rect { w: Int, h: Int }
+
+impl Shape for Circle { fn area(self) -> Int { 3 * self.r * self.r } }
+impl Shape for Rect { fn area(self) -> Int { self.w * self.h } }
+
+fn total<T: Shape>(xs: [T]) -> Int {                 // static dispatch, one copy per T
+    var sum = 0
+    for x in xs { sum += x.area() }
+    sum
+}
+
+fn main() {
+    let shapes: [dyn Shape] = [Circle { r: 1 }, Rect { w: 2, h: 3 }]   // mixed types behind one name
+    for s in shapes { println(s.describe()) }
+    println(total([Circle { r: 1 }, Circle { r: 2 }]))
+}
+```
+
+`impl<T> Shape for Box<T> { ... }` implements a trait for a generic type, and `struct Labeled<T: Shape>` bounds one.
+
+## JSON for any type
+
+`json_encode(x)` and `json_decode(text)` work for structs, enums, arrays, maps, tuples and optionals with no
+hand-written code; decoding checks the shape and names the path of the first mismatch:
+
+```sable
+import "std/json"
+
+struct Item { name: String, qty: Int, note: String? }
+
+fn main() -> Unit! {
+    let text = json_encode(Item { name: "pen", qty: 3, note: none })
+    println(text)                                        // {"name":"pen","note":null,"qty":3}
+    let back: Item = json_decode(text)?
+    println(back.qty)
 }
 ```
 
@@ -310,6 +378,5 @@ Environment variables for any compiled program: `SABLE_GC_STATS=1` prints collec
 
 ## What is not there yet
 
-Threads, TLS, streaming responses/SSE, closures capturing `var`, traits and `impl` blocks (use plain
-functions and method-call syntax), sized integers, tuples, chars, Windows/macOS/ARM64 targets, a package manager,
-a language server. See [STATUS.md](STATUS.md) and [TODO.md](TODO.md) for the full, honest list.
+Threads, TLS, streaming responses/SSE, sized integers, databases, Windows/macOS/ARM64 targets, a package
+manager, namespaces/`pub`. See [STATUS.md](STATUS.md) and [TODO.md](TODO.md) for the full, honest list.

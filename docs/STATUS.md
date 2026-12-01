@@ -5,7 +5,7 @@ What exists and is tested (all programs under `tests/programs` also run under GC
 | Area | State | Limits |
 |---|---|---|
 | Front end: lexer, parser, checker, JSON diagnostics | working; stable error codes (docs/diagnostics.md) | fuzzed only in short runs (45 s + 40 s) |
-| Types | Int, Float, Bool, String, structs, enums, arrays, maps, optionals `T?`, results `T!`, function values, closures (`let` by value, `var` by reference), **generics**; `if`/`match` as expressions, literal patterns, method-call syntax | no traits/`impl`, no sized ints, map keys Int/String only |
+| Types | Int, Float, Bool, String, structs, enums, arrays, maps, optionals `T?`, results `T!`, function values, closures (`let` by value, `var` by reference), **generics**, **traits** (`impl`, `dyn`, bounds, generic impls), tuples, slices, `defer`, `format`; `if`/`match` as expressions with guards and nested patterns, method-call syntax; `T?` for every type with `??`; maps with structural keys; automatic JSON | no sized ints, no Float/optional map keys, no specialised impls |
 | Errors / debugging | `T!`, `fail`, `?` with traces, unused-result check, `panic`, `-g` stack traces | no error kinds / matching on type |
 | Native toolchain | own x86-64 assembler + ELF writer, no gcc/libc; inliner; dead-function elimination; symbols for gdb/objdump | Linux x86-64 only; no register allocation (fib 0.64 s vs Go 0.46 s, C -O2 0.21 s) |
 | Runtime (written in Sable) | size-class heap, mark-sweep GC (cycles), strings, arrays, maps, floats, math, files, sockets, epoll | single-threaded, non-generational, no weak refs/finalizers |
