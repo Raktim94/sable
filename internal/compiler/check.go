@@ -1449,6 +1449,10 @@ func (c *Checker) checkCall(x *Call) {
 func (c *Checker) checkCallInner(x *Call) {
 	x.T = tyErr
 	c.lookPos = [2]Pos{x.NameStart, x.NameEnd}
+	if x.Name == "format" && c.funcs["format"] == nil && c.lookup("format") == nil {
+		c.lowerFormat(x)
+		return
+	}
 	if sym := c.lookup(x.Name); sym != nil && sym.Ty.Kind == TFunc {
 		sig := funcSigs[sym.Ty.Name]
 		x.CalleeSym, x.T = sym, sig.ret
@@ -2369,4 +2373,192 @@ func (c *Checker) funcType(fn *FuncDecl) Type {
 		ret    Type
 	}{ps, fn.RetTy}
 	return t
+}
+
+// lowerFormat checks `format("%5d|%s", a, b)` and replaces it with an interpolation of calls to the
+// std/fmt helpers: the format string is parsed at compile time, so every mismatch is a compile error.
+func (c *Checker) lowerFormat(x *Call) {
+	bad := func(msg, help string) {
+		d := c.ds.add("E0319", "type", x.Start, x.End, msg)
+		d.Help = help
+	}
+	if c.funcs["fmt_int"] == nil {
+		bad("`format` needs `import \"std/fmt\"`", "add `import \"std/fmt\"` at the top of the file")
+		return
+	}
+	if len(x.Args) == 0 {
+		bad("`format` takes a format string and its values", "write `format(\"%d items\", n)`")
+		return
+	}
+	lit, ok := x.Args[0].(*StringLit)
+	if !ok {
+		a, b := x.Args[0].span()
+		d := c.ds.add("E0319", "type", a, b, "the first argument of `format` must be a string literal")
+		d.Help = "the verbs are checked at compile time; for a computed string use \"${...}\" interpolation or pad_left / pad_right"
+		return
+	}
+	base := exprBase{Start: x.Start, End: x.End}
+	call := func(name string, args ...Expr) Expr {
+		return &Call{exprBase: base, Name: name, NameStart: x.NameStart, NameEnd: x.NameEnd, Args: args}
+	}
+	num := func(v int) Expr { return &IntLit{exprBase: base, Val: int64(v)} }
+	boolean := func(v bool) Expr { return &BoolLit{exprBase: base, Val: v} }
+	var parts []Expr
+	text := ""
+	flush := func() {
+		if text != "" {
+			parts = append(parts, &StringLit{exprBase: base, Val: text})
+			text = ""
+		}
+	}
+	args := x.Args[1:]
+	next := 0
+	f := lit.Val
+	for i := 0; i < len(f); i++ {
+		if f[i] != '%' {
+			text += string(f[i])
+			continue
+		}
+		i++
+		flags, width, prec := 0, 0, -1
+		for ; i < len(f); i++ {
+			switch f[i] {
+			case '-':
+				flags |= 1
+				continue
+			case '0':
+				flags |= 2
+				continue
+			case '+':
+				flags |= 4
+				continue
+			case ' ':
+				flags |= 8
+				continue
+			}
+			break
+		}
+		for ; i < len(f) && f[i] >= '0' && f[i] <= '9'; i++ {
+			width = width*10 + int(f[i]-'0')
+			if width > 1<<20 {
+				bad("the width in the format string is too large", "")
+				return
+			}
+		}
+		if i < len(f) && f[i] == '.' {
+			i++
+			prec = 0
+			for ; i < len(f) && f[i] >= '0' && f[i] <= '9'; i++ {
+				prec = prec*10 + int(f[i]-'0')
+				if prec > 1<<20 {
+					bad("the precision in the format string is too large", "")
+					return
+				}
+			}
+		}
+		if i >= len(f) {
+			bad("the format string ends inside a `%` verb", "write `%%` for a literal percent sign")
+			return
+		}
+		verb := f[i]
+		if verb == '%' {
+			text += "%"
+			continue
+		}
+		if next >= len(args) {
+			bad(fmt.Sprintf("the format string has more verbs than values (`%%%c` has no value)", verb), "pass one value for each `%` verb")
+			return
+		}
+		arg := args[next]
+		next++
+		at := arg.ty()
+		want := func(kind TyKind, name string) bool {
+			if at.Kind == TErr {
+				return false
+			}
+			if at.Kind != kind || at.Opt {
+				a, b := arg.span()
+				d := c.ds.add("E0319", "type", a, b, fmt.Sprintf("`%%%c` needs %s, found %s", verb, name, at))
+				d.Expected, d.Actual = name, at.String()
+				if kind == TFloat && at.Kind == TInt {
+					d.Help = "convert with float(x)"
+				}
+				if kind == TInt && at.Kind == TFloat {
+					d.Help = "convert with int(x), or use `%f`"
+				}
+				return false
+			}
+			return true
+		}
+		flush()
+		switch verb {
+		case 'd':
+			if !want(TInt, "an Int") {
+				return
+			}
+			parts = append(parts, call("fmt_int", arg, num(width), num(flags)))
+		case 'x', 'X':
+			if !want(TInt, "an Int") {
+				return
+			}
+			parts = append(parts, call("fmt_hex", arg, boolean(verb == 'X'), num(width), num(flags)))
+		case 'b':
+			if !want(TInt, "an Int") {
+				return
+			}
+			parts = append(parts, call("fmt_bin", arg, num(width), num(flags)))
+		case 'o':
+			if !want(TInt, "an Int") {
+				return
+			}
+			parts = append(parts, call("fmt_oct", arg, num(width), num(flags)))
+		case 'f':
+			if !want(TFloat, "a Float") {
+				return
+			}
+			parts = append(parts, call("fmt_flt", arg, num(prec), num(width), num(flags)))
+		case 's', 'v', 'q':
+			var str Expr
+			switch {
+			case at.Kind == TString && !at.Opt:
+				str = arg
+			case verb == 's' && at.Kind != TErr && !at.Opt && (at.Kind == TInt || at.Kind == TFloat || at.Kind == TBool),
+				verb == 'v' && at.Kind != TErr && !at.Opt && (at.Kind == TInt || at.Kind == TFloat || at.Kind == TBool):
+				str = &InterpExpr{exprBase: base, Parts: []Expr{arg}}
+			case verb == 'q':
+				want(TString, "a String")
+				return
+			case at.Kind == TErr:
+				return
+			case verb == 'v':
+				str = call("debug_string", arg)
+			default:
+				a, b := arg.span()
+				d := c.ds.add("E0319", "type", a, b, fmt.Sprintf("`%%s` needs a String, Int, Float or Bool, found %s", at))
+				d.Help = "use `%v` to print any value"
+				return
+			}
+			if verb == 'q' {
+				parts = append(parts, call("fmt_quote", str, num(width), num(flags)))
+			} else {
+				parts = append(parts, call("fmt_str", str, num(prec), num(width), num(flags)))
+			}
+		default:
+			bad(fmt.Sprintf("unknown format verb `%%%c`", verb), "verbs: %d %s %v %f %x %X %b %o %q %%")
+			return
+		}
+	}
+	if next < len(args) {
+		a, b := args[next].span()
+		d := c.ds.add("E0319", "type", a, b, "this value has no verb in the format string")
+		d.Help = "add a `%` verb for it or remove it"
+		return
+	}
+	flush()
+	if len(parts) == 0 {
+		parts = append(parts, &StringLit{exprBase: base, Val: ""})
+	}
+	in := &InterpExpr{exprBase: base, Parts: parts}
+	c.checkExpr(in)
+	x.Lowered, x.T = in, tyString
 }

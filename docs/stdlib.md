@@ -112,6 +112,34 @@ verification; use `consttime_eq` (built in) to compare secrets. Speed: roughly a
     fn base64_decode(s: String) -> String!
         base64_decode accepts the standard and URL-safe alphabets, with or without padding; any other character is an error.
 
+## std/fmt
+
+std/fmt: helpers behind `format("...", args)`. Import this module to use `format`; call the helpers directly only if you must.
+
+  format("%5d|%-6s|%05.1f|%x", 42, "ab", 3.14159, 255)   ==  "   42|ab    |003.1|ff"
+
+The first argument must be a string literal. Verbs: %d (Int), %s (String; also Int, Float and Bool, printed as println
+would), %v (any value, as println prints it), %f (Float, default 6 decimals), %x %X %b %o (Int, base 16/16/2/8; negative
+numbers print as 64-bit two's complement), %q (String in quotes with escapes), %% (a percent sign). Flags: `-` left-align,
+`0` pad with zeros, `+` always show a sign, space for a sign column. Width and precision (`%8.3f`, `%.2s`) are numbers.
+A mismatch between the verbs and the arguments is a compile error.
+
+    fn fmt_pad(sign: String, body: String, width: Int, flags: Int) -> String
+        flags: 1 = left, 2 = zero pad, 4 = plus, 8 = space.
+    fn fmt_sign(negative: Bool, flags: Int) -> String
+    fn fmt_int(n: Int, width: Int, flags: Int) -> String
+    fn fmt_radix(n: Int, base: Int, upper: Bool, width: Int, flags: Int) -> String
+        fmt_radix prints n as an unsigned 64-bit number in base (2, 8 or 16); the digits are upper case when upper.
+    fn fmt_hex(n: Int, upper: Bool, width: Int, flags: Int) -> String
+    fn fmt_bin(n: Int, width: Int, flags: Int) -> String
+    fn fmt_oct(n: Int, width: Int, flags: Int) -> String
+    fn fmt_flt(f: Float, prec: Int, width: Int, flags: Int) -> String
+        fmt_flt formats f with prec decimals (a negative prec means the default, 6).
+    fn fmt_str(s: String, prec: Int, width: Int, flags: Int) -> String
+        fmt_str pads s to width; a non-negative prec keeps only the first prec bytes.
+    fn fmt_quote(s: String, width: Int, flags: Int) -> String
+        fmt_quote returns s in double quotes with \n, \t, \r, \" and \\ escaped.
+
 ## std/html
 
 std/html: escaping-by-default helpers for server-rendered pages and static sites.

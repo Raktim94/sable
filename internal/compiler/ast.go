@@ -439,6 +439,7 @@ type Call struct {
 	Variant   *Variant  // enum constructor call
 	CalleeSym *Symbol   // indirect call through a function-typed variable
 	Builtin   string
+	Lowered   Expr  // `format(...)`: the checker replaces the call by this string expression
 	Want      *Type // the type the context expects (a `let` annotation, a parameter...); lets generics infer from the result
 }
 

@@ -1,0 +1,4 @@
+import "std/fmt"
+fn main() {
+    println(format("%d", "x")) // expect-error: E0319
+}

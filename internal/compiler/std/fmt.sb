@@ -1,0 +1,126 @@
+// std/fmt: helpers behind `format("...", args)`. Import this module to use `format`; call the helpers directly only if you must.
+//
+//   format("%5d|%-6s|%05.1f|%x", 42, "ab", 3.14159, 255)   ==  "   42|ab    |003.1|ff"
+//
+// The first argument must be a string literal. Verbs: %d (Int), %s (String; also Int, Float and Bool, printed as println
+// would), %v (any value, as println prints it), %f (Float, default 6 decimals), %x %X %b %o (Int, base 16/16/2/8; negative
+// numbers print as 64-bit two's complement), %q (String in quotes with escapes), %% (a percent sign). Flags: `-` left-align,
+// `0` pad with zeros, `+` always show a sign, space for a sign column. Width and precision (`%8.3f`, `%.2s`) are numbers.
+// A mismatch between the verbs and the arguments is a compile error.
+import "std/math"
+
+// flags: 1 = left, 2 = zero pad, 4 = plus, 8 = space.
+fn fmt_pad(sign: String, body: String, width: Int, flags: Int) -> String {
+    let total = len(sign) + len(body)
+    if total >= width {
+        return sign + body
+    }
+    let fill = width - total
+    if flags & 1 != 0 {
+        return sign + body + repeat_string(" ", fill)
+    }
+    if flags & 2 != 0 {
+        return sign + repeat_string("0", fill) + body
+    }
+    repeat_string(" ", fill) + sign + body
+}
+
+fn fmt_sign(negative: Bool, flags: Int) -> String {
+    if negative {
+        return "-"
+    }
+    if flags & 4 != 0 {
+        return "+"
+    }
+    if flags & 8 != 0 {
+        return " "
+    }
+    ""
+}
+
+fn fmt_int(n: Int, width: Int, flags: Int) -> String {
+    let s = "${n}"
+    if n < 0 {
+        return fmt_pad("-", substr(s, 1, len(s) - 1), width, flags)
+    }
+    fmt_pad(fmt_sign(false, flags), s, width, flags)
+}
+
+// fmt_radix prints n as an unsigned 64-bit number in base (2, 8 or 16); the digits are upper case when upper.
+fn fmt_radix(n: Int, base: Int, upper: Bool, width: Int, flags: Int) -> String {
+    let digits = if upper { "0123456789ABCDEF" } else { "0123456789abcdef" }
+    var bits = 4
+    if base == 2 {
+        bits = 1
+    }
+    if base == 8 {
+        bits = 3
+    }
+    let mask = base - 1
+    if n == 0 {
+        return fmt_pad("", "0", width, flags)
+    }
+    var out = ""
+    var v = n
+    var count = 0
+    while v != 0 && count < 64 {
+        // logical shift: clear the sign-extended bits after an arithmetic shift
+        out = substr(digits, v & mask, 1) + out
+        v = (v >> bits) & (9223372036854775807 >> (bits - 1))
+        count += bits
+    }
+    fmt_pad("", out, width, flags)
+}
+
+fn fmt_hex(n: Int, upper: Bool, width: Int, flags: Int) -> String = fmt_radix(n, 16, upper, width, flags)
+
+fn fmt_bin(n: Int, width: Int, flags: Int) -> String = fmt_radix(n, 2, false, width, flags)
+
+fn fmt_oct(n: Int, width: Int, flags: Int) -> String = fmt_radix(n, 8, false, width, flags)
+
+// fmt_flt formats f with prec decimals (a negative prec means the default, 6).
+fn fmt_flt(f: Float, prec: Int, width: Int, flags: Int) -> String {
+    var p = prec
+    if p < 0 {
+        p = 6
+    }
+    let s = fmt_float(f, p)
+    if starts_with(s, "-") {
+        return fmt_pad("-", substr(s, 1, len(s) - 1), width, flags)
+    }
+    if s == "NaN" || s == "inf" {
+        return fmt_pad("", s, width, flags & 1)
+    }
+    fmt_pad(fmt_sign(false, flags), s, width, flags)
+}
+
+// fmt_str pads s to width; a non-negative prec keeps only the first prec bytes.
+fn fmt_str(s: String, prec: Int, width: Int, flags: Int) -> String {
+    var body = s
+    if prec >= 0 && prec < len(s) {
+        body = substr(s, 0, prec)
+    }
+    fmt_pad("", body, width, flags & 1)
+}
+
+// fmt_quote returns s in double quotes with \n, \t, \r, \" and \\ escaped.
+fn fmt_quote(s: String, width: Int, flags: Int) -> String {
+    var out = "\""
+    for i in 0..len(s) {
+        let c = char_at(s, i)
+        if c == 34 {
+            out = out + "\\\""
+        } else if c == 92 {
+            out = out + "\\\\"
+        } else if c == 10 {
+            out = out + "\\n"
+        } else if c == 9 {
+            out = out + "\\t"
+        } else if c == 13 {
+            out = out + "\\r"
+        } else {
+            out = out + substr(s, i, 1)
+        }
+    }
+    fmt_pad("", out + "\"", width, flags & 1)
+}

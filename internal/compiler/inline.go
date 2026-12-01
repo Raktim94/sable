@@ -22,6 +22,9 @@ func exprSize(e Expr) int {
 	case *Binary:
 		return 1 + exprSize(x.L) + exprSize(x.R)
 	case *Call:
+		if x.Lowered != nil {
+			return 1000
+		}
 		n := 1
 		for _, a := range x.Args {
 			n += exprSize(a)
@@ -295,6 +298,10 @@ func (in *inliner) expr(e Expr) Expr {
 			f.Value = in.expr(f.Value)
 		}
 	case *Call:
+		if x.Lowered != nil {
+			x.Lowered = in.expr(x.Lowered)
+			return x
+		}
 		for i := range x.Args {
 			x.Args[i] = in.expr(x.Args[i])
 		}

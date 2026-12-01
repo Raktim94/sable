@@ -1,0 +1,25 @@
+import "std/fmt"
+
+struct P { x: Int, y: Int }
+
+fn main() {
+    println(format("%d|%5d|%-5d|%05d|%+d|% d", 42, 42, 42, 42, 42, 42))
+    println(format("%d|%5d|%05d", -7, -7, -7))
+    println(format("%s|%8s|%-8s|%.2s|", "ab", "ab", "ab", "abcdef"))
+    println(format("%f|%.2f|%8.3f|%-8.1f|%08.2f|%+.1f", 3.14159, 3.14159, 3.14159, 2.5, -2.5, 1.75))
+    println(format("%x %X %b %o %08b", 255, 255, 5, 64, 5))
+    println(format("%x", -1))
+    println(format("%q and %q", "a\"b", "tab\there"))
+    println(format("%v %v %v %v", 1, 2.5, true, "s"))
+    println(format("%v", P { x: 1, y: 2 }))
+    println(format("%v", [1, 2, 3]))
+    println(format("100%% done, %s=%d", "n", 7))
+    println(format("no verbs"))
+    println(format("%s has %d items costing %.2f", "cart", 3, 19.999))
+    let w = 6
+    println(format("[%6d]", w) + format("[%-6s]", "x"))
+    println(format("%5s|%5s", 12, true))
+    println(format("%.0f %.0f %.0f", 0.4, 1.6, 2.0))
+    println(format("%d", 9223372036854775807))
+    println(format("%d", -9223372036854775807 - 1))
+}

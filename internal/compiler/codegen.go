@@ -634,6 +634,10 @@ func (f *fgen) genRaw(e Expr) {
 	case *Binary:
 		f.genBinary(x)
 	case *Call:
+		if x.Lowered != nil {
+			f.genExpr(x.Lowered)
+			return
+		}
 		f.genCall(x)
 	case *StructLit:
 		f.genStructLit(x)

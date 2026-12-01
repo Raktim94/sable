@@ -1,0 +1,5 @@
+import "std/fmt"
+fn main() {
+    let f = "%d"
+    println(format(f, 1)) // expect-error: E0319
+}
