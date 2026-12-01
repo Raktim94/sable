@@ -11,13 +11,17 @@
 //
 // Syntax: literals, `.` (any byte except newline), `[abc]` `[a-z]` `[^x]`, `\d \w \s` and `\D \W \S`, `\n \t \r` and escaped
 // punctuation, `^` `$` (start / end of the text), groups `( )` and `(?: )`, alternation `|`, and the repeats `* + ? {n} {n,} {n,m}`
-// (a trailing `?` is accepted and ignored). Matches are leftmost-longest. Not supported: capture groups, backreferences, lookaround.
+// (a trailing `?` is accepted and ignored). Matches are leftmost-longest. Capture groups `( )`, `(?<name> )` and `(?P<name> )` are
+// reported by re_match / re_captures (Perl-style priority inside the leftmost-longest span: greedy repeats take as much as
+// they can). Not supported: backreferences, lookaround.
 // Limits: pattern up to 2000 bytes, repeat counts up to 1000, compiled program up to 5000 instructions, nesting depth 100.
 struct Regex {
     op: [Int]
     x: [Int]
     y: [Int]
     cls: [Int]
+    ngroups: Int // capture groups, numbered by their opening parenthesis from 1
+    names: [String] // names[i - 1] is the name of group i ("" when unnamed)
 }
 
 struct RxParse {
@@ -25,6 +29,8 @@ struct RxParse {
     var pos: Int
     var depth: Int
     var err: String
+    var ngroups: Int
+    names: [String]
     kind: [Int]
     a: [Int]
     b: [Int]
@@ -60,6 +66,7 @@ const RN_EMPTY = 8
 const RN_BOL = 9
 const RN_EOL = 10
 const RN_REPEAT = 11
+const RN_GROUP = 12
 
 // program opcodes
 const RO_CHAR = 0
@@ -70,8 +77,10 @@ const RO_JMP = 4
 const RO_BOL = 5
 const RO_EOL = 6
 const RO_MATCH = 7
+const RO_SAVE = 8
 
 const RX_MAX_PROG = 5000
+const RX_MAX_GROUPS = 63
 const RX_MAX_REPEAT = 1000
 
 fn rx_node(p: RxParse, kind: Int, a: Int, b: Int, c: Int) -> Int {
@@ -147,6 +156,13 @@ fn rx_escape_char(c: Int) -> Int {
         return 13
     }
     c
+}
+
+fn rx_at(p: RxParse, i: Int) -> Int {
+    if i < len(p.src) {
+        return char_at(p.src, i)
+    }
+    -1
 }
 
 fn rx_peek(p: RxParse) -> Int {
@@ -236,12 +252,39 @@ fn rx_atom(p: RxParse) -> Int {
         if p.depth >= 100 {
             return rx_fail(p, "groups nested too deeply")
         }
+        var capture = true
+        var name = ""
         if rx_peek(p) == 63 {
-            if p.pos + 1 < len(p.src) && char_at(p.src, p.pos + 1) == 58 {
+            let n1 = rx_at(p, p.pos + 1)
+            if n1 == 58 { // (?: ) does not capture
                 p.pos += 2
+                capture = false
+            } else if n1 == 60 || (n1 == 80 && rx_at(p, p.pos + 2) == 60) { // (?<name> ) or (?P<name> )
+                p.pos += 2
+                if n1 == 80 {
+                    p.pos += 1
+                }
+                let st = p.pos
+                while p.pos < len(p.src) && rx_is_word(char_at(p.src, p.pos)) {
+                    p.pos += 1
+                }
+                if p.pos == st || rx_peek(p) != 62 {
+                    return rx_fail(p, "bad group name")
+                }
+                name = substr(p.src, st, p.pos - st)
+                p.pos += 1
             } else {
-                return rx_fail(p, "only (?: ) groups are supported")
+                return rx_fail(p, "only (?: ), (?<name> ) and plain groups are supported")
             }
+        }
+        var idx = 0
+        if capture {
+            if p.ngroups >= RX_MAX_GROUPS {
+                return rx_fail(p, "too many capture groups")
+            }
+            p.ngroups += 1
+            idx = p.ngroups
+            push(p.names, name)
         }
         p.depth += 1
         let inner = rx_alt(p)
@@ -253,6 +296,9 @@ fn rx_atom(p: RxParse) -> Int {
             return rx_fail(p, "missing )")
         }
         p.pos += 1
+        if capture {
+            return rx_node(p, RN_GROUP, inner, idx, 0)
+        }
         return inner
     }
     if c == 92 {
@@ -402,6 +448,10 @@ fn rx_emit(g: RxGen, p: RxParse, n: Int) {
         rx_add(g, RO_BOL, 0, 0)
     } else if k == RN_EOL {
         rx_add(g, RO_EOL, 0, 0)
+    } else if k == RN_GROUP {
+        rx_add(g, RO_SAVE, 2 * p.b[n], 0)
+        rx_emit(g, p, p.a[n])
+        rx_add(g, RO_SAVE, 2 * p.b[n] + 1, 0)
     } else if k == RN_CAT {
         rx_emit(g, p, p.a[n])
         rx_emit(g, p, p.b[n])
@@ -464,7 +514,7 @@ fn re_compile(pattern: String) -> Regex! {
     if len(pattern) > 2000 {
         return fail_code(400, "regex too long (limit 2000 bytes)")
     }
-    let p = RxParse { src: pattern, pos: 0, depth: 0, err: "", kind: [], a: [], b: [], c: [], cls: [] }
+    let p = RxParse { src: pattern, pos: 0, depth: 0, err: "", ngroups: 0, names: [], kind: [], a: [], b: [], c: [], cls: [] }
     let root = rx_alt(p)
     if root >= 0 && p.pos < len(pattern) {
         rx_fail(p, "unmatched )")
@@ -478,7 +528,7 @@ fn re_compile(pattern: String) -> Regex! {
     if g.bad {
         return fail_code(400, "regex too large (limit ${RX_MAX_PROG} instructions)")
     }
-    Regex { op: g.op, x: g.x, y: g.y, cls: p.cls }
+    Regex { op: g.op, x: g.x, y: g.y, cls: p.cls, ngroups: p.ngroups, names: p.names }
 }
 
 fn rx_list(n: Int) -> RxList {
@@ -504,6 +554,8 @@ fn rx_follow(re: Regex, l: RxList, pc: Int, start: Int, pos: Int, tlen: Int) {
     } else if o == RO_SPLIT {
         rx_follow(re, l, re.x[pc], start, pos, tlen)
         rx_follow(re, l, re.y[pc], start, pos, tlen)
+    } else if o == RO_SAVE {
+        rx_follow(re, l, pc + 1, start, pos, tlen)
     } else if o == RO_BOL {
         if pos == 0 {
             rx_follow(re, l, pc + 1, start, pos, tlen)
@@ -646,4 +698,253 @@ fn re_split(re: Regex, text: String) -> [String] {
     }
     push(out, substr(text, last, len(text) - last))
     out
+}
+
+// ---- capture groups ----
+//
+//   let re = re_compile("(\\d+)-(?<word>[a-z]+)")?
+//   re_captures(re, "id 42-abc!")            // ["42-abc", "42", "abc"]   (whole match first; "" for a group that did not take part)
+//   re_match(re, "id 42-abc!")               // [3, 9, 3, 5, 6, 9]        (start, end of the match and of every group; -1 when unset)
+//   re_group_index(re, "word")               // 2
+//   re_replace_with(re, "a-b", "$2-$1")      // template: $0 whole match, $1..$9 groups, ${name}, $$ for a dollar sign
+
+struct PvList {
+    pcs: [Int]
+    caps: [[Int]]
+    mark: [Int]
+    var n: Int
+    var gen: Int
+}
+
+fn pv_list(n: Int) -> PvList {
+    let l = PvList { pcs: [], caps: [], mark: [], n: 0, gen: 0 }
+    var i = 0
+    while i < n {
+        push(l.pcs, 0)
+        let empty: [Int] = []
+        push(l.caps, empty)
+        push(l.mark, 0)
+        i += 1
+    }
+    l
+}
+
+fn pv_follow(re: Regex, l: PvList, pc: Int, caps: [Int], pos: Int, tlen: Int) {
+    if l.mark[pc] == l.gen {
+        return
+    }
+    l.mark[pc] = l.gen
+    let o = re.op[pc]
+    if o == RO_JMP {
+        pv_follow(re, l, re.x[pc], caps, pos, tlen)
+    } else if o == RO_SPLIT {
+        pv_follow(re, l, re.x[pc], caps, pos, tlen)
+        pv_follow(re, l, re.y[pc], caps, pos, tlen)
+    } else if o == RO_SAVE {
+        let nc: [Int] = []
+        for v in caps {
+            push(nc, v)
+        }
+        nc[re.x[pc]] = pos
+        pv_follow(re, l, pc + 1, nc, pos, tlen)
+    } else if o == RO_BOL {
+        if pos == 0 {
+            pv_follow(re, l, pc + 1, caps, pos, tlen)
+        }
+    } else if o == RO_EOL {
+        if pos == tlen {
+            pv_follow(re, l, pc + 1, caps, pos, tlen)
+        }
+    } else {
+        l.pcs[l.n] = pc
+        l.caps[l.n] = caps
+        l.n += 1
+    }
+}
+
+// re_captures_at runs a priority-ordered (Pike) simulation over text[s..e], which must be a match of the whole
+// pattern, and returns the group offsets of the highest-priority way of matching exactly that span.
+fn re_captures_at(re: Regex, text: String, s: Int, e: Int) -> [Int] {
+    let tlen = len(text)
+    let np = len(re.op)
+    let start: [Int] = []
+    var k = 0
+    while k < 2 * (re.ngroups + 1) {
+        push(start, -1)
+        k += 1
+    }
+    var cur = pv_list(np)
+    var nxt = pv_list(np)
+    var found: [Int] = []
+    var pos = s
+    cur.gen = 1
+    pv_follow(re, cur, 0, start, pos, tlen)
+    while pos <= e && len(found) == 0 {
+        nxt.gen += 1
+        nxt.n = 0
+        var c = -1
+        if pos < tlen {
+            c = char_at(text, pos)
+        }
+        var i = 0
+        while i < cur.n {
+            let pc = cur.pcs[i]
+            let o = re.op[pc]
+            if o == RO_MATCH {
+                if pos == e && len(found) == 0 {
+                    found = cur.caps[i]
+                }
+            } else if c >= 0 && pos < e {
+                var hit = false
+                if o == RO_CHAR {
+                    hit = re.x[pc] == c
+                } else if o == RO_ANY {
+                    hit = c != 10
+                } else if o == RO_CLASS {
+                    hit = re.cls[re.x[pc] * 256 + c] == 1
+                }
+                if hit {
+                    pv_follow(re, nxt, pc + 1, cur.caps[i], pos + 1, tlen)
+                }
+            }
+            i += 1
+        }
+        let tmp = cur
+        cur = nxt
+        nxt = tmp
+        pos += 1
+    }
+    if len(found) == 0 {
+        return found
+    }
+    let out: [Int] = []
+    for v in found {
+        push(out, v)
+    }
+    out[0] = s
+    out[1] = e
+    out
+}
+
+fn re_match_from(re: Regex, text: String, from: Int) -> [Int] {
+    let m = re_find_from(re, text, from)
+    if len(m) == 0 {
+        return m
+    }
+    re_captures_at(re, text, m[0], m[1])
+}
+
+// re_match returns the offsets of the first match and its groups: [start, end, g1 start, g1 end, ...] with -1 for a
+// group that did not take part, or [] when the text does not match.
+fn re_match(re: Regex, text: String) -> [Int] = re_match_from(re, text, 0)
+
+fn rx_groups_of(text: String, offs: [Int]) -> [String] {
+    let out: [String] = []
+    var i = 0
+    while i + 1 < len(offs) {
+        if offs[i] >= 0 && offs[i + 1] >= offs[i] {
+            push(out, substr(text, offs[i], offs[i + 1] - offs[i]))
+        } else {
+            push(out, "")
+        }
+        i += 2
+    }
+    out
+}
+
+// re_captures returns [whole match, group 1, group 2, ...] for the first match, or [] when there is none.
+fn re_captures(re: Regex, text: String) -> [String] = rx_groups_of(text, re_match_from(re, text, 0))
+
+// re_captures_all returns re_captures for every non-overlapping match.
+fn re_captures_all(re: Regex, text: String) -> [[String]] {
+    let out: [[String]] = []
+    var from = 0
+    while from <= len(text) {
+        let offs = re_match_from(re, text, from)
+        if len(offs) == 0 {
+            break
+        }
+        push(out, rx_groups_of(text, offs))
+        if offs[1] > offs[0] {
+            from = offs[1]
+        } else {
+            from = offs[1] + 1
+        }
+    }
+    out
+}
+
+fn re_group_count(re: Regex) -> Int = re.ngroups
+
+// re_group_index returns the number of the group called `name`, or -1.
+fn re_group_index(re: Regex, name: String) -> Int {
+    var i = 0
+    while i < len(re.names) {
+        if re.names[i] == name && len(name) > 0 {
+            return i + 1
+        }
+        i += 1
+    }
+    -1
+}
+
+// rx_expand fills a replacement template: $0 (the match), $1..$9, ${name} and $$.
+fn rx_expand(re: Regex, tmpl: String, groups: [String]) -> String {
+    let out: [String] = []
+    var i = 0
+    while i < len(tmpl) {
+        let c = char_at(tmpl, i)
+        if c == 36 && i + 1 < len(tmpl) {
+            let d = char_at(tmpl, i + 1)
+            if d == 36 {
+                push(out, "$")
+                i += 2
+                continue
+            }
+            if d >= 48 && d <= 57 {
+                if d - 48 < len(groups) {
+                    push(out, groups[d - 48])
+                }
+                i += 2
+                continue
+            }
+            if d == 123 {
+                let close = index_from(tmpl, "}", i + 2)
+                if close > 0 {
+                    let gi = re_group_index(re, substr(tmpl, i + 2, close - i - 2))
+                    if gi > 0 && gi < len(groups) {
+                        push(out, groups[gi])
+                    }
+                    i = close + 1
+                    continue
+                }
+            }
+        }
+        push(out, substr(tmpl, i, 1))
+        i += 1
+    }
+    join_strings(out, "")
+}
+
+// re_replace_with replaces every match with the template `tmpl`, expanding $0, $1..$9, ${name} and $$.
+fn re_replace_with(re: Regex, text: String, tmpl: String) -> String {
+    let parts: [String] = []
+    var from = 0
+    var copied = 0
+    while from <= len(text) {
+        let offs = re_match_from(re, text, from)
+        if len(offs) == 0 {
+            break
+        }
+        push(parts, substr(text, copied, offs[0] - copied))
+        push(parts, rx_expand(re, tmpl, rx_groups_of(text, offs)))
+        copied = offs[1]
+        if offs[1] > offs[0] {
+            from = offs[1]
+        } else {
+            from = offs[1] + 1
+        }
+    }
+    push(parts, substr(text, copied, len(text) - copied))
+    join_strings(parts, "")
 }

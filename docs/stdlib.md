@@ -414,7 +414,9 @@ pattern or input cannot cause catastrophic backtracking (ReDoS). Matching is byt
 
 Syntax: literals, `.` (any byte except newline), `[abc]` `[a-z]` `[^x]`, `\d \w \s` and `\D \W \S`, `\n \t \r` and escaped
 punctuation, `^` `$` (start / end of the text), groups `( )` and `(?: )`, alternation `|`, and the repeats `* + ? {n} {n,} {n,m}`
-(a trailing `?` is accepted and ignored). Matches are leftmost-longest. Not supported: capture groups, backreferences, lookaround.
+(a trailing `?` is accepted and ignored). Matches are leftmost-longest. Capture groups `( )`, `(?<name> )` and `(?P<name> )` are
+reported by re_match / re_captures (Perl-style priority inside the leftmost-longest span: greedy repeats take as much as
+they can). Not supported: backreferences, lookaround.
 Limits: pattern up to 2000 bytes, repeat counts up to 1000, compiled program up to 5000 instructions, nesting depth 100.
 
     struct Regex
@@ -434,6 +436,7 @@ Limits: pattern up to 2000 bytes, repeat counts up to 1000, compiled program up 
     const RN_BOL = 9
     const RN_EOL = 10
     const RN_REPEAT = 11
+    const RN_GROUP = 12
     const RO_CHAR = 0
         program opcodes
     const RO_ANY = 1
@@ -443,7 +446,9 @@ Limits: pattern up to 2000 bytes, repeat counts up to 1000, compiled program up 
     const RO_BOL = 5
     const RO_EOL = 6
     const RO_MATCH = 7
+    const RO_SAVE = 8
     const RX_MAX_PROG = 5000
+    const RX_MAX_GROUPS = 63
     const RX_MAX_REPEAT = 1000
     fn rx_node(p: RxParse, kind: Int, a: Int, b: Int, c: Int) -> Int
     fn rx_fail(p: RxParse, what: String) -> Int
@@ -453,6 +458,7 @@ Limits: pattern up to 2000 bytes, repeat counts up to 1000, compiled program up 
     fn rx_shorthand(p: RxParse, ci: Int, letter: Int) -> Bool
         rx_shorthand adds \d \w \s (lower case) or their complements (upper case) to class ci; false if letter is not one.
     fn rx_escape_char(c: Int) -> Int
+    fn rx_at(p: RxParse, i: Int) -> Int
     fn rx_peek(p: RxParse) -> Int
     fn rx_class(p: RxParse) -> Int
     fn rx_atom(p: RxParse) -> Int
@@ -479,6 +485,28 @@ Limits: pattern up to 2000 bytes, repeat counts up to 1000, compiled program up 
         re_replace replaces every match with the literal text `repl`.
     fn re_split(re: Regex, text: String) -> [String]
         re_split cuts text at every non-empty match.
+    struct PvList
+    fn pv_list(n: Int) -> PvList
+    fn pv_follow(re: Regex, l: PvList, pc: Int, caps: [Int], pos: Int, tlen: Int)
+    fn re_captures_at(re: Regex, text: String, s: Int, e: Int) -> [Int]
+        re_captures_at runs a priority-ordered (Pike) simulation over text[s..e], which must be a match of the whole
+        pattern, and returns the group offsets of the highest-priority way of matching exactly that span.
+    fn re_match_from(re: Regex, text: String, from: Int) -> [Int]
+    fn re_match(re: Regex, text: String) -> [Int]
+        re_match returns the offsets of the first match and its groups: [start, end, g1 start, g1 end, ...] with -1 for a
+        group that did not take part, or [] when the text does not match.
+    fn rx_groups_of(text: String, offs: [Int]) -> [String]
+    fn re_captures(re: Regex, text: String) -> [String]
+        re_captures returns [whole match, group 1, group 2, ...] for the first match, or [] when there is none.
+    fn re_captures_all(re: Regex, text: String) -> [[String]]
+        re_captures_all returns re_captures for every non-overlapping match.
+    fn re_group_count(re: Regex) -> Int
+    fn re_group_index(re: Regex, name: String) -> Int
+        re_group_index returns the number of the group called `name`, or -1.
+    fn rx_expand(re: Regex, tmpl: String, groups: [String]) -> String
+        rx_expand fills a replacement template: $0 (the match), $1..$9, ${name} and $$.
+    fn re_replace_with(re: Regex, text: String, tmpl: String) -> String
+        re_replace_with replaces every match with the template `tmpl`, expanding $0, $1..$9, ${name} and $$.
 
 ## std/router
 

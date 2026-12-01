@@ -1,0 +1,23 @@
+import "std/regex"
+fn main() -> Unit! {
+    let re = re_compile("(\\d+)-(?<word>[a-z]+)")?
+    println(re_captures(re, "id 42-abc!"))
+    println(re_match(re, "id 42-abc!"))
+    println(re_group_index(re, "word"))
+    println(re_replace_with(re, "a 1-b and 22-cc", "$2:$1"))
+    let d = re_compile("(\\d{4})-(\\d{2})-(\\d{2})")?
+    println(re_captures_all(d, "on 2024-05-17 and 2025-01-02."))
+    let opt = re_compile("a(x)?b")?
+    println(re_match(opt, "ab"))
+    println(re_captures(re_compile("(a+)(a*)")?, "aaaa"))
+    println(re_captures(re_compile("(a|ab)(c|bcd)(d*)")?, "abcd"))
+    println(re_replace_with(d, "2024-05-17", "${3}/$2/$1 $$ $0"))
+    println(len(re_captures(re, "no match here")))
+    println(re_group_count(d))
+    let nested = re_compile("((a)(b)?)+")?
+    println(re_match(nested, "aba"))
+    let bad: Regex! = re_compile("(?<>x)")
+    if let r = bad { println("?") } else e { println(err_msg(e)) }
+    let bad2: Regex! = re_compile("(?=x)")
+    if let r = bad2 { println("?") } else e { println(err_msg(e)) }
+}
