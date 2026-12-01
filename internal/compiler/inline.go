@@ -336,7 +336,7 @@ func hasShortCircuit(e Expr) bool {
 	case *Unary:
 		return hasShortCircuit(x.X)
 	case *Binary:
-		return x.Op == ANDAND || x.Op == OROR || hasShortCircuit(x.L) || hasShortCircuit(x.R)
+		return x.Op == ANDAND || x.Op == OROR || x.Op == COALESCE || hasShortCircuit(x.L) || hasShortCircuit(x.R)
 	case *Call:
 		for _, a := range x.Args {
 			if hasShortCircuit(a) {

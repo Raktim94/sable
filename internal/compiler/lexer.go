@@ -41,6 +41,7 @@ const (
 	GE
 	ANDAND
 	OROR
+	COALESCE // ??
 	BANG
 	// keywords
 	KW_FN
@@ -386,7 +387,7 @@ func (l *lexer) lexPunct() {
 	if l.i+1 < len(l.src) {
 		two = l.src[l.i : l.i+2]
 	}
-	twoMap := map[string]TokKind{"->": ARROW, "<<": SHL, ">>": SHR, "..": DOTDOT, "+=": PLUSEQ, "-=": MINUSEQ, "*=": STAREQ, "/=": SLASHEQ, "%=": PERCENTEQ, "=>": FATARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR}
+	twoMap := map[string]TokKind{"->": ARROW, "<<": SHL, ">>": SHR, "..": DOTDOT, "+=": PLUSEQ, "-=": MINUSEQ, "*=": STAREQ, "/=": SLASHEQ, "%=": PERCENTEQ, "=>": FATARROW, "==": EQ, "!=": NE, "<=": LE, ">=": GE, "&&": ANDAND, "||": OROR, "??": COALESCE}
 	if k, ok := twoMap[two]; ok {
 		l.adv()
 		l.adv()

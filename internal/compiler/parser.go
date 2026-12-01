@@ -726,9 +726,9 @@ func (ps *parser) parseIf() Stmt {
 // ---- expressions (precedence climbing) ----
 
 var binPrec = map[TokKind]int{
-	OROR: 1, ANDAND: 2,
-	EQ: 3, NE: 3, LT: 4, LE: 4, GT: 4, GE: 4,
-	PLUS: 5, MINUS: 5, PIPE: 5, CARET: 5, STAR: 6, SLASH: 6, PERCENT: 6, AMP: 6, SHL: 6, SHR: 6,
+	COALESCE: 1, OROR: 2, ANDAND: 3,
+	EQ: 4, NE: 4, LT: 5, LE: 5, GT: 5, GE: 5,
+	PLUS: 6, MINUS: 6, PIPE: 6, CARET: 6, STAR: 7, SLASH: 7, PERCENT: 7, AMP: 7, SHL: 7, SHR: 7,
 }
 
 func (ps *parser) parseExpr() Expr { return ps.parseBin(1) }

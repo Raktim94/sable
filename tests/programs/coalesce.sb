@@ -1,0 +1,32 @@
+struct User { var name: String, var age: Int? }
+
+fn lookup(k: String) -> Int? {
+    if k == "a" { return 1 }
+    if k == "z" { return 0 }
+    return none
+}
+
+fn fallback() -> Int {
+    println("fallback ran")
+    99
+}
+
+fn main() {
+    println(lookup("a") ?? -1)
+    println(lookup("z") ?? -1) // present zero is kept
+    println(lookup("q") ?? -1)
+    println(lookup("a") ?? fallback())
+    println(lookup("q") ?? fallback())
+    let name: String? = none
+    println(name ?? "anon")
+    let f: Float? = 2.5
+    println(f ?? 0.0)
+    let b: Bool? = none
+    println(b ?? true)
+    let u = User { name: "x", age: none }
+    println((u.age ?? 18) + 1)
+    println(lookup("q") ?? lookup("a") ?? 7) // chain
+    let both: Int? = lookup("q") ?? none
+    println(both == none)
+    println(1 + 1 == (lookup("q") ?? 2) || false)
+}

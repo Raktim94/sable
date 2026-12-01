@@ -703,12 +703,13 @@ fn parse_stmt(ps: Parser) -> Node! {
 
 fn prec(k: String) -> Int {
     match k {
-        "OROR" => 1
-        "ANDAND" => 2
-        "EQ" | "NE" => 3
-        "LT" | "LE" | "GT" | "GE" => 4
-        "PLUS" | "MINUS" | "PIPE" | "CARET" => 5
-        "STAR" | "SLASH" | "PERCENT" | "AMP" | "SHL" | "SHR" => 6
+        "COALESCE" => 1
+        "OROR" => 2
+        "ANDAND" => 3
+        "EQ" | "NE" => 4
+        "LT" | "LE" | "GT" | "GE" => 5
+        "PLUS" | "MINUS" | "PIPE" | "CARET" => 6
+        "STAR" | "SLASH" | "PERCENT" | "AMP" | "SHL" | "SHR" => 7
         _ => 0
     }
 }

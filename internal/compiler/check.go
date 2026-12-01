@@ -1331,6 +1331,10 @@ func (c *Checker) checkBinary(x *Binary) {
 	c.checkExpr(x.R)
 	lt, rt := x.L.ty(), x.R.ty()
 	bad := lt.Kind == TErr || rt.Kind == TErr
+	if x.Op == COALESCE {
+		c.checkCoalesce(x)
+		return
+	}
 	if (lt.Kind == TFloat || rt.Kind == TFloat) && !bad {
 		switch x.Op {
 		case PLUS, MINUS, STAR, SLASH:
@@ -1395,6 +1399,28 @@ func (c *Checker) checkBinary(x *Binary) {
 			d.Help = "compare individual fields, or use `match` for enums"
 		}
 	}
+}
+
+// checkCoalesce checks `a ?? b`: a is optional, b is the default; the result is a's type without the `?`
+// (or with it, when the default is itself optional).
+func (c *Checker) checkCoalesce(x *Binary) {
+	lt, rt := x.L.ty(), x.R.ty()
+	x.T = tyErr
+	if lt.Kind == TErr || rt.Kind == TErr {
+		return
+	}
+	if !lt.Opt {
+		a, b := x.L.span()
+		d := c.ds.add("E0324", "type", a, b, fmt.Sprintf("`??` needs an optional on the left, found %s", lt))
+		d.Help = "the left side must be a `T?`; a plain value is never `none`"
+		return
+	}
+	res := lt.nonOpt()
+	if rt.Opt || rt.Kind == TNone {
+		res = lt
+	}
+	x.T = res
+	c.expectAssignable(x.R, res, "as the default of `??`")
 }
 
 func opText(k TokKind) string {

@@ -745,6 +745,21 @@ func (f *fgen) genBinary(x *Binary) {
 		f.label(end)
 		return
 	}
+	if x.Op == COALESCE {
+		// a ?? b: the left value if present, else b (evaluated only then)
+		end := f.newLabel()
+		f.genExpr(x.L)
+		f.emit("test rax, rax")
+		f.emit("jz %s", end+"_d")
+		if !x.T.Opt {
+			f.unboxIfScalar(x.L.ty())
+		}
+		f.emit("jmp %s", end)
+		f.label(end + "_d")
+		f.genExpr(x.R)
+		f.label(end)
+		return
+	}
 	lt, rt := x.L.ty(), x.R.ty()
 	isStr := lt.Kind == TString && !lt.Opt && rt.Kind == TString && !rt.Opt
 	if imm, ok := f.immOf(x.R); ok && !isStr {
