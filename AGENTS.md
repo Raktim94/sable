@@ -35,6 +35,7 @@ let f = fn(x: Int) -> Int = x + 1          // closures capture let by value, var
 import "std/fmt"; format("%5d|%-6s|%.2f|%x", n, s, f, k)   // printf-style, checked at compile time
 trait Shape { fn area(self) -> Int }; impl Shape for Circle { fn area(self) -> Int { 3 * self.r * self.r } }   // static dispatch
 fn total<T: Shape>(xs: [T]) -> Int { ... x.area() ... }      // c.area(), Circle.unit(), impl Show for Int
+xs[1:3]  s[:5]  xs[2:]                    // slices of arrays and strings (copies, bounds-checked)
 defer close_it(h)                          // runs when the block exits: fall-through, return, ?, break, continue; last-in first-out
 ```
 Types: `Int` (64-bit, overflow panics), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int or String),

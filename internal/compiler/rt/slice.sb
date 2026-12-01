@@ -1,0 +1,26 @@
+// Slices: `x[lo:hi]` and `x[lo:]` on arrays and strings are lowered by the checker to these helpers.
+// Both bounds are checked (0 <= lo <= hi <= len) and the result is a copy.
+
+fn slice_array<T>(xs: [T], lo: Int, hi: Int) -> [T] {
+    if lo < 0 || hi < lo || hi > len(xs) {
+        panic("slice bounds out of range [${lo}:${hi}] with length ${len(xs)}")
+    }
+    let out: [T] = []
+    var i = lo
+    while i < hi {
+        push(out, xs[i])
+        i += 1
+    }
+    out
+}
+
+fn slice_array_from<T>(xs: [T], lo: Int) -> [T] = slice_array(xs, lo, len(xs))
+
+fn slice_string(s: String, lo: Int, hi: Int) -> String {
+    if lo < 0 || hi < lo || hi > len(s) {
+        panic("slice bounds out of range [${lo}:${hi}] with length ${len(s)}")
+    }
+    substr(s, lo, hi - lo)
+}
+
+fn slice_string_from(s: String, lo: Int) -> String = slice_string(s, lo, len(s))

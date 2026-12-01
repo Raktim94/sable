@@ -1474,6 +1474,22 @@ func (c *Checker) checkCall(x *Call) {
 func (c *Checker) checkCallInner(x *Call) {
 	x.T = tyErr
 	c.lookPos = [2]Pos{x.NameStart, x.NameEnd}
+	if x.Name == "__slice" || x.Name == "__slice_from" { // x[lo:hi] / x[lo:]: pick the helper by the operand's type
+		suffix := strings.TrimPrefix(x.Name, "__slice")
+		switch t := x.Args[0].ty(); {
+		case t.Kind == TErr:
+			return
+		case t.Kind == TString && !t.Opt:
+			x.Name = "slice_string" + suffix
+		case t.Kind == TArray && !t.Opt:
+			x.Name = "slice_array" + suffix
+		default:
+			a, b := x.Args[0].span()
+			d := c.ds.add("E0323", "type", a, b, fmt.Sprintf("only arrays and strings can be sliced, found %s", t))
+			d.Expected, d.Actual = "array | String", t.String()
+			return
+		}
+	}
 	if x.Name == "format" && c.funcs["format"] == nil && c.lookup("format") == nil {
 		c.lowerFormat(x)
 		return

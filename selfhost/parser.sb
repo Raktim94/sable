@@ -774,10 +774,30 @@ fn parse_postfix(ps: Parser) -> Node! {
         } else if k == "LBRACKET" {
             let saved = ps.nostruct
             ps.nostruct = false
-            let idx = parse_expr(ps)?
-            ps.nostruct = saved
-            expect(ps, "RBRACKET", "`]`")?
-            x = mk2("IndexExpr", "", x, idx)
+            var idx = mk("None", "")
+            if kind(ps) != "COLON" {
+                idx = parse_expr(ps)?
+            }
+            if kind(ps) == "COLON" { // slice: x[lo:hi], x[lo:], x[:hi]
+                advance(ps)
+                if idx.kind == "None" {
+                    idx = mk("IntLit", "0")
+                }
+                var sl = mk("Call", "__slice_from")
+                sl.kids.push(x)
+                sl.kids.push(idx)
+                if kind(ps) != "RBRACKET" {
+                    sl.text = "__slice"
+                    sl.kids.push(parse_expr(ps)?)
+                }
+                ps.nostruct = saved
+                expect(ps, "RBRACKET", "`]`")?
+                x = sl
+            } else {
+                ps.nostruct = saved
+                expect(ps, "RBRACKET", "`]`")?
+                x = mk2("IndexExpr", "", x, idx)
+            }
         } else if kind(ps) == "INT" { // tuple element: t.0 is the field _0
             let n = advance(ps)
             x = mk1("FieldExpr", "_" + tok_text(ps, n), x)

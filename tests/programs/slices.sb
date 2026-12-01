@@ -1,0 +1,20 @@
+// x[lo:hi], x[lo:], x[:hi] and x[:] on arrays and strings (half-open, bounds-checked copies).
+fn main() {
+    let xs = [10, 20, 30, 40, 50]
+    println(xs[1:3])
+    println(xs[2:])
+    println(xs[:2])
+    println(xs[:])
+    println(xs[2:2])
+    let s = "hello world"
+    println(s[0:5])
+    println(s[6:])
+    println(s[:5] + "!" )
+    let n = 3
+    println(xs[n - 1:n + 2])
+    let words = ["a", "b", "c", "d"]
+    println(words[1:][1:])
+    let t = xs[1:4]
+    println(len(t))
+    println(xs)
+}

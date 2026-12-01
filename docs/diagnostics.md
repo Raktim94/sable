@@ -54,4 +54,5 @@ No automatic fix is emitted yet (`help` is advice, not a patch). Warnings (codes
 | E0320 | name | unknown trait, unknown or generic `impl` target type, or trait bounds on a struct/enum |
 | E0321 | type | an `impl` does not match its trait: missing method, extra method, wrong parameter count, or implemented twice |
 | E0322 | type | a type argument does not implement a trait required by a generic bound |
+| E0323 | type | slice `x[a:b]` on something that is not an array or String |
 | W0001 | name (warning) | unused `let`/`var` variable; non-fatal, silence by renaming it `_name` |

@@ -812,11 +812,42 @@ func (ps *parser) parsePostfix() Expr {
 			ps.next()
 			saved := ps.noStructLit
 			ps.noStructLit = false
-			idx := ps.parseExpr()
-			ps.noStructLit = saved
-			if idx == nil {
-				return nil
+			var idx Expr
+			if ps.cur().Kind != COLON {
+				if idx = ps.parseExpr(); idx == nil {
+					ps.noStructLit = saved
+					return nil
+				}
 			}
+			if ps.cur().Kind == COLON { // slice: x[lo:hi], x[lo:], x[:hi], x[:]
+				colon := ps.next()
+				var hi Expr
+				if ps.cur().Kind != RBRACKET {
+					if hi = ps.parseExpr(); hi == nil {
+						ps.noStructLit = saved
+						return nil
+					}
+				}
+				ps.noStructLit = saved
+				rb, ok := ps.expect(RBRACKET, "`]`")
+				if !ok {
+					return nil
+				}
+				s, _ := x.span()
+				base := exprBase{Start: s, End: rb.End}
+				if idx == nil {
+					idx = &IntLit{exprBase: exprBase{Start: colon.Start, End: colon.Start}, Val: 0}
+				}
+				call := &Call{exprBase: base, Name: "__slice", NameStart: s, NameEnd: s, Args: []Expr{x, idx}}
+				if hi != nil {
+					call.Args = append(call.Args, hi)
+				} else {
+					call.Name = "__slice_from"
+				}
+				x = call
+				continue
+			}
+			ps.noStructLit = saved
 			rb, ok := ps.expect(RBRACKET, "`]`")
 			if !ok {
 				return nil
