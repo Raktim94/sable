@@ -11,6 +11,7 @@
 // request (slow-client defence), 120 s idle between requests (longer than common proxy/tunnel idle timeouts, so
 // the proxy closes first and never reuses a connection this server already dropped).
 import "std/http"
+import "std/str"
 
 const SRV_MAX_CONNS = 10000
 const SRV_MAX_REQ = 1048576
@@ -34,6 +35,13 @@ struct Conn {
     var tail: String
     var want: Int
     var big: Bool
+    var stream: String // id of a streaming response being produced chunk by chunk ("" when none)
+}
+
+// Handlers bundles the request handler with the function that pulls the next chunk of a streaming response.
+struct Handlers {
+    h: fn(String) -> String
+    pull: fn(String) -> String?
 }
 
 // request_complete: n > 0 = a full request of n bytes is buffered, 0 = need more bytes,
@@ -144,19 +152,80 @@ fn can_keep(resp: String) -> Bool {
     index_of(head, "\r\ncontent-length:") >= 0 && index_of(head, "\r\nconnection: close") < 0
 }
 
-fn conn_flush(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> String) {
-    let w = tcp_write_nb(fd, cn.out, cn.off)
-    if w < 0 {
-        conn_close(ep, conns, fd)
-        return
+// stream_id returns the id in a response's `X-Sable-Stream` header ("" for an ordinary response).
+fn stream_id(resp: String) -> String {
+    let he = index_of(resp, "\r\n\r\n")
+    if he < 0 {
+        return ""
     }
-    cn.off += w
-    if cn.off < len(cn.out) {
-        if !cn.writing {
-            cn.writing = true
-            ev_mod(ep, fd, EV_OUT)
+    let head = substr(resp, 0, he)
+    let k = index_of(to_lower(head), "\r\nx-sable-stream:")
+    if k < 0 {
+        return ""
+    }
+    let e = index_from(head, "\r\n", k + 2)
+    var end = e
+    if e < 0 {
+        end = len(head)
+    }
+    trim(substr(head, k + 18, end - k - 18))
+}
+
+fn strip_stream_header(resp: String) -> String {
+    let he = index_of(resp, "\r\n\r\n")
+    let k = index_of(to_lower(substr(resp, 0, he)), "\r\nx-sable-stream:")
+    var e = index_from(resp, "\r\n", k + 2)
+    if e < 0 || e > he {
+        e = he
+    }
+    substr(resp, 0, k) + substr(resp, e, len(resp) - e)
+}
+
+fn chunk_hex(n: Int) -> String {
+    if n == 0 {
+        return "0"
+    }
+    var out = ""
+    var v = n
+    while v > 0 {
+        let d = v & 15
+        out = chr(d + 48 + 39 * (d / 10)) + out
+        v = v >> 4
+    }
+    out
+}
+
+fn conn_flush(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: Handlers) {
+    while true {
+        let w = tcp_write_nb(fd, cn.out, cn.off)
+        if w < 0 {
+            conn_close(ep, conns, fd)
+            return
         }
-        return
+        cn.off += w
+        if cn.off < len(cn.out) {
+            if !cn.writing {
+                cn.writing = true
+                ev_mod(ep, fd, EV_OUT)
+            }
+            return
+        }
+        if len(cn.stream) == 0 {
+            break
+        }
+        // a streaming response: everything written so far is out, ask the producer for the next chunk
+        cn.last = now_ms()
+        let c = h.pull(cn.stream)
+        if let chunk = c {
+            if len(chunk) == 0 {
+                continue
+            }
+            cn.out = chunk_hex(len(chunk)) + "\r\n" + chunk + "\r\n"
+        } else {
+            cn.stream = ""
+            cn.out = "0\r\n\r\n"
+        }
+        cn.off = 0
     }
     if !cn.keep {
         conn_close(ep, conns, fd)
@@ -174,14 +243,14 @@ fn conn_flush(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> S
     }
 }
 
-fn conn_respond(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, resp: String, h: fn(String) -> String) {
+fn conn_respond(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, resp: String, h: Handlers) {
     cn.out = resp
     cn.off = 0
     conn_flush(ep, conns, fd, cn, h)
 }
 
 // conn_process answers the first complete request in the buffer, if there is one.
-fn conn_process(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> String) {
+fn conn_process(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: Handlers) {
     let need = request_complete(cn.buf)
     if need == 0 {
         cn.want = pending_need(cn.buf)
@@ -212,12 +281,19 @@ fn conn_process(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) ->
     }
     let req = substr(cn.buf, 0, need)
     cn.buf = substr(cn.buf, need, len(cn.buf) - need)
-    let resp = h(req)
-    cn.keep = wants_keepalive(req) && can_keep(resp)
+    var resp = h.h(req)
+    let sid = stream_id(resp)
+    if len(sid) > 0 {
+        cn.stream = sid
+        resp = strip_stream_header(resp)
+        cn.keep = false
+    } else {
+        cn.keep = wants_keepalive(req) && can_keep(resp)
+    }
     conn_respond(ep, conns, fd, cn, resp, h)
 }
 
-fn conn_readable(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: fn(String) -> String) {
+fn conn_readable(ep: Int, conns: {Int: Conn}, fd: Int, cn: Conn, h: Handlers) {
     let s = tcp_recv(fd)
     let st = tcp_status()
     if st == 2 {
@@ -291,7 +367,16 @@ fn drain_idle(ep: Int, conns: {Int: Conn}) {
 
 // serve runs an HTTP server on port with the given number of worker processes. On SIGTERM or SIGINT it stops
 // accepting, lets in-flight requests finish (at most 10 s), closes idle connections and returns; the supervisor then exits 0.
-fn serve(port: Int, workers: Int, h: fn(String) -> String) {
+fn serve(port: Int, workers: Int, handler: fn(String) -> String) {
+    serve_streams(port, workers, handler, fn(id: String) -> String? = none)
+}
+
+// serve_streams is serve with streaming responses: when the handler's response carries an `X-Sable-Stream: <id>` header
+// (and `Transfer-Encoding: chunked`), the header is removed, the head is sent, and then `pull(id)` is called to get each
+// next chunk until it returns none. The connection closes afterwards. `pull` runs in the worker's event loop, so a slow
+// producer holds up that worker's other connections: give streaming services several workers. std/web wraps this.
+fn serve_streams(port: Int, workers: Int, handler: fn(String) -> String, pull: fn(String) -> String?) {
+    let h = Handlers { h: handler, pull: pull }
     let id = fork_workers(workers)
     let srv = tcp_listen_nb(port)
     if srv < 0 {
@@ -304,7 +389,7 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
     let ep = ev_new()
     ev_add(ep, srv, EV_IN)
     let conns: {Int: Conn} = {}
-    conns[-1] = Conn { buf: "", out: "", off: 0, last: 0, writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0, big: false }
+    conns[-1] = Conn { buf: "", out: "", off: 0, last: 0, writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0, big: false, stream: "" }
     var ticks = 0
     var drain_until = 0
     var srv_open = true
@@ -340,7 +425,7 @@ fn serve(port: Int, workers: Int, h: fn(String) -> String) {
                     tcp_close(c)
                     continue
                 }
-                conns[c] = Conn { buf: "", out: "", off: 0, last: now_ms(), writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0, big: false }
+                conns[c] = Conn { buf: "", out: "", off: 0, last: now_ms(), writing: false, keep: false, parts: [], plen: 0, tail: "", want: 0, big: false, stream: "" }
                 ev_add(ep, c, EV_IN)
             }
             continue

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+Streaming responses and Server-Sent Events: `serve_streams` (chunked transfer, producer pulled per chunk), `resp_stream`, `resp_sse`, `sse_data`, `sse_event` in std/web, works through the middleware chain. Tested end to end with Go's HTTP client (events arrive progressively). Part of #20 (WebSockets still open); an AI chat endpoint can now stream tokens to the browser.
 Map literals take their type from the context (`{"k": none}` for a `{String: Int?}`, in struct fields, `let` annotations and call arguments), `format` accepts sized integers for `%d`/`%x`, and `Set<U8>` works.
 `std/metrics`: Prometheus counters, gauges and histograms (`counter_add`, `gauge_set`, `histogram_observe`, `metrics_text`), `mw_metrics` (request count and latency, bearer-protected `GET /metrics`, heap/GC/uptime gauges) and `mw_trace` (W3C `traceparent` continuation, `req_trace_id`). `std/log` gains `log_json` for one-JSON-object-per-line logs. Closes #32 apart from a profiler.
 `std/tz`: IANA time zones from the system tz database (TZif versions 1-4): `tz_load`, `tz_offset`, `tz_abbrev`, `tz_is_dst`, `tz_local`, `tz_iso`, `tz_to_utc`, with the POSIX footer rule for dates after the last stored transition. Differentially tested against Go's time package on 6,800 instants over 17 zones (including Kathmandu, Lord Howe, Chatham). Closes #46.

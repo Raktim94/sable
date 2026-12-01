@@ -30,10 +30,16 @@ struct Request {
     raw: String // the request exactly as received
 }
 
+// Stream produces the chunks of a streaming response: next() returns the next piece, or none when the stream is over.
+struct Stream {
+    next: fn() -> String?
+}
+
 struct Response {
     status: Int
     headers: {String: String} // e.g. "Content-Type"; a body is always sent with its Content-Length
     body: String
+    stream: Stream? // set by resp_stream / resp_sse: the body is then produced chunk by chunk
 }
 
 // ---- requests ----
@@ -95,7 +101,7 @@ fn client_key(r: Request) -> String {
 fn resp_new(status: Int, ctype: String, body: String) -> Response {
     let h: {String: String} = {}
     h["Content-Type"] = ctype
-    Response { status: status, headers: h, body: body }
+    Response { status: status, headers: h, body: body, stream: none }
 }
 
 fn resp_text(status: Int, body: String) -> Response = resp_new(status, "text/plain; charset=utf-8", body)
@@ -114,8 +120,35 @@ fn resp_header(r: Response, name: String, value: String) -> Response {
         h[k] = r.headers[k]
     }
     h[name] = value
-    Response { status: r.status, headers: h, body: r.body }
+    Response { status: r.status, headers: h, body: r.body, stream: r.stream }
 }
+
+// resp_stream starts a streaming response: the headers go out at once and `next()` is called for every following
+// chunk until it returns none (chunked transfer encoding). It runs in the server loop, so a slow `next` holds up the
+// other connections of that worker process: use several workers for streaming services. The connection closes after
+// the last chunk.
+fn resp_stream(status: Int, ctype: String, next: fn() -> String?) -> Response {
+    let r = resp_new(status, ctype, "")
+    Response { ..r, stream: Stream { next: next } }
+}
+
+// resp_sse streams Server-Sent Events: have `next` return sse_data(...) / sse_event(...) strings.
+fn resp_sse(next: fn() -> String?) -> Response {
+    let r = resp_stream(200, "text/event-stream", next)
+    resp_header(resp_header(r, "Cache-Control", "no-cache"), "X-Accel-Buffering", "no")
+}
+
+// sse_data formats one SSE message (a multi-line value becomes several `data:` lines).
+fn sse_data(data: String) -> String {
+    let out: [String] = []
+    for line in split(data, "\n") {
+        out.push("data: " + replace(line, "\r", "") + "\n")
+    }
+    join_strings(out, "") + "\n"
+}
+
+// sse_event is sse_data with an event name; the name must not contain a newline.
+fn sse_event(name: String, data: String) -> String = "event: " + replace(replace(name, "\n", " "), "\r", " ") + "\n" + sse_data(data)
 
 // resp_to_http renders a response as HTTP text. Header names and values containing CR or LF are dropped
 // (header injection).
@@ -128,6 +161,37 @@ fn resp_to_http(r: Response) -> String {
         }
     }
     out
+}
+
+// web_wire renders a response for std/serve: a streaming response becomes a head with
+// `Transfer-Encoding: chunked` and an `X-Sable-Stream` id (the producer is parked in `reg`).
+fn web_wire(reg: StreamReg, r: Response) -> String {
+    if let st = r.stream {
+        reg.n += 1
+        let id = "s" + str(reg.n)
+        reg.streams[id] = st
+        let head = resp_to_http(Response { ..r, stream: none })
+        let swapped = replace(head, "Content-Length: 0\r\n", "Transfer-Encoding: chunked\r\n")
+        return with_header(swapped, "X-Sable-Stream: " + id)
+    }
+    resp_to_http(r)
+}
+
+struct StreamReg {
+    var n: Int
+    streams: {String: Stream}
+}
+
+// web_pull gives std/serve the next chunk of stream `id`; none ends it (and forgets the producer).
+fn web_pull(reg: StreamReg, id: String) -> String? {
+    if !has(reg.streams, id) {
+        return none
+    }
+    let c = reg.streams[id].next()
+    if c == none {
+        remove(reg.streams, id)
+    }
+    c
 }
 
 // ---- routing ----
@@ -351,5 +415,6 @@ fn mw_bearer(ok: fn(String) -> Bool) -> fn(fn(Request) -> Response) -> fn(Reques
 
 // web_serve runs h as an HTTP server (see std/serve for the connection limits and shutdown behaviour).
 fn web_serve(port: Int, workers: Int, h: fn(Request) -> Response) {
-    serve(port, workers, fn(raw: String) -> String = resp_to_http(h(req_parse(raw))))
+    let reg = StreamReg { n: 0, streams: {} }
+    serve_streams(port, workers, fn(raw: String) -> String = web_wire(reg, h(req_parse(raw))), fn(id: String) -> String? = web_pull(reg, id))
 }

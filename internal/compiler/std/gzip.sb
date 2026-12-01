@@ -539,7 +539,7 @@ fn mw_gzip(min_size: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Respo
             if !str_contains(to_lower(req_header(req, "accept-encoding")), "gzip") {
                 return r
             }
-            var out = Response { status: r.status, headers: r.headers, body: gzip_compress(r.body) }
+            var out = Response { ..r, body: gzip_compress(r.body) }
             out = resp_header(out, "Content-Encoding", "gzip")
             resp_header(out, "Vary", "Accept-Encoding")
         }

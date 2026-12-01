@@ -163,14 +163,14 @@ fn mw_static(root: String, prefix: String, max_age_seconds: Int) -> fn(fn(Reques
             base = resp_header(base, "Accept-Ranges", "bytes")
             base = resp_header(base, "Cache-Control", "public, max-age=" + str(max_age_seconds))
             if len(inm) > 0 && (inm == tag || inm == "*") {
-                return Response { status: 304, headers: base.headers, body: "" }
+                return Response { ..base, status: 304, body: "" }
             }
             let range = parse_range(req_header(req, "range"), len(body))
             if len(range) == 2 {
                 if range[0] < 0 {
                     return resp_header(resp_text(416, ""), "Content-Range", "bytes */" + str(len(body)))
                 }
-                let part = Response { status: 206, headers: base.headers, body: body[range[0]:range[1] + 1] }
+                let part = Response { ..base, status: 206, body: body[range[0]:range[1] + 1] }
                 return resp_header(part, "Content-Range", "bytes " + str(range[0]) + "-" + str(range[1]) + "/" + str(len(body)))
             }
             base

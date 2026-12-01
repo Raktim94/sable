@@ -1,0 +1,19 @@
+// Server for TestSSEStreaming: GET /events streams three events 150 ms apart, GET /ping answers normally.
+import "std/web"
+
+fn main() {
+    let app = router_new()
+    route_get(app, "/ping", fn(r: Request) -> Response = resp_text(200, "pong\n"))
+    route_get(app, "/events", fn(r: Request) -> Response {
+        var n = 0
+        resp_sse(fn() -> String? {
+            n += 1
+            if n > 3 {
+                return none
+            }
+            sleep_ms(150)
+            sse_event("tick", "number ${n}")
+        })
+    })
+    web_serve(parse_int(env("SSE_PORT")), 1, with_middleware(router_handler(app), [mw_security_headers]))
+}

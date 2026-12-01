@@ -1,0 +1,27 @@
+// Server-Sent Events formatting and the streaming plumbing of std/web (without a socket).
+import "std/web"
+
+fn main() {
+    print(sse_data("hello"))
+    print(sse_data("two\nlines"))
+    print(sse_event("token", "a\r\nb"))
+    print(sse_event("bad\nname", "x"))
+    var n = 0
+    let r = resp_sse(fn() -> String? {
+        n += 1
+        if n > 2 {
+            return none
+        }
+        sse_data("chunk ${n}")
+    })
+    println("${r.status} ${get_or(r.headers, "Content-Type", "")} ${get_or(r.headers, "Cache-Control", "")}")
+    let reg = StreamReg { n: 0, streams: {} }
+    let wire = web_wire(reg, r)
+    println(index_of(wire, "Transfer-Encoding: chunked\r\n") > 0)
+    println(index_of(wire, "Content-Length") < 0)
+    println(index_of(wire, "X-Sable-Stream: s1\r\n") > 0)
+    println(web_pull(reg, "s1") ?? "<end>")
+    println(web_pull(reg, "s1") ?? "<end>")
+    println(web_pull(reg, "s1") ?? "<end>")
+    println(web_pull(reg, "s1") ?? "<end>")
+}

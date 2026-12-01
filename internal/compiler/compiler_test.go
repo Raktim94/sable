@@ -1379,3 +1379,69 @@ func TestTZDifferential(t *testing.T) {
 		t.Fatalf("%d of %d instants differ", bad, len(exp))
 	}
 }
+
+// TestSSEStreaming serves Server-Sent Events from std/web and reads them with Go's HTTP client: the chunks must arrive
+// one by one (not all at the end), in order, and the server must keep answering ordinary requests afterwards.
+func TestSSEStreaming(t *testing.T) {
+	exe := build(t, "../../tests/tools/sse_server.sb")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip("no loopback")
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), fmt.Sprintf("SSE_PORT=%d", port))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	url := fmt.Sprintf("http://127.0.0.1:%d", port)
+	var resp *http.Response
+	for i := 0; i < 50; i++ {
+		resp, err = http.Get(url + "/events")
+		if err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" || len(resp.TransferEncoding) == 0 || resp.TransferEncoding[0] != "chunked" {
+		t.Fatalf("content type %q, transfer encoding %v", ct, resp.TransferEncoding)
+	}
+	if resp.Header.Get("X-Sable-Stream") != "" {
+		t.Error("the internal stream header leaked to the client")
+	}
+	rd := bufio.NewReader(resp.Body)
+	start := time.Now()
+	var arrivals []time.Duration
+	var got []string
+	for {
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			break
+		}
+		if strings.HasPrefix(line, "data:") {
+			got = append(got, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+			arrivals = append(arrivals, time.Since(start))
+		}
+	}
+	if strings.Join(got, "|") != "number 1|number 2|number 3" {
+		t.Fatalf("events %v", got)
+	}
+	if arrivals[2]-arrivals[0] < 200*time.Millisecond {
+		t.Errorf("events were not delivered progressively: %v", arrivals)
+	}
+	r2, err := http.Get(url + "/ping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r2.Body)
+	r2.Body.Close()
+	if string(b) != "pong\n" {
+		t.Errorf("ping after a stream: %q", b)
+	}
+}

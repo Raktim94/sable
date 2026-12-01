@@ -283,6 +283,32 @@ fn main() -> Unit! {
 }
 ```
 
+## Streaming (Server-Sent Events)
+
+`resp_sse` streams a response piece by piece: the function you give it is called for every next chunk and returns
+`none` when the stream is over. This is what a chat page needs to show tokens as they arrive:
+
+```sable
+import "std/web"
+
+fn main() {
+    let app = router_new()
+    route_get(app, "/events", fn(r: Request) -> Response {
+        var n = 0
+        resp_sse(fn() -> String? {
+            n += 1
+            if n > 3 { return none }
+            sleep_ms(200)
+            sse_event("tick", "number ${n}")
+        })
+    })
+    web_serve(8080, 2, router_handler(app))
+}
+```
+
+In the browser: `new EventSource("/events").addEventListener("tick", e => console.log(e.data))`. The producer runs in the
+server loop, so give streaming services several worker processes.
+
 ## Standard library
 
 Import what you need; everything is written in Sable and compiled into your program (unused functions are dropped).

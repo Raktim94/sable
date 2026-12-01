@@ -677,16 +677,27 @@ the proxy closes first and never reuses a connection this server already dropped
     const EV_IN = 1
     const EV_OUT = 4
     struct Conn
+    struct Handlers
+        Handlers bundles the request handler with the function that pulls the next chunk of a streaming response.
     fn pending_need(buf: String) -> Int
         pending_need: total bytes of the request being received once its headers are complete, else 0.
     fn last3(s: String) -> String
     fn big_adjust(conns:
         The count of connections holding a big pending body lives in conns[-1].plen (a bookkeeping entry, never a socket).
+    fn stream_id(resp: String) -> String
+        stream_id returns the id in a response's `X-Sable-Stream` header ("" for an ordinary response).
+    fn strip_stream_header(resp: String) -> String
+    fn chunk_hex(n: Int) -> String
     fn drain_idle(ep: Int, conns:
         drain_idle closes every connection that is between requests (nothing buffered, nothing to write).
-    fn serve(port: Int, workers: Int, h: fn(String) -> String)
+    fn serve(port: Int, workers: Int, handler: fn(String) -> String)
         serve runs an HTTP server on port with the given number of worker processes. On SIGTERM or SIGINT it stops
         accepting, lets in-flight requests finish (at most 10 s), closes idle connections and returns; the supervisor then exits 0.
+    fn serve_streams(port: Int, workers: Int, handler: fn(String) -> String, pull: fn(String) -> String?)
+        serve_streams is serve with streaming responses: when the handler's response carries an `X-Sable-Stream: <id>` header
+        (and `Transfer-Encoding: chunked`), the header is removed, the head is sent, and then `pull(id)` is called to get each
+        next chunk until it returns none. The connection closes afterwards. `pull` runs in the worker's event loop, so a slow
+        producer holds up that worker's other connections: give streaming services several workers. std/web wraps this.
 
 ## std/session
 
@@ -976,6 +987,8 @@ State kept by a middleware (rate-limit counters) lives in the worker process tha
 workers each counts separately.
 
     struct Request
+    struct Stream
+        Stream produces the chunks of a streaming response: next() returns the next piece, or none when the stream is over.
     struct Response
     fn req_parse(raw: String) -> Request
         req_parse builds a Request from raw HTTP text (what std/serve hands a handler).
@@ -993,9 +1006,26 @@ workers each counts separately.
     fn resp_redirect(location: String) -> Response
     fn resp_header(r: Response, name: String, value: String) -> Response
         resp_header returns a copy of r with one more header (the header lines are validated when the response is sent).
+    fn resp_stream(status: Int, ctype: String, next: fn() -> String?) -> Response
+        resp_stream starts a streaming response: the headers go out at once and `next()` is called for every following
+        chunk until it returns none (chunked transfer encoding). It runs in the server loop, so a slow `next` holds up the
+        other connections of that worker process: use several workers for streaming services. The connection closes after
+        the last chunk.
+    fn resp_sse(next: fn() -> String?) -> Response
+        resp_sse streams Server-Sent Events: have `next` return sse_data(...) / sse_event(...) strings.
+    fn sse_data(data: String) -> String
+        sse_data formats one SSE message (a multi-line value becomes several `data:` lines).
+    fn sse_event(name: String, data: String) -> String
+        sse_event is sse_data with an event name; the name must not contain a newline.
     fn resp_to_http(r: Response) -> String
         resp_to_http renders a response as HTTP text. Header names and values containing CR or LF are dropped
         (header injection).
+    fn web_wire(reg: StreamReg, r: Response) -> String
+        web_wire renders a response for std/serve: a streaming response becomes a head with
+        `Transfer-Encoding: chunked` and an `X-Sable-Stream` id (the producer is parked in `reg`).
+    struct StreamReg
+    fn web_pull(reg: StreamReg, id: String) -> String?
+        web_pull gives std/serve the next chunk of stream `id`; none ends it (and forgets the producer).
     struct Route
     struct Router
     fn router_new() -> Router

@@ -1,0 +1,24 @@
+data: hello
+
+data: two
+data: lines
+
+event: token
+data: a
+data: b
+
+event: bad name
+data: x
+
+200 text/event-stream no-cache
+true
+true
+true
+data: chunk 1
+
+
+data: chunk 2
+
+
+<end>
+<end>
