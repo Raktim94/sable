@@ -20,4 +20,8 @@ fn main() -> Unit! {
     println(set_has(s, 7))
     let m: {String: Int?} = {"z": none}
     println(m["z"] ?? -1)
+    let ps: [(Int, Int?)] = [(1, 2), (3, none)]
+    for p in ps { println(p.1 ?? 0) }
+    let t: (Int, String?) = (1, "x")
+    println(t)
 }

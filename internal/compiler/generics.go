@@ -370,8 +370,8 @@ func (c *Checker) genericStructLit(x *StructLit, g *StructDecl) *StructDecl {
 	if x.Want != nil { // type arguments the fields cannot show (`Set { m: {} }`) come from the expected type
 		if info, ok := instInfos[x.Want.Name]; ok && info.base == g.Name && len(info.args) == len(g.TypeParams) {
 			for i, p := range g.TypeParams {
-				if _, done := bind[p]; !done {
-					bind[p] = info.args[i]
+				if got, done := bind[p]; !done || (got != info.args[i] && assignable(info.args[i], got)) {
+					bind[p] = info.args[i] // e.g. a plain Int where the context wants an Int?
 				}
 			}
 		}
