@@ -14,7 +14,7 @@ sable test                               # runs test_* functions in *_test.sb fi
 sable fmt                                # formats in place
 sable doc all                            # signatures of the whole standard library
 ```
-Fix errors by their `code` and `help`; warnings (`W0001` unused variable) never fail a build; silence one by naming the variable `_x`.
+Fix errors by their `code` and `help` (some diagnostics carry `fixes`: byte-offset edits you can apply as is; `sable explain CODE` has a failing and a fixed example); warnings (`W0001` unused variable) never fail a build; silence one by naming the variable `_x`.
 
 ## Language in one screen
 ```text

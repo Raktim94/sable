@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1174,6 +1175,48 @@ func TestGracefulShutdown(t *testing.T) {
 		if c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second); err == nil {
 			c.Close()
 			t.Errorf("%v: port still accepting after shutdown", sig)
+		}
+	}
+}
+
+// applyFixes applies the first fix of every diagnostic that has one (edits are byte-offset replacements).
+func applyFixes(src string, ds *compiler.Diagnostics) string {
+	type ed struct {
+		a, b int
+		t    string
+	}
+	var eds []ed
+	for _, d := range ds.List {
+		if len(d.Fixes) > 0 {
+			for _, e := range d.Fixes[0].Edits {
+				eds = append(eds, ed{e.Start.Off, e.End.Off, e.Text})
+			}
+		}
+	}
+	sort.Slice(eds, func(i, j int) bool { return eds[i].a > eds[j].a })
+	for _, e := range eds {
+		src = src[:e.a] + e.t + src[e.b:]
+	}
+	return src
+}
+
+// TestMachineApplicableFixes: the fixes in check --json repair the program they were reported for.
+func TestMachineApplicableFixes(t *testing.T) {
+	cases := map[string]string{
+		"let to var": "fn main() {\n    let n = 1\n    n = 2\n    println(n)\n}\n",
+		"unused":     "fn main() {\n    let unused = 5\n    println(1)\n}\n",
+	}
+	for name, src := range cases {
+		_, ds := compiler.Frontend("fix.sb", src)
+		if len(ds.List) == 0 {
+			t.Fatalf("%s: expected a diagnostic", name)
+		}
+		fixed := applyFixes(src, ds)
+		if fixed == src {
+			t.Fatalf("%s: no fix was offered for %+v", name, ds.List)
+		}
+		if _, ds2 := compiler.Frontend("fix.sb", fixed); len(ds2.List) != 0 {
+			t.Fatalf("%s: still reports %+v after the fix:\n%s", name, ds2.List, fixed)
 		}
 	}
 }

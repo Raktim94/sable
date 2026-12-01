@@ -39,7 +39,7 @@
 - [x] B2 `err_wrap(e, "context")`
 - [ ] B3 DWARF line info so gdb works
 - [x] B4 source-line snippet + caret in text diagnostics
-- [ ] B5 `sable check --json` fix suggestions (safe ones only)
+- [x] B5 `sable check --json` fix suggestions (E0220, W0001; more to add)
 - [x] B6 warnings: unused variable (W0001); unreachable code and shadowing still open
 - [x] B7 `sable explain E0210` long-form docs
 - [ ] B8 allocation profiler `sable profile`

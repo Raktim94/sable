@@ -591,7 +591,8 @@ type Symbol struct {
 	Name    string
 	Ty      Type
 	Mutable bool
-	Boxed   bool // a `var` captured by a closure lives in a heap cell shared with the closure
-	Slot    int  // assigned by codegen
-	Used    bool // read (or assigned) at least once; drives the unused-variable warning
+	Boxed   bool    // a `var` captured by a closure lives in a heap cell shared with the closure
+	Slot    int     // assigned by codegen
+	Used    bool    // read (or assigned) at least once; drives the unused-variable warning
+	LetKw   *[2]Pos // the `let` keyword of the declaring statement (for the let -> var fix)
 }

@@ -177,6 +177,7 @@ func (c *Checker) warnUnused() {
 		c.ds.File = l.file
 		d := c.ds.warn("W0001", "name", l.start, l.end, fmt.Sprintf("unused variable `%s`", n))
 		d.Help = fmt.Sprintf("remove it, or rename it `_%s` to silence this warning", n)
+		d.Fixes = []Fix{{Title: fmt.Sprintf("rename to `_%s`", n), Edits: []Edit{{Start: l.start, End: l.end, Text: "_" + n}}}}
 		c.ds.File = keep
 	}
 }
@@ -970,6 +971,10 @@ func (c *Checker) checkStmt(st Stmt) {
 			ty = tyErr
 		}
 		s.Sym = c.declare(s.Name, ty, s.Mutable, s.NameStart, s.End)
+		if !s.Mutable {
+			kw := [2]Pos{s.Start, {Off: s.Start.Off + 3, Line: s.Start.Line, Col: s.Start.Col + 3}}
+			s.Sym.LetKw = &kw
+		}
 		c.lets = append(c.lets, letInfo{s.Sym, c.ds.File, s.NameStart, Pos{s.NameStart.Off + len(s.Name), s.NameStart.Line, s.NameStart.Col + len(s.Name)}})
 	case *AssignStmt:
 		c.checkExpr(s.Target)
@@ -980,6 +985,9 @@ func (c *Checker) checkStmt(st Stmt) {
 			if t.Sym != nil && !t.Sym.Mutable {
 				d := c.ds.add("E0220", "mutability", t.Start, t.End, fmt.Sprintf("cannot assign to `%s`: it was declared with `let`", t.Name))
 				d.Help = "declare it with `var` to allow reassignment"
+				if t.Sym.LetKw != nil {
+					d.Fixes = []Fix{{Title: fmt.Sprintf("declare `%s` with `var`", t.Name), Edits: []Edit{{Start: t.Sym.LetKw[0], End: t.Sym.LetKw[1], Text: "var"}}}}
+				}
 			}
 		case *IndexExpr:
 			// array elements are mutable

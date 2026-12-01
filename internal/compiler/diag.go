@@ -28,6 +28,20 @@ type Diagnostic struct {
 	Actual   string `json:"actual,omitempty"`
 	Help     string `json:"help,omitempty"`
 	Severity string `json:"severity,omitempty"` // "warning"; empty means error
+	Fixes    []Fix  `json:"fixes,omitempty"`    // machine-applicable edits that resolve the diagnostic
+}
+
+// Fix is one safe, mechanical resolution of a diagnostic: apply all of its edits (non-overlapping, any order).
+type Fix struct {
+	Title string `json:"title"`
+	Edits []Edit `json:"edits"`
+}
+
+// Edit replaces the source between Start and End (byte offsets) with Text.
+type Edit struct {
+	Start Pos    `json:"start"`
+	End   Pos    `json:"end"`
+	Text  string `json:"text"`
 }
 
 // IsWarning reports whether d is a non-fatal warning.
