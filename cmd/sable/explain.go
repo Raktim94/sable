@@ -66,6 +66,21 @@ func cmdExplain(args []string, w io.Writer) int {
 	if cells[0] != code {
 		fmt.Fprintf(w, "\nDocumented together with: %s\n", cells[0])
 	}
+	if long := explainLong(docs.Explain, code); long != "" {
+		fmt.Fprintf(w, "\n%s\n", long)
+	}
 	fmt.Fprintln(w, "\nAll codes: https://github.com/Raktim94/sable/blob/main/docs/diagnostics.md")
 	return 0
+}
+
+// explainLong returns the section of explain.md for code (without its heading), or "".
+func explainLong(md, code string) string {
+	parts := strings.Split("\n"+md, "\n## ")
+	for _, p := range parts[1:] {
+		head, body, _ := strings.Cut(p, "\n")
+		if strings.TrimSpace(head) == code {
+			return strings.TrimSpace(body)
+		}
+	}
+	return ""
 }

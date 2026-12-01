@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+`sable explain Exxxx` prints a long-form explanation with a failing and a fixed example for the common codes (docs/explain.md; the test suite compiles every example). Part of #33.
 Automatic JSON: `json_encode(x)`, `json_decode(text)`, `to_json(x)` and `from_json(j)` for any struct, enum, array, String-keyed map, tuple and optional, generated per type by the compiler (no reflection, no boilerplate). Decoding validates the shape and reports the path of the first mismatch (`tags: [1]: expected a string, found an integer`). `let x: T = f()?` now passes `T!` as the expected type to `f()`, so return-only type parameters infer through `?`. Closes #15.
 Map keys can be Bool, structs, enums and arrays (of hashable parts), hashed and compared structurally; `Set<T>` works for them too. Float, function, map and optional keys are still E0295. Part of #11 (insertion-ordered maps landed with #49).
 `T?!` parses and works: a result whose value may be `none` (`fn find(n: Int) -> Int?!`, `return none`). Closes #50.

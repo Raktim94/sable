@@ -7,3 +7,8 @@ import _ "embed"
 //
 //go:embed diagnostics.md
 var Diagnostics string
+
+// Explain holds the long-form explanations printed after the table row by `sable explain`.
+//
+//go:embed explain.md
+var Explain string

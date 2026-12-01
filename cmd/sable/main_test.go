@@ -4,8 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/raktim94/sable/docs"
+	"github.com/raktim94/sable/internal/compiler"
 )
 
 func TestNewTestFmtFlow(t *testing.T) {
@@ -83,5 +87,47 @@ func TestExplain(t *testing.T) {
 	b.Reset()
 	if code := cmdExplain([]string{"E9999"}, &b); code != 1 {
 		t.Fatalf("unknown code should exit 1, got %d", code)
+	}
+}
+
+// TestExplainExamples: every long-form explanation has a `bad` example that reports exactly its code and a
+// `fixed` example that compiles, so the explanations cannot rot.
+func TestExplainExamples(t *testing.T) {
+	sections := strings.Split("\n"+docs.Explain, "\n## ")[1:]
+	if len(sections) < 20 {
+		t.Fatalf("only %d explanations", len(sections))
+	}
+	block := regexp.MustCompile("(?s)```(bad|fixed)\\n(.*?)```")
+	for _, sec := range sections {
+		code, body, _ := strings.Cut(sec, "\n")
+		code = strings.TrimSpace(code)
+		if _, ok := explainCode(docs.Diagnostics, code); !ok {
+			t.Errorf("%s: explained but not in diagnostics.md", code)
+		}
+		seen := map[string]bool{}
+		for _, m := range block.FindAllStringSubmatch(body, -1) {
+			seen[m[1]] = true
+			_, ds := compiler.Frontend(code+"_"+m[1]+".sb", m[2])
+			var got []string
+			for _, d := range ds.List {
+				if d.Severity == "" {
+					got = append(got, d.Code)
+				}
+			}
+			if m[1] == "bad" {
+				found := false
+				for _, g := range got {
+					found = found || g == code
+				}
+				if !found {
+					t.Errorf("%s: bad example gives %v", code, got)
+				}
+			} else if len(got) > 0 {
+				t.Errorf("%s: fixed example gives %v", code, got)
+			}
+		}
+		if !seen["bad"] || !seen["fixed"] {
+			t.Errorf("%s: needs a bad and a fixed example", code)
+		}
 	}
 }
