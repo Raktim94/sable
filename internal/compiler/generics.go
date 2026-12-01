@@ -158,6 +158,9 @@ func (c *Checker) instFunc(g *FuncDecl, args []Type) *FuncDecl {
 	if g.Name == "debug_string" && len(args) == 1 {
 		c.genDebugBody(fn, args[0])
 	}
+	if (g.Name == "to_json" || g.Name == "from_json") && len(args) == 1 && g.File == "std/json" {
+		c.genJSONBody(fn, args[0])
+	}
 	c.pending = append(c.pending, fn)
 	return fn
 }

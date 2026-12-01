@@ -1,0 +1,47 @@
+// Automatic JSON: json_encode / json_decode / to_json / from_json for any struct, enum, array, map, tuple, optional.
+import "std/json"
+import "std/option"
+
+struct Address { city: String, zip: Int? }
+struct User { name: String, age: Int, score: Float, admin: Bool, tags: [String], addr: Address, nick: String? }
+struct Box<T> { v: T }
+struct Member { name: String, age: Int }
+struct Team { name: String, members: [Member], lead: Member?, shapes: [Shape], scores: {String: Int} }
+enum Shape { Dot, Circle(Int), Rect(Int, Int), Named(String) }
+struct Strict { name: String, age: Int, tags: [String] }
+enum Kind { A, B(Int) }
+
+fn try(src: String) {
+    let r: Strict! = json_decode(src)
+    if let u = r { println("ok ${u.name}") } else e { println("error: ${err_msg(e)}") }
+}
+
+fn main() -> Unit! {
+    let u = User { name: "ann", age: 31, score: 2.5, admin: false, tags: ["a", "b"], addr: Address { city: "Pune", zip: none }, nick: none }
+    let text = json_encode(u)
+    println(text)
+    let back: User = json_decode(text)?
+    println(back)
+
+    let t = Team { name: "x", members: [Member { name: "a", age: 1 }], lead: Member { name: "b", age: 2 }, shapes: [Dot, Circle(3), Rect(2, 4), Named("q")], scores: {"k": 5} }
+    let tt = json_encode(t)
+    println(tt)
+    let tb: Team = json_decode(tt)?
+    println(tb)
+    println(json_encode(Box { v: [1, 2] }))
+    let bx: Box<[Int]> = json_decode("{\"v\": [7, 8]}")?
+    println(bx)
+    println(json_encode((1, "a", true)))
+    let tp: (Int, String) = json_decode("[3, \"z\"]")?
+    println(tp)
+    println(json_encode([Some(1), None]))
+
+    try("{\"name\": \"a\", \"age\": 1, \"tags\": [\"x\"]}")
+    try("{\"name\": \"a\", \"age\": \"1\", \"tags\": []}")
+    try("{\"name\": \"a\", \"tags\": []}")
+    try("{\"name\": \"a\", \"age\": 1, \"tags\": [\"x\", 2]}")
+    try("[1]")
+    try("{bad")
+    let k: Kind! = json_decode("{\"C\": 1}")
+    if let v = k { println("?") } else e { println("error: ${err_msg(e)}") }
+}

@@ -51,7 +51,7 @@
 - [x] C3 HTTP request parser (method, path, query, headers, body) with limits
 - [x] C4 response builder, status helpers, content types
 - [x] C5 router: std/router (`:param` segments, trailing `*`, `route_is`)
-- [ ] C6 JSON encode/decode with schema validation
+- [x] C6 JSON encode/decode: `json_encode(x)` / `json_decode(text)` generated per type (shape validation with error paths; no value-range schemas yet)
 - [ ] C7 static file serving (helper `safe_rel_path` exists in std/http; no serve function yet)
 - [x] C8 cookies, signed sessions/tokens, CSRF token helper (std/session)
 - [ ] C9 template includes/layouts

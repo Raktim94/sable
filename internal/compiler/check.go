@@ -668,6 +668,10 @@ func (c *Checker) preLambda(e Expr, want Type) {
 			wp, wr := lamWantOf(want)
 			c.checkLambda(lam, wp, wr)
 		}
+	case *TryExpr: // `let x: T = f()?`: f() is expected to give a T!
+		if want.Kind != TErr && want.Kind != TResult && want.Kind != TFail && want.Kind != TNone {
+			c.preLambda(x.X, resultOf(want))
+		}
 	case *ArrayLit:
 		if want.Kind == TArray && !want.Opt {
 			if x.Want == nil {

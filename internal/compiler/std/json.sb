@@ -549,3 +549,172 @@ fn json_float_or(v: Json, d: Float) -> Float {
         }
     }
 }
+
+// ---- automatic encoding of any value: to_json / from_json / json_encode / json_decode ----
+// The compiler writes the bodies of to_json<T> and from_json<T> for every type T they are used with (see
+// jsongen.go). Structs are objects keyed by field name, enums are "Variant" or {"Variant": v} or
+// {"Variant": [a, b]}, T? is the value or null, tuples are arrays, maps need String keys to decode. Decoding
+// reports the path of the first mismatch (e.g. `tags[1]: expected a string, found number`).
+//
+//   let u: User = json_decode(text)?        // or: let u: User = from_json(json_parse(text)?)?
+//   let text = json_encode(u)
+
+fn to_json<T>(x: T) -> Json {
+    JNull
+}
+
+fn from_json<T>(j: Json) -> T! {
+    fail("from_json stub")
+}
+
+fn json_encode<T>(x: T) -> String = json_stringify(to_json(x))
+
+fn json_decode<T>(src: String) -> T! {
+    let j = json_parse(src)?
+    from_json(j)
+}
+
+fn json_kind(j: Json) -> String {
+    match j {
+        JNull => {
+            return "null"
+        }
+        JBool(b) => {
+            return "a boolean"
+        }
+        JNum(n) => {
+            return "an integer"
+        }
+        JFloat(f) => {
+            return "a number"
+        }
+        JStr(s) => {
+            return "a string"
+        }
+        JArr(a) => {
+            return "an array"
+        }
+        JObj(o) => {
+            return "an object"
+        }
+    }
+}
+
+fn json_is_null(j: Json) -> Bool {
+    match j {
+        JNull => {
+            return true
+        }
+        _ => {
+            return false
+        }
+    }
+}
+
+fn json_as_int(j: Json) -> Int! {
+    match j {
+        JNum(n) => {
+            return n
+        }
+        _ => {
+            return fail("expected an integer, found " + json_kind(j))
+        }
+    }
+}
+
+fn json_as_float(j: Json) -> Float! {
+    match j {
+        JFloat(f) => {
+            return f
+        }
+        JNum(n) => {
+            return float(n)
+        }
+        _ => {
+            return fail("expected a number, found " + json_kind(j))
+        }
+    }
+}
+
+fn json_as_bool(j: Json) -> Bool! {
+    match j {
+        JBool(b) => {
+            return b
+        }
+        _ => {
+            return fail("expected a boolean, found " + json_kind(j))
+        }
+    }
+}
+
+fn json_as_str(j: Json) -> String! {
+    match j {
+        JStr(s) => {
+            return s
+        }
+        _ => {
+            return fail("expected a string, found " + json_kind(j))
+        }
+    }
+}
+
+fn json_as_arr(j: Json) -> [Json]! {
+    match j {
+        JArr(a) => {
+            return a
+        }
+        _ => {
+            return fail("expected an array, found " + json_kind(j))
+        }
+    }
+}
+
+fn json_as_obj(j: Json) -> {String: Json}! {
+    match j {
+        JObj(o) => {
+            return o
+        }
+        _ => {
+            return fail("expected an object, found " + json_kind(j))
+        }
+    }
+}
+
+fn json_field(obj: {String: Json}, name: String) -> Json = get_or(obj, name, JNull)
+
+fn json_variant_obj(name: String, payload: Json) -> Json {
+    let m: {String: Json} = {}
+    m[name] = payload
+    JObj(m)
+}
+
+// json_variant splits an encoded enum value into its variant name and payload.
+fn json_variant(j: Json) -> (String, Json)! {
+    match j {
+        JStr(s) => {
+            return (s, JNull)
+        }
+        JObj(o) => {
+            let ks = keys(o)
+            if len(ks) != 1 {
+                return fail("expected an object with exactly one variant key")
+            }
+            return (ks[0], o[ks[0]])
+        }
+        _ => {
+            return fail("expected a variant name or an object, found " + json_kind(j))
+        }
+    }
+}
+
+// json_ctx prefixes a decoding error with the field or index it happened in.
+fn json_ctx<T>(r: T!, ctx: String) -> T! {
+    if let v = r {
+        return v
+    } else e {
+        if ctx == "" {
+            return fail(err_msg(e))
+        }
+        return fail(ctx + ": " + err_msg(e))
+    }
+}

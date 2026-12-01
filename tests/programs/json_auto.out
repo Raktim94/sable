@@ -1,0 +1,16 @@
+{"addr":{"city":"Pune","zip":null},"admin":false,"age":31,"name":"ann","nick":null,"score":2.5,"tags":["a","b"]}
+User { name: "ann", age: 31, score: 2.5, admin: false, tags: ["a", "b"], addr: Address { city: "Pune", zip: none }, nick: none }
+{"lead":{"age":2,"name":"b"},"members":[{"age":1,"name":"a"}],"name":"x","scores":{"k":5},"shapes":["Dot",{"Circle":3},{"Rect":[2,4]},{"Named":"q"}]}
+Team { name: "x", members: [Member { name: "a", age: 1 }], lead: Some(Member { name: "b", age: 2 }), shapes: [Dot, Circle(3), Rect(2, 4), Named("q")], scores: {"k": 5} }
+{"v":[1,2]}
+Box { v: [7, 8] }
+[1,"a",true]
+(3, "z")
+[{"Some":1},"None"]
+ok a
+error: age: expected an integer, found a string
+error: age: expected an integer, found null
+error: tags: [1]: expected a string, found an integer
+error: expected an object, found an array
+error: invalid JSON at byte 1: object key must be a string
+error: unknown variant C

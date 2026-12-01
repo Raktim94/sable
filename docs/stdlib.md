@@ -237,6 +237,24 @@ control characters in strings, bad escapes, leading zeros, and input over 1 MiB.
     fn json_str_or(v: Json, d: String) -> String
     fn json_int_or(v: Json, d: Int) -> Int
     fn json_float_or(v: Json, d: Float) -> Float
+    fn to_json<T>(x: T) -> Json
+    fn from_json<T>(j: Json) -> T!
+    fn json_encode<T>(x: T) -> String
+    fn json_decode<T>(src: String) -> T!
+    fn json_kind(j: Json) -> String
+    fn json_is_null(j: Json) -> Bool
+    fn json_as_int(j: Json) -> Int!
+    fn json_as_float(j: Json) -> Float!
+    fn json_as_bool(j: Json) -> Bool!
+    fn json_as_str(j: Json) -> String!
+    fn json_as_arr(j: Json) -> [Json]!
+    fn json_as_obj(j: Json) ->
+    fn json_field(obj:
+    fn json_variant_obj(name: String, payload: Json) -> Json
+    fn json_variant(j: Json) -> (String, Json)!
+        json_variant splits an encoded enum value into its variant name and payload.
+    fn json_ctx<T>(r: T!, ctx: String) -> T!
+        json_ctx prefixes a decoding error with the field or index it happened in.
 
 ## std/list
 
