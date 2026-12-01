@@ -1,0 +1,24 @@
+import "std/utf8"
+
+fn main() {
+    let s = "héllo, 世界 😀"
+    println(len(s))
+    println(utf8_len(s))
+    println(runes("hé世😀"))
+    println(rune_string(233) + rune_string(19990) + rune_string(128512))
+    println(utf8_chars("aé世😀"))
+    println(utf8_substr(s, 1, 4))
+    println(utf8_substr(s, 7, 2))
+    println(utf8_reverse("abé世"))
+    println(utf8_upper("héllo wörld ñ ÿ αβγ привет"))
+    println(utf8_lower("HÉLLO WÖRLD Ñ ΑΒΓ ПРИВЕТ"))
+    println(utf8_valid(s))
+    println(utf8_valid("bad" + chr(255) + "x"))
+    println(utf8_valid(chr(192) + chr(128)))
+    println(utf8_valid(chr(237) + chr(160) + chr(128)))
+    println(utf8_len("a" + chr(255) + "b"))
+    println(runes("a" + chr(255)))
+    println(utf8_from_runes([72, 105, 233, 128512]))
+    println(rune_string(55296) == rune_string(65533))
+    println(utf8_len(""))
+}

@@ -1,0 +1,246 @@
+// std/utf8: Unicode text on top of Sable's byte strings. `len(s)` counts bytes; use utf8_len for characters (code points).
+// A rune is an Int holding a code point (U+0000..U+10FFFF); the replacement character U+FFFD stands for invalid input.
+//
+//   utf8_len("héllo") == 5          runes("hé") == [104, 233]          rune_string(233) == "é"
+//
+// Case mapping (utf8_upper / utf8_lower) covers the one-to-one mappings of ASCII, Latin-1, Latin Extended-A, Greek and
+// Cyrillic; characters outside those tables, and one-to-many cases like "ß" -> "SS", are left unchanged.
+
+const REPLACEMENT = 65533
+
+fn is_cont(b: Int) -> Bool = b >= 128 && b < 192
+
+// utf8_decode returns the rune that starts at byte i and its length in bytes, as rune * 8 + length (so one Int carries both).
+// An invalid or truncated sequence decodes as U+FFFD with length 1 (overlong forms, surrogates and values above U+10FFFF are invalid).
+fn utf8_decode(s: String, i: Int) -> Int {
+    let n = len(s)
+    let b0 = char_at(s, i)
+    if b0 < 128 {
+        return b0 * 8 + 1
+    }
+    if b0 >= 194 && b0 < 224 {
+        if i + 1 < n && is_cont(char_at(s, i + 1)) {
+            return (((b0 & 31) << 6) | (char_at(s, i + 1) & 63)) * 8 + 2
+        }
+    } else if b0 >= 224 && b0 < 240 {
+        if i + 2 < n && is_cont(char_at(s, i + 1)) && is_cont(char_at(s, i + 2)) {
+            let r = ((b0 & 15) << 12) | ((char_at(s, i + 1) & 63) << 6) | (char_at(s, i + 2) & 63)
+            if r >= 2048 && !(r >= 55296 && r < 57344) {
+                return r * 8 + 3
+            }
+        }
+    } else if b0 >= 240 && b0 < 245 {
+        if i + 3 < n && is_cont(char_at(s, i + 1)) && is_cont(char_at(s, i + 2)) && is_cont(char_at(s, i + 3)) {
+            let r = ((b0 & 7) << 18) | ((char_at(s, i + 1) & 63) << 12) | ((char_at(s, i + 2) & 63) << 6) | (char_at(s, i + 3) & 63)
+            if r >= 65536 && r <= 1114111 {
+                return r * 8 + 4
+            }
+        }
+    }
+    REPLACEMENT * 8 + 1
+}
+
+// utf8_valid reports whether s is well-formed UTF-8.
+fn utf8_valid(s: String) -> Bool {
+    var i = 0
+    while i < len(s) {
+        let d = utf8_decode(s, i)
+        if d >> 3 == REPLACEMENT && (d & 7) == 1 {
+            return false
+        }
+        i += d & 7
+    }
+    true
+}
+
+// utf8_len counts the characters (code points) in s; each invalid byte counts as one.
+fn utf8_len(s: String) -> Int {
+    var i = 0
+    var n = 0
+    while i < len(s) {
+        i += utf8_decode(s, i) & 7
+        n += 1
+    }
+    n
+}
+
+// runes decodes s into its code points.
+fn runes(s: String) -> [Int] {
+    let out: [Int] = []
+    var i = 0
+    while i < len(s) {
+        let d = utf8_decode(s, i)
+        push(out, d >> 3)
+        i += d & 7
+    }
+    out
+}
+
+// rune_string encodes one code point as UTF-8; surrogates and values above U+10FFFF become U+FFFD.
+fn rune_string(r: Int) -> String {
+    if r < 0 || r > 1114111 || (r >= 55296 && r < 57344) {
+        return rune_string(REPLACEMENT)
+    }
+    if r < 128 {
+        return chr(r)
+    }
+    if r < 2048 {
+        return chr(192 | (r >> 6)) + chr(128 | (r & 63))
+    }
+    if r < 65536 {
+        return chr(224 | (r >> 12)) + chr(128 | ((r >> 6) & 63)) + chr(128 | (r & 63))
+    }
+    chr(240 | (r >> 18)) + chr(128 | ((r >> 12) & 63)) + chr(128 | ((r >> 6) & 63)) + chr(128 | (r & 63))
+}
+
+// utf8_from_runes encodes a list of code points.
+fn utf8_from_runes(rs: [Int]) -> String {
+    let parts: [String] = []
+    for r in rs {
+        push(parts, rune_string(r))
+    }
+    join_strings(parts, "")
+}
+
+// utf8_chars splits s into one string per character.
+fn utf8_chars(s: String) -> [String] {
+    let out: [String] = []
+    var i = 0
+    while i < len(s) {
+        let n = utf8_decode(s, i) & 7
+        push(out, substr(s, i, n))
+        i += n
+    }
+    out
+}
+
+// utf8_substr returns n characters of s starting at character index start (clamped to the string).
+fn utf8_substr(s: String, start: Int, n: Int) -> String {
+    let cs = utf8_chars(s)
+    var from = start
+    if from < 0 {
+        from = 0
+    }
+    var to = from + n
+    if to > len(cs) {
+        to = len(cs)
+    }
+    let parts: [String] = []
+    var k = from
+    while k < to {
+        push(parts, cs[k])
+        k += 1
+    }
+    join_strings(parts, "")
+}
+
+// utf8_reverse reverses s by characters.
+fn utf8_reverse(s: String) -> String {
+    let cs = utf8_chars(s)
+    let parts: [String] = []
+    var k = len(cs) - 1
+    while k >= 0 {
+        push(parts, cs[k])
+        k -= 1
+    }
+    join_strings(parts, "")
+}
+
+// rune_upper maps a code point to upper case for ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic (one-to-one mappings only).
+fn rune_upper(r: Int) -> Int {
+    if r >= 97 && r <= 122 {
+        return r - 32
+    }
+    if r == 181 {
+        return 924
+    }
+    if r == 255 {
+        return 376
+    }
+    if r >= 224 && r <= 254 && r != 247 {
+        return r - 32
+    }
+    if r >= 256 && r <= 311 && r % 2 == 1 {
+        return r - 1
+    }
+    if r >= 313 && r <= 328 && r % 2 == 0 {
+        return r - 1
+    }
+    if r >= 330 && r <= 375 && r % 2 == 1 {
+        return r - 1
+    }
+    if r == 378 || r == 380 || r == 382 {
+        return r - 1
+    }
+    if r >= 945 && r <= 969 && r != 962 {
+        return r - 32
+    }
+    if r == 962 {
+        return 931
+    }
+    if r >= 1072 && r <= 1103 {
+        return r - 32
+    }
+    if r >= 1104 && r <= 1119 {
+        return r - 80
+    }
+    r
+}
+
+// rune_lower is the inverse of rune_upper's table: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic.
+fn rune_lower(r: Int) -> Int {
+    if r >= 65 && r <= 90 {
+        return r + 32
+    }
+    if r >= 192 && r <= 222 && r != 215 {
+        return r + 32
+    }
+    if r >= 256 && r <= 311 && r % 2 == 0 {
+        return r + 1
+    }
+    if r >= 313 && r <= 328 && r % 2 == 1 {
+        return r + 1
+    }
+    if r >= 330 && r <= 375 && r % 2 == 0 {
+        return r + 1
+    }
+    if r == 376 {
+        return 255
+    }
+    if r == 377 || r == 379 || r == 381 {
+        return r + 1
+    }
+    if r >= 913 && r <= 937 && r != 930 {
+        return r + 32
+    }
+    if r >= 1040 && r <= 1071 {
+        return r + 32
+    }
+    if r >= 1024 && r <= 1039 {
+        return r + 80
+    }
+    r
+}
+
+fn utf8_map(s: String, upper: Bool) -> String {
+    let parts: [String] = []
+    var i = 0
+    while i < len(s) {
+        let d = utf8_decode(s, i)
+        let r = d >> 3
+        if (d & 7) == 1 && r == REPLACEMENT {
+            push(parts, substr(s, i, 1)) // keep an invalid byte as it was
+        } else if upper {
+            push(parts, rune_string(rune_upper(r)))
+        } else {
+            push(parts, rune_string(rune_lower(r)))
+        }
+        i += d & 7
+    }
+    join_strings(parts, "")
+}
+
+// utf8_upper / utf8_lower change the case of every character covered by rune_upper / rune_lower.
+fn utf8_upper(s: String) -> String = utf8_map(s, true)
+
+fn utf8_lower(s: String) -> String = utf8_map(s, false)

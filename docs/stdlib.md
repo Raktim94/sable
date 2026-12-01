@@ -611,3 +611,43 @@ names are not supported (no tz database); use iso_time_offset with a fixed offse
     fn duration_text(secs: Int) -> String
         duration_text renders seconds as "1d 2h 3m 4s" (zero units are skipped; 0 -> "0s").
 
+## std/utf8
+
+std/utf8: Unicode text on top of Sable's byte strings. `len(s)` counts bytes; use utf8_len for characters (code points).
+A rune is an Int holding a code point (U+0000..U+10FFFF); the replacement character U+FFFD stands for invalid input.
+
+  utf8_len("héllo") == 5          runes("hé") == [104, 233]          rune_string(233) == "é"
+
+Case mapping (utf8_upper / utf8_lower) covers the one-to-one mappings of ASCII, Latin-1, Latin Extended-A, Greek and
+Cyrillic; characters outside those tables, and one-to-many cases like "ß" -> "SS", are left unchanged.
+
+    const REPLACEMENT = 65533
+    fn is_cont(b: Int) -> Bool
+    fn utf8_decode(s: String, i: Int) -> Int
+        utf8_decode returns the rune that starts at byte i and its length in bytes, as rune * 8 + length (so one Int carries both).
+        An invalid or truncated sequence decodes as U+FFFD with length 1 (overlong forms, surrogates and values above U+10FFFF are invalid).
+    fn utf8_valid(s: String) -> Bool
+        utf8_valid reports whether s is well-formed UTF-8.
+    fn utf8_len(s: String) -> Int
+        utf8_len counts the characters (code points) in s; each invalid byte counts as one.
+    fn runes(s: String) -> [Int]
+        runes decodes s into its code points.
+    fn rune_string(r: Int) -> String
+        rune_string encodes one code point as UTF-8; surrogates and values above U+10FFFF become U+FFFD.
+    fn utf8_from_runes(rs: [Int]) -> String
+        utf8_from_runes encodes a list of code points.
+    fn utf8_chars(s: String) -> [String]
+        utf8_chars splits s into one string per character.
+    fn utf8_substr(s: String, start: Int, n: Int) -> String
+        utf8_substr returns n characters of s starting at character index start (clamped to the string).
+    fn utf8_reverse(s: String) -> String
+        utf8_reverse reverses s by characters.
+    fn rune_upper(r: Int) -> Int
+        rune_upper maps a code point to upper case for ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic (one-to-one mappings only).
+    fn rune_lower(r: Int) -> Int
+        rune_lower is the inverse of rune_upper's table: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic.
+    fn utf8_map(s: String, upper: Bool) -> String
+    fn utf8_upper(s: String) -> String
+        utf8_upper / utf8_lower change the case of every character covered by rune_upper / rune_lower.
+    fn utf8_lower(s: String) -> String
+

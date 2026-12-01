@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+`std/utf8`: `utf8_len`, `runes`, `rune_string`, `utf8_from_runes`, `utf8_chars`, `utf8_substr`, `utf8_reverse`, strict `utf8_valid`, `rune_upper`/`rune_lower` and `utf8_upper`/`utf8_lower` for Latin, Greek and Cyrillic; closes #26.
 Slice syntax `xs[a:b]`, `xs[a:]`, `xs[:b]` on arrays and strings (bounds-checked copies); closes #47.
 Traits with static dispatch: `trait`, `impl Trait for Type`, inherent `impl Type`, default methods, `self`, associated functions (`Type.f()`), `impl` on Int/Float/Bool/String, generic bounds `<T: A + B>` checked at instantiation (E0320-E0322). No trait objects or generic impl targets yet; part of #8.
 `std/fmt`: `format("%5d|%-6s|%08.2f|%x|%q|%v", ...)`, printf-style with `%d %s %v %f %x %X %b %o %q %%`, flags `-0+ `, width and precision. The format string is a literal parsed at compile time, so a wrong verb or value count is error E0319. Float printing and `fmt_float` were already done; closes #13.
