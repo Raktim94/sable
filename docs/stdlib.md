@@ -140,6 +140,63 @@ A mismatch between the verbs and the arguments is a compile error.
     fn fmt_quote(s: String, width: Int, flags: Int) -> String
         fmt_quote returns s in double quotes with \n, \t, \r, \" and \\ escaped.
 
+## std/gzip
+
+std/gzip: DEFLATE (RFC 1951) and gzip (RFC 1952) in pure Sable.
+
+  import "std/gzip"
+  let gz = gzip_compress(body)                 // String of gzip bytes
+  let back = gzip_decompress(gz)?              // verifies the CRC-32 and length, rejects output over 64 MiB
+  let raw = inflate(deflated, 1048576)?        // raw DEFLATE with an explicit output limit
+  let d = deflate(data)                        // raw DEFLATE
+
+Decompression handles stored, fixed-Huffman and dynamic-Huffman blocks (everything real encoders emit). Compression
+is LZ77 (hash chains, 32 KiB window) with the fixed Huffman code, falling back to stored blocks when that is bigger:
+smaller than the input for text, roughly 10-20% bigger than zlib's dynamic coding, and never larger than the input
+plus a few bytes. Strings are bytes; nothing here interprets UTF-8.
+
+    const GZ_MAX_OUT = 67108864
+    fn crc32_table() -> [Int]
+    fn crc32(s: String) -> Int
+        crc32 is the CRC-32 (IEEE 802.3) of s as a non-negative Int below 2^32.
+    struct Huff
+    struct Bits
+    fn gz_bits(b: Bits, need: Int) -> Int!
+    fn huff_build(lens: [Int]) -> Huff!
+        huff_build makes the decoding tables for code lengths `lens`; it fails on an over-subscribed set.
+    fn huff_decode(b: Bits, h: Huff) -> Int!
+    fn fixed_lit_lens() -> [Int]
+    fn len_base() -> [Int]
+    fn len_extra() -> [Int]
+    fn dist_base() -> [Int]
+    fn dist_extra() -> [Int]
+    fn inflate_codes(b: Bits, out: [Int], lit: Huff, dist: Huff, limit: Int) -> Unit!
+    fn inflate_dynamic(b: Bits, out: [Int], limit: Int) -> Unit!
+    fn inflate(src: String, limit: Int) -> String!
+        inflate decompresses raw DEFLATE data; it fails on malformed input or when the output would exceed `limit` bytes.
+    struct BitOut
+    fn bo_put(o: BitOut, v: Int, nbits: Int)
+    fn bo_flush(o: BitOut)
+    fn rev_bits(v: Int, n: Int) -> Int
+    fn put_sym(o: BitOut, sym: Int)
+        put_lit writes literal/length symbol `sym` with the fixed Huffman code (MSB-first codes in an LSB-first stream).
+    fn length_code(n: Int, lb: [Int]) -> Int
+    fn dist_code(d: Int, db: [Int]) -> Int
+    fn hash3(s: String, i: Int) -> Int
+    fn stored_blocks(src: String) -> String
+    fn deflate(src: String) -> String
+        deflate compresses `src` into raw DEFLATE data.
+    fn le32(v: Int) -> [Int]
+    fn gzip_compress(src: String) -> String
+        gzip_compress wraps deflate(src) in a gzip container (no name, no timestamp).
+    fn gzip_decompress_limit(gz: String, limit: Int) -> String!
+    fn gzip_decompress(gz: String) -> String!
+        gzip_decompress unpacks a gzip stream (output limited to 64 MiB), checking the CRC-32 and length.
+    fn gz_compressible(ctype: String) -> Bool
+    fn mw_gzip(min_size: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Response
+        mw_gzip compresses responses of at least `min_size` bytes for clients that send `Accept-Encoding: gzip`, when the
+        content type is text-like and the response is not already encoded. Adds `Content-Encoding` and `Vary`.
+
 ## std/html
 
 std/html: escaping-by-default helpers for server-rendered pages and static sites.

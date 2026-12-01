@@ -296,6 +296,7 @@ Import what you need; everything is written in Sable and compiled into your prog
 | `std/json` | strict parser + serializer: `json_parse`, `json_stringify`, `json_get`, `json_str_or`, `json_int_or` (integers and floats) |
 | `std/http` | request parsing (`http_method http_path http_header http_body http_query`), responses (`http_text http_json http_html http_redirect`), `path_seg`, `safe_rel_path` |
 | `std/html` | `h()` escaping, `html_page`, helpers |
+| `std/gzip` | `gzip_compress`, `gzip_decompress`, `inflate`, `deflate`, `crc32`, `mw_gzip` |
 | `std/web` | typed `Request`/`Response`, route table, middleware (rate limit, CORS, CSRF, body limit, bearer auth, request ids) |
 | `std/serve` | `serve(port, workers, handler)`: epoll event loop plus pre-fork workers |
 | `std/crypto` | `sha256 sha256_hex hmac_sha256 to_hex base64_encode base64_decode base64url_*` (test vectors from NIST/RFC 4231/RFC 4648; no encryption, no TLS) |

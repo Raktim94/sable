@@ -3,9 +3,11 @@ package compiler_test
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"debug/elf"
 	"fmt"
 	"io"
+	"math/rand"
 	"net"
 	"net/http"
 	"os"
@@ -1218,5 +1220,82 @@ func TestMachineApplicableFixes(t *testing.T) {
 		if _, ds2 := compiler.Frontend("fix.sb", fixed); len(ds2.List) != 0 {
 			t.Fatalf("%s: still reports %+v after the fix:\n%s", name, ds2.List, fixed)
 		}
+	}
+}
+
+// TestGzipDifferential checks std/gzip against Go's compress/gzip in both directions on assorted inputs: what Sable
+// compresses Go must read back, and what Go compresses (all levels, so stored, fixed and dynamic blocks) Sable must read.
+func TestGzipDifferential(t *testing.T) {
+	exe := build(t, "../../tests/tools/gzip_tool.sb")
+	runTool := func(mode string, in []byte) ([]byte, error) {
+		cmd := exec.Command(exe, mode)
+		cmd.Stdin = bytes.NewReader(in)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		err := cmd.Run()
+		if err != nil {
+			err = fmt.Errorf("%v: %s", err, errb.String())
+		}
+		return out.Bytes(), err
+	}
+	rng := rand.New(rand.NewSource(7))
+	random := make([]byte, 5000)
+	rng.Read(random)
+	text := []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 400))
+	mixed := append(append([]byte{}, text[:3000]...), random[:2000]...)
+	runs := bytes.Repeat([]byte{'a'}, 100000)
+	bin := make([]byte, 70000) // more than one stored block
+	for i := range bin {
+		bin[i] = byte(rng.Intn(256))
+	}
+	inputs := map[string][]byte{"empty": {}, "one": {'x'}, "text": text, "random": random, "mixed": mixed, "runs": runs, "binary": bin,
+		"json": []byte(strings.Repeat(`{"id":123,"name":"abc","tags":["x","y"],"ok":true},`, 300))}
+	for name, data := range inputs {
+		gz, err := runTool("c", data)
+		if err != nil {
+			t.Fatalf("%s: compress: %v", name, err)
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(gz))
+		if err != nil {
+			t.Fatalf("%s: Go cannot open Sable's gzip: %v", name, err)
+		}
+		back, err := io.ReadAll(zr)
+		if err != nil || !bytes.Equal(back, data) {
+			t.Fatalf("%s: Go read back %d bytes (err %v), want %d", name, len(back), err, len(data))
+		}
+		if len(data) > 1000 && name != "random" && name != "binary" && len(gz) >= len(data) {
+			t.Errorf("%s: %d bytes compressed to %d", name, len(data), len(gz))
+		}
+		for _, level := range []int{gzip.NoCompression, gzip.BestSpeed, gzip.DefaultCompression, gzip.BestCompression, gzip.HuffmanOnly} {
+			var buf bytes.Buffer
+			w, _ := gzip.NewWriterLevel(&buf, level)
+			w.Write(data)
+			w.Close()
+			got, err := runTool("d", buf.Bytes())
+			if err != nil || !bytes.Equal(got, data) {
+				t.Fatalf("%s level %d: Sable read back %d bytes (err %v), want %d", name, level, len(got), err, len(data))
+			}
+		}
+	}
+	// corrupt input is an error, never a crash or wrong data
+	good, _ := runTool("c", text)
+	bad := append([]byte{}, good...)
+	bad[len(bad)-6] ^= 0xff // CRC
+	if _, err := runTool("d", bad); err == nil {
+		t.Error("a corrupt CRC was accepted")
+	}
+	if _, err := runTool("d", good[:len(good)/2]); err == nil {
+		t.Error("a truncated stream was accepted")
+	}
+	if _, err := runTool("d", []byte("not gzip at all, really not")); err == nil {
+		t.Error("garbage was accepted")
+	}
+	// a decompression bomb is refused by the output limit
+	var bomb bytes.Buffer
+	w := gzip.NewWriter(&bomb)
+	w.Write(bytes.Repeat([]byte{0}, 300<<20))
+	w.Close()
+	if _, err := runTool("d", bomb.Bytes()); err == nil {
+		t.Error("a 300 MiB decompression bomb was accepted")
 	}
 }

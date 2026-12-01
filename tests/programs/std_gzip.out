@@ -1,0 +1,14 @@
+3421780262
+0
+2250 -> smaller: true
+true
+0
+true
+hello
+
+gzip: not a gzip stream
+gzip: CRC check failed
+deflate: output exceeds the limit
+gzip Accept-Encoding true
+- true
+- true

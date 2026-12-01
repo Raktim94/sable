@@ -1,0 +1,39 @@
+// std/gzip: CRC-32, deflate/inflate, gzip round trips, corrupt input as errors, and the mw_gzip middleware.
+import "std/gzip"
+
+fn main() -> Unit! {
+    println(crc32("123456789"))
+    println(crc32(""))
+    let text = repeat_string("The quick brown fox jumps over the lazy dog. ", 50)
+    let gz = gzip_compress(text)
+    println("${len(text)} -> smaller: ${len(gz) < len(text) / 4}")
+    println(gzip_decompress(gz)? == text)
+    println(len(gzip_decompress(gzip_compress(""))?))
+    println(inflate(deflate("abcabcabcabc"), 100)? == "abcabcabcabc")
+
+    // known gzip stream of "hello\n" made by GNU gzip
+    let known = string_from_bytes([31, 139, 8, 0, 0, 0, 0, 0, 0, 3, 203, 72, 205, 201, 201, 231, 2, 0, 32, 48, 58, 54, 6, 0, 0, 0])
+    println(gzip_decompress(known)?)
+
+    // errors are values
+    let bad: String! = gzip_decompress("not gzip")
+    if let v = bad { println("?") } else e { println(err_msg(e)) }
+    let flipped = substr(gz, 0, len(gz) - 6) + "x" + substr(gz, len(gz) - 5, 5)
+    let bad2: String! = gzip_decompress(flipped)
+    if let v = bad2 { println("?") } else e { println(err_msg(e)) }
+    let bomb: String! = inflate(deflate(repeat_string("a", 5000)), 100)
+    if let v = bomb { println("?") } else e { println(err_msg(e)) }
+
+    // middleware
+    let page = repeat_string("<p>hello gzip</p>", 100)
+    let app = router_new()
+    route_get(app, "/p", fn(r: Request) -> Response = resp_html(200, page))
+    route_get(app, "/img", fn(r: Request) -> Response = resp_new(200, "image/png", page))
+    let h = with_middleware(router_handler(app), [mw_gzip(100)])
+    let r1 = h(req_parse("GET /p HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip, deflate\r\n\r\n"))
+    println("${get_or(r1.headers, "Content-Encoding", "-")} ${get_or(r1.headers, "Vary", "-")} ${gzip_decompress(r1.body)? == page}")
+    let r2 = h(req_parse("GET /p HTTP/1.1\r\nHost: x\r\n\r\n"))
+    println("${get_or(r2.headers, "Content-Encoding", "-")} ${r2.body == page}")
+    let r3 = h(req_parse("GET /img HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n"))
+    println("${get_or(r3.headers, "Content-Encoding", "-")} ${r3.body == page}")
+}

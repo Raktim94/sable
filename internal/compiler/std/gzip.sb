@@ -1,0 +1,547 @@
+// std/gzip: DEFLATE (RFC 1951) and gzip (RFC 1952) in pure Sable.
+//
+//   import "std/gzip"
+//   let gz = gzip_compress(body)                 // String of gzip bytes
+//   let back = gzip_decompress(gz)?              // verifies the CRC-32 and length, rejects output over 64 MiB
+//   let raw = inflate(deflated, 1048576)?        // raw DEFLATE with an explicit output limit
+//   let d = deflate(data)                        // raw DEFLATE
+//
+// Decompression handles stored, fixed-Huffman and dynamic-Huffman blocks (everything real encoders emit). Compression
+// is LZ77 (hash chains, 32 KiB window) with the fixed Huffman code, falling back to stored blocks when that is bigger:
+// smaller than the input for text, roughly 10-20% bigger than zlib's dynamic coding, and never larger than the input
+// plus a few bytes. Strings are bytes; nothing here interprets UTF-8.
+import "std/web"
+
+const GZ_MAX_OUT = 67108864
+
+// ---- CRC-32 ----
+
+fn crc32_table() -> [Int] {
+    let t: [Int] = []
+    for n in 0..256 {
+        var c = n
+        for k in 0..8 {
+            if (c & 1) != 0 {
+                c = 3988292384 ^ (c >> 1)
+            } else {
+                c = c >> 1
+            }
+        }
+        t.push(c)
+    }
+    t
+}
+
+// crc32 is the CRC-32 (IEEE 802.3) of s as a non-negative Int below 2^32.
+fn crc32(s: String) -> Int {
+    let t = crc32_table()
+    var c = 4294967295
+    for i in 0..len(s) {
+        c = t[(c ^ char_at(s, i)) & 255] ^ (c >> 8)
+    }
+    c ^ 4294967295
+}
+
+// ---- inflate ----
+
+struct Huff {
+    count: [Int] // number of codes of each length 0..15
+    symbol: [Int] // symbols ordered by code
+}
+
+struct Bits {
+    src: String
+    var pos: Int
+    var buf: Int
+    var cnt: Int
+}
+
+fn gz_bits(b: Bits, need: Int) -> Int! {
+    while b.cnt < need {
+        if b.pos >= len(b.src) {
+            return fail("deflate: unexpected end of data")
+        }
+        b.buf = b.buf | (char_at(b.src, b.pos) << b.cnt)
+        b.pos += 1
+        b.cnt += 8
+    }
+    let v = b.buf & ((1 << need) - 1)
+    b.buf = b.buf >> need
+    b.cnt -= need
+    v
+}
+
+// huff_build makes the decoding tables for code lengths `lens`; it fails on an over-subscribed set.
+fn huff_build(lens: [Int]) -> Huff! {
+    let count: [Int] = []
+    for i in 0..16 {
+        count.push(0)
+    }
+    for l in lens {
+        count[l] = count[l] + 1
+    }
+    var left = 1
+    for l in 1..16 {
+        left = left * 2 - count[l]
+        if left < 0 {
+            return fail("deflate: over-subscribed Huffman code")
+        }
+    }
+    let offs: [Int] = [0, 0]
+    for l in 1..15 {
+        offs.push(offs[l] + count[l])
+    }
+    let symbol: [Int] = []
+    for i in 0..len(lens) {
+        symbol.push(0)
+    }
+    for s in 0..len(lens) {
+        if lens[s] != 0 {
+            symbol[offs[lens[s]]] = s
+            offs[lens[s]] = offs[lens[s]] + 1
+        }
+    }
+    Huff { count: count, symbol: symbol }
+}
+
+fn huff_decode(b: Bits, h: Huff) -> Int! {
+    var code = 0
+    var first = 0
+    var index = 0
+    for l in 1..16 {
+        code = code | gz_bits(b, 1)?
+        let c = h.count[l]
+        if code - c < first {
+            return h.symbol[index + (code - first)]
+        }
+        index += c
+        first = (first + c) * 2
+        code = code * 2
+    }
+    fail("deflate: invalid Huffman code")
+}
+
+fn fixed_lit_lens() -> [Int] {
+    let l: [Int] = []
+    for i in 0..288 {
+        if i < 144 {
+            l.push(8)
+        } else if i < 256 {
+            l.push(9)
+        } else if i < 280 {
+            l.push(7)
+        } else {
+            l.push(8)
+        }
+    }
+    l
+}
+
+fn len_base() -> [Int] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+fn len_extra() -> [Int] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+fn dist_base() -> [Int] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+fn dist_extra() -> [Int] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+
+fn inflate_codes(b: Bits, out: [Int], lit: Huff, dist: Huff, limit: Int) -> Unit! {
+    let lb = len_base()
+    let le = len_extra()
+    let db = dist_base()
+    let de = dist_extra()
+    while true {
+        let sym = huff_decode(b, lit)?
+        if sym < 256 {
+            if len(out) >= limit {
+                return fail("deflate: output exceeds the limit")
+            }
+            out.push(sym)
+        } else if sym == 256 {
+            return
+        } else {
+            let s = sym - 257
+            if s >= 29 {
+                return fail("deflate: invalid length code")
+            }
+            let n = lb[s] + gz_bits(b, le[s])?
+            let ds = huff_decode(b, dist)?
+            if ds >= 30 {
+                return fail("deflate: invalid distance code")
+            }
+            let d = db[ds] + gz_bits(b, de[ds])?
+            if d > len(out) {
+                return fail("deflate: distance reaches before the start")
+            }
+            if len(out) + n > limit {
+                return fail("deflate: output exceeds the limit")
+            }
+            var i = 0
+            while i < n {
+                out.push(out[len(out) - d])
+                i += 1
+            }
+        }
+    }
+}
+
+fn inflate_dynamic(b: Bits, out: [Int], limit: Int) -> Unit! {
+    let nlen = gz_bits(b, 5)? + 257
+    let ndist = gz_bits(b, 5)? + 1
+    let ncode = gz_bits(b, 4)? + 4
+    if nlen > 286 || ndist > 30 {
+        return fail("deflate: too many length or distance codes")
+    }
+    let order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    let cl: [Int] = []
+    for i in 0..19 {
+        cl.push(0)
+    }
+    for i in 0..ncode {
+        cl[order[i]] = gz_bits(b, 3)?
+    }
+    let clh = huff_build(cl)?
+    let lens: [Int] = []
+    while len(lens) < nlen + ndist {
+        let sym = huff_decode(b, clh)?
+        if sym < 16 {
+            lens.push(sym)
+        } else {
+            var prev = 0
+            var rep = 0
+            if sym == 16 {
+                if len(lens) == 0 {
+                    return fail("deflate: repeat with no previous length")
+                }
+                prev = lens[len(lens) - 1]
+                rep = 3 + gz_bits(b, 2)?
+            } else if sym == 17 {
+                rep = 3 + gz_bits(b, 3)?
+            } else {
+                rep = 11 + gz_bits(b, 7)?
+            }
+            if len(lens) + rep > nlen + ndist {
+                return fail("deflate: too many code lengths")
+            }
+            for i in 0..rep {
+                lens.push(prev)
+            }
+        }
+    }
+    if lens[256] == 0 {
+        return fail("deflate: no end-of-block code")
+    }
+    let ll: [Int] = []
+    let dl: [Int] = []
+    for i in 0..nlen {
+        ll.push(lens[i])
+    }
+    for i in 0..ndist {
+        dl.push(lens[nlen + i])
+    }
+    let lh = huff_build(ll)?
+    let dh = huff_build(dl)?
+    inflate_codes(b, out, lh, dh, limit)
+}
+
+// inflate decompresses raw DEFLATE data; it fails on malformed input or when the output would exceed `limit` bytes.
+fn inflate(src: String, limit: Int) -> String! {
+    let b = Bits { src: src, pos: 0, buf: 0, cnt: 0 }
+    let out: [Int] = []
+    var last = false
+    while !last {
+        last = gz_bits(b, 1)? == 1
+        let kind = gz_bits(b, 2)?
+        if kind == 0 {
+            b.buf = 0 // drop the bits left in the current byte
+            b.cnt = 0
+            if b.pos + 4 > len(src) {
+                return fail("deflate: truncated stored block")
+            }
+            let n = char_at(src, b.pos) | (char_at(src, b.pos + 1) << 8)
+            let nn = char_at(src, b.pos + 2) | (char_at(src, b.pos + 3) << 8)
+            if n != (nn ^ 65535) {
+                return fail("deflate: stored block length check failed")
+            }
+            b.pos += 4
+            if b.pos + n > len(src) {
+                return fail("deflate: truncated stored block")
+            }
+            if len(out) + n > limit {
+                return fail("deflate: output exceeds the limit")
+            }
+            for i in 0..n {
+                out.push(char_at(src, b.pos + i))
+            }
+            b.pos += n
+        } else if kind == 1 {
+            let lh = huff_build(fixed_lit_lens())?
+            let dl: [Int] = []
+            for i in 0..30 {
+                dl.push(5)
+            }
+            inflate_codes(b, out, lh, huff_build(dl)?, limit)?
+        } else if kind == 2 {
+            inflate_dynamic(b, out, limit)?
+        } else {
+            return fail("deflate: invalid block type")
+        }
+    }
+    string_from_bytes(out)
+}
+
+// ---- deflate ----
+
+struct BitOut {
+    bytes: [Int]
+    var buf: Int
+    var cnt: Int
+}
+
+fn bo_put(o: BitOut, v: Int, nbits: Int) {
+    o.buf = o.buf | (v << o.cnt)
+    o.cnt += nbits
+    while o.cnt >= 8 {
+        o.bytes.push(o.buf & 255)
+        o.buf = o.buf >> 8
+        o.cnt -= 8
+    }
+}
+
+fn bo_flush(o: BitOut) {
+    if o.cnt > 0 {
+        o.bytes.push(o.buf & 255)
+        o.buf = 0
+        o.cnt = 0
+    }
+}
+
+fn rev_bits(v: Int, n: Int) -> Int {
+    var r = 0
+    var x = v
+    for i in 0..n {
+        r = (r << 1) | (x & 1)
+        x = x >> 1
+    }
+    r
+}
+
+// put_lit writes literal/length symbol `sym` with the fixed Huffman code (MSB-first codes in an LSB-first stream).
+fn put_sym(o: BitOut, sym: Int) {
+    if sym < 144 {
+        bo_put(o, rev_bits(48 + sym, 8), 8)
+    } else if sym < 256 {
+        bo_put(o, rev_bits(400 + sym - 144, 9), 9)
+    } else if sym < 280 {
+        bo_put(o, rev_bits(sym - 256, 7), 7)
+    } else {
+        bo_put(o, rev_bits(192 + sym - 280, 8), 8)
+    }
+}
+
+fn length_code(n: Int, lb: [Int]) -> Int {
+    var c = 28
+    while lb[c] > n {
+        c -= 1
+    }
+    c
+}
+
+fn dist_code(d: Int, db: [Int]) -> Int {
+    var c = 29
+    while db[c] > d {
+        c -= 1
+    }
+    c
+}
+
+fn hash3(s: String, i: Int) -> Int = ((char_at(s, i) << 10) ^ (char_at(s, i + 1) << 5) ^ char_at(s, i + 2)) & 32767
+
+fn stored_blocks(src: String) -> String {
+    let out: [Int] = []
+    var pos = 0
+    if len(src) == 0 {
+        return string_from_bytes([1, 0, 0, 255, 255])
+    }
+    while pos < len(src) {
+        var n = len(src) - pos
+        if n > 65535 {
+            n = 65535
+        }
+        var final = 0
+        if pos + n >= len(src) {
+            final = 1
+        }
+        out.push(final)
+        out.push(n & 255)
+        out.push(n >> 8)
+        out.push((n & 255) ^ 255)
+        out.push((n >> 8) ^ 255)
+        for i in 0..n {
+            out.push(char_at(src, pos + i))
+        }
+        pos += n
+    }
+    string_from_bytes(out)
+}
+
+// deflate compresses `src` into raw DEFLATE data.
+fn deflate(src: String) -> String {
+    let o = BitOut { bytes: [], buf: 0, cnt: 0 }
+    let lb = len_base()
+    let le = len_extra()
+    let db = dist_base()
+    let de = dist_extra()
+    bo_put(o, 1, 1) // final block
+    bo_put(o, 1, 2) // fixed Huffman
+    let n = len(src)
+    let head: [Int] = []
+    for i in 0..32768 {
+        head.push(-1)
+    }
+    let prev: [Int] = []
+    for i in 0..n {
+        prev.push(-1)
+    }
+    var i = 0
+    while i < n {
+        var best_len = 0
+        var best_dist = 0
+        if i + 2 < n {
+            let h = hash3(src, i)
+            var cand = head[h]
+            var chain = 0
+            while cand >= 0 && i - cand <= 32768 && chain < 24 {
+                var l = 0
+                while l < 258 && i + l < n && char_at(src, cand + l) == char_at(src, i + l) {
+                    l += 1
+                }
+                if l > best_len {
+                    best_len = l
+                    best_dist = i - cand
+                    if l == 258 {
+                        break
+                    }
+                }
+                cand = prev[cand]
+                chain += 1
+            }
+        }
+        var step = 1
+        if best_len >= 3 {
+            let lc = length_code(best_len, lb)
+            put_sym(o, 257 + lc)
+            if le[lc] > 0 {
+                bo_put(o, best_len - lb[lc], le[lc])
+            }
+            let dc = dist_code(best_dist, db)
+            bo_put(o, rev_bits(dc, 5), 5)
+            if de[dc] > 0 {
+                bo_put(o, best_dist - db[dc], de[dc])
+            }
+            step = best_len
+        } else {
+            put_sym(o, char_at(src, i))
+        }
+        var k = 0
+        while k < step {
+            if i + k + 2 < n {
+                let h = hash3(src, i + k)
+                prev[i + k] = head[h]
+                head[h] = i + k
+            }
+            k += 1
+        }
+        i += step
+    }
+    put_sym(o, 256)
+    bo_flush(o)
+    let packed = string_from_bytes(o.bytes)
+    if len(packed) > n + 5 * (n / 65535 + 1) {
+        return stored_blocks(src)
+    }
+    packed
+}
+
+// ---- gzip ----
+
+fn le32(v: Int) -> [Int] = [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255]
+
+// gzip_compress wraps deflate(src) in a gzip container (no name, no timestamp).
+fn gzip_compress(src: String) -> String {
+    let head = string_from_bytes([31, 139, 8, 0, 0, 0, 0, 0, 0, 255])
+    head + deflate(src) + string_from_bytes(le32(crc32(src))) + string_from_bytes(le32(len(src)))
+}
+
+fn gzip_decompress_limit(gz: String, limit: Int) -> String! {
+    if len(gz) < 18 || char_at(gz, 0) != 31 || char_at(gz, 1) != 139 {
+        return fail("gzip: not a gzip stream")
+    }
+    if char_at(gz, 2) != 8 {
+        return fail("gzip: unsupported compression method")
+    }
+    let flags = char_at(gz, 3)
+    var pos = 10
+    if (flags & 4) != 0 {
+        if pos + 2 > len(gz) {
+            return fail("gzip: truncated header")
+        }
+        pos += 2 + (char_at(gz, pos) | (char_at(gz, pos + 1) << 8))
+    }
+    if (flags & 8) != 0 {
+        while pos < len(gz) && char_at(gz, pos) != 0 {
+            pos += 1
+        }
+        pos += 1
+    }
+    if (flags & 16) != 0 {
+        while pos < len(gz) && char_at(gz, pos) != 0 {
+            pos += 1
+        }
+        pos += 1
+    }
+    if (flags & 2) != 0 {
+        pos += 2
+    }
+    if pos >= len(gz) - 8 {
+        return fail("gzip: truncated stream")
+    }
+    let body = substr(gz, pos, len(gz) - 8 - pos)
+    let out = inflate(body, limit)?
+    let t = len(gz) - 8
+    let want_crc = char_at(gz, t) | (char_at(gz, t + 1) << 8) | (char_at(gz, t + 2) << 16) | (char_at(gz, t + 3) << 24)
+    let want_len = char_at(gz, t + 4) | (char_at(gz, t + 5) << 8) | (char_at(gz, t + 6) << 16) | (char_at(gz, t + 7) << 24)
+    if len(out) % 4294967296 != want_len {
+        return fail("gzip: length check failed")
+    }
+    if crc32(out) != want_crc {
+        return fail("gzip: CRC check failed")
+    }
+    out
+}
+
+// gzip_decompress unpacks a gzip stream (output limited to 64 MiB), checking the CRC-32 and length.
+fn gzip_decompress(gz: String) -> String! = gzip_decompress_limit(gz, GZ_MAX_OUT)
+
+// ---- middleware ----
+
+fn gz_compressible(ctype: String) -> Bool {
+    starts_with(ctype, "text/") || str_contains(ctype, "json") || str_contains(ctype, "xml") || str_contains(ctype, "javascript") || str_contains(ctype, "svg")
+}
+
+// mw_gzip compresses responses of at least `min_size` bytes for clients that send `Accept-Encoding: gzip`, when the
+// content type is text-like and the response is not already encoded. Adds `Content-Encoding` and `Vary`.
+fn mw_gzip(min_size: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(next: fn(Request) -> Response) -> fn(Request) -> Response {
+        fn(req: Request) -> Response {
+            let r = next(req)
+            let ctype = get_or(r.headers, "Content-Type", "")
+            if r.status != 200 || len(r.body) < min_size || has(r.headers, "Content-Encoding") || !gz_compressible(ctype) {
+                return r
+            }
+            if !str_contains(to_lower(req_header(req, "accept-encoding")), "gzip") {
+                return r
+            }
+            var out = Response { status: r.status, headers: r.headers, body: gzip_compress(r.body) }
+            out = resp_header(out, "Content-Encoding", "gzip")
+            resp_header(out, "Vary", "Accept-Encoding")
+        }
+    }
+}

@@ -1,0 +1,14 @@
+// Differential-test helper: `gzip_tool c` gzips stdin to stdout, `gzip_tool d` gunzips stdin, `gzip_tool i` inflates raw deflate.
+import "std/gzip"
+
+fn main() -> Unit! {
+    let a = args()
+    let data = read_stdin()
+    if a[0] == "c" {
+        print(gzip_compress(data))
+    } else if a[0] == "i" {
+        print(inflate(data, 268435456)?)
+    } else {
+        print(gzip_decompress(data)?)
+    }
+}
