@@ -32,6 +32,7 @@ fn divmod(a: Int, b: Int) -> (Int, Int) { (a / b, a % b) }   // tuples of 2 to 4
 let xs = [1, 2, 3]; let m: {String: Int} = {}; let o: Int? = none     // arrays, maps, optionals
 if let v = parse("1") { ... } else e { println(err_msg(e)) }
 let f = fn(x: Int) -> Int = x + 1          // closures capture let by value, var by reference
+defer close_it(h)                          // runs when the block exits: fall-through, return, ?, break, continue; last-in first-out
 ```
 Types: `Int` (64-bit, overflow panics), `Float`, `Bool`, `String` (immutable bytes), structs, enums, `[T]`, `{K: V}` (K is Int or String),
 `T?`, `T!`, function types, generics (`fn first<T>(xs: [T]) -> Option<T>`, inferred from arguments or the expected type).
@@ -56,7 +57,7 @@ See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `exampl
 processes. `serve` shuts down gracefully on SIGTERM/SIGINT (stops accepting, drains, exits 0); non-server programs can poll `catch_shutdown()` / `shutting_down()`. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
 
 ## Not available yet (do not generate code that needs these)
-Traits/`impl`, sized ints (`U8`, `I32`), nested match patterns and guards, `defer`, `format()`,
+Traits/`impl`, sized ints (`U8`, `I32`), nested match patterns and guards, `format()`,
 automatic JSON for structs, threads, TLS, databases, WebSockets/SSE, regex, time zones, namespaces/`pub`, a package manager.
 Work around: plain functions instead of traits, a reverse proxy for TLS, files or an HTTP service instead of a database.
 Each gap is tracked as an issue: https://github.com/Raktim94/sable/issues

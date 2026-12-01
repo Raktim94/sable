@@ -283,6 +283,14 @@ type ReturnStmt struct {
 	Start, End Pos
 }
 
+// DeferStmt: `defer call(...)` runs the call when the enclosing block exits,
+// on every path (fall through, return, `?`, break, continue). Defers in a
+// block run last-in first-out.
+type DeferStmt struct {
+	Call       Expr
+	Start, End Pos
+}
+
 type IfStmt struct {
 	Cond       Expr
 	BindName   string // `if let name = Cond`
@@ -331,6 +339,7 @@ func (s *LetStmt) pos() (Pos, Pos)    { return s.Start, s.End }
 func (s *AssignStmt) pos() (Pos, Pos) { return s.Start, s.End }
 func (s *ExprStmt) pos() (Pos, Pos)   { return s.Start, s.End }
 func (s *ReturnStmt) pos() (Pos, Pos) { return s.Start, s.End }
+func (s *DeferStmt) pos() (Pos, Pos)  { return s.Start, s.End }
 func (s *IfStmt) pos() (Pos, Pos)     { return s.Start, s.End }
 func (s *WhileStmt) pos() (Pos, Pos)  { return s.Start, s.End }
 func (s *BranchStmt) pos() (Pos, Pos) { return s.Start, s.End }

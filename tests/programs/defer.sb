@@ -1,0 +1,59 @@
+// defer runs a call when the enclosing block exits, last-in first-out, on every path.
+fn note(s: String) { println("  ${s}") }
+
+fn plain() {
+    println("plain")
+    defer note("first registered")
+    defer note("second registered")
+    note("body")
+}
+
+fn early(n: Int) -> Int {
+    defer note("early cleanup")
+    if n > 0 {
+        defer note("inner cleanup")
+        return n * 2
+    }
+    note("fell through")
+    n
+}
+
+fn num(s: String) -> Int! {
+    if !is_int(s) { return fail("bad number: ${s}") }
+    parse_int(s)
+}
+
+fn parse(s: String) -> Int! {
+    defer note("parse cleanup ${s}")
+    let v = num(s)?
+    v + 1
+}
+
+fn loops() {
+    var i = 0
+    while i < 4 {
+        i += 1
+        defer note("iteration ${i} done")
+        if i == 2 { continue }
+        if i == 3 { break }
+        note("working ${i}")
+    }
+    for k in 0..2 {
+        defer note("for ${k}")
+    }
+}
+
+fn names() -> String {
+    defer note("name cleanup")
+    "result"
+}
+
+fn main() {
+    plain()
+    println("early(3)=${early(3)}")
+    println("early(0)=${early(0)}")
+    if let v = parse("41") { println("ok ${v}") } else e { println("err") }
+    if let v = parse("x") { println("ok ${v}") } else e { println("failed as expected") }
+    loops()
+    println(names())
+}

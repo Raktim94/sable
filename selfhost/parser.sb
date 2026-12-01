@@ -543,6 +543,10 @@ fn parse_stmt(ps: Parser) -> Node! {
         }
         return r
     }
+    if k == "KW_DEFER" {
+        advance(ps)
+        return mk1("Defer", "", parse_expr(ps)?)
+    }
     if k == "KW_IF" {
         return parse_if(ps)
     }

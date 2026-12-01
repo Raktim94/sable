@@ -15,6 +15,7 @@ Enums (tagged unions, heap-allocated): `enum Shape { Circle(Int)\n Rect(Int, Int
 consume with `match s { Circle(r) => { ... } Empty => 0 }`. Matches must be exhaustive (or have `_`);
 variant names are global; no nested patterns or guards yet.
 Statements: `let`/`var`, assignment, `if`/`else`/`else if`, `while`, `break`, `continue`, `return`, calls.
+`defer call(...)` registers a call that runs when the enclosing block exits, whichever way it exits (falling off the end, `return`, `?`, `break`, `continue`), in last-in first-out order. Arguments are evaluated when the call runs, not when `defer` executes (capture a value in a `let` first if you need the earlier one). The deferred call must return nothing (E0318). A `panic` or `exit` does not run defers.
 Built-ins: `print println str len gc heap_objects heap_bytes gc_cycles assert`. Newline ends a statement (Go rule).
 Limits: <=6 params, <=64 fields; no traits/`impl` blocks, tuples, sized ints, async or modules with visibility.
 Struct `==` is rejected (identity vs structural undecided). Diagnostics: docs/diagnostics.md.

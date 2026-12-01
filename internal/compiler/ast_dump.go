@@ -218,6 +218,8 @@ func (d *astDumper) stmt(s Stmt) *dnode {
 			rng = dn("Iter", "", d.expr(t.Iter))
 		}
 		return dn("For", t.Var, idx, rng, d.block(t.Body))
+	case *DeferStmt:
+		return dn("Defer", "", d.expr(t.Call))
 	case *BranchStmt:
 		if t.Break {
 			return dn("Break", "")

@@ -999,6 +999,16 @@ func (c *Checker) checkStmt(st Stmt) {
 			return
 		}
 		c.expectAssignable(s.Value, want, "in return value")
+	case *DeferStmt:
+		c.checkExpr(s.Call)
+		a, b := s.Call.span()
+		if _, ok := s.Call.(*Call); !ok {
+			d := c.ds.add("E0318", "syntax", a, b, "`defer` needs a function call")
+			d.Help = "write `defer close_it(x)`; to run several steps, wrap them in a function and defer that"
+		} else if k := s.Call.ty().Kind; k != TUnit && k != TErr {
+			d := c.ds.add("E0318", "type", a, b, "a deferred call must return nothing, but this returns "+s.Call.ty().String())
+			d.Help = "a deferred call cannot propagate or ignore a value: wrap it in a function that handles the result"
+		}
 	case *IfStmt:
 		c.checkIf(s, nil, nil)
 	case *WhileStmt:

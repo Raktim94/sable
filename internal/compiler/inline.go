@@ -209,6 +209,8 @@ func (in *inliner) stmt(st Stmt) {
 		s.Target, s.Value = in.expr(s.Target), in.expr(s.Value)
 	case *ExprStmt:
 		s.X = in.expr(s.X)
+	case *DeferStmt:
+		s.Call = in.expr(s.Call)
 	case *ReturnStmt:
 		if s.Value != nil {
 			s.Value = in.expr(s.Value)

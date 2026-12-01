@@ -43,7 +43,10 @@ type slot struct {
 	idx  int
 }
 
-type loopLabels struct{ cont, brk string }
+type loopLabels struct {
+	cont, brk string
+	defers    int // len(f.defers) when the loop was entered
+}
 
 // Options controls code generation.
 type Options struct {
@@ -69,16 +72,17 @@ type gen struct {
 }
 
 type fgen struct {
-	g     *gen
-	fn    *FuncDecl
-	id    int
-	dbg   int // first of 3 debug-frame slots (line, name, prev), or -1
-	b     strings.Builder
-	np    int // plain (non-GC) slots
-	nr    int // root (GC) slots
-	slots map[*Symbol]slot
-	lbl   int
-	loops []loopLabels
+	g      *gen
+	fn     *FuncDecl
+	id     int
+	dbg    int // first of 3 debug-frame slots (line, name, prev), or -1
+	b      strings.Builder
+	np     int // plain (non-GC) slots
+	nr     int // root (GC) slots
+	slots  map[*Symbol]slot
+	lbl    int
+	loops  []loopLabels
+	defers []*DeferStmt // pending `defer`s of the blocks being generated, in registration order
 }
 
 // Generate emits x86-64 (Intel syntax, GNU as) assembly for a checked file.
@@ -314,9 +318,38 @@ func (f *fgen) newBox(sym *Symbol) {
 }
 
 func (f *fgen) genBlock(b *Block) {
+	mark := len(f.defers)
 	for _, s := range b.Stmts {
 		f.genStmt(s)
 	}
+	f.endScope(mark, false)
+}
+
+// runDefers emits the calls of the pending defers from the innermost down to
+// index `from`, last-in first-out. The value in rax (a pointer when refRax)
+// is kept in a slot across the calls. The defers stay registered, so other
+// exits of the same scope run them too.
+func (f *fgen) runDefers(from int, refRax bool) {
+	if len(f.defers) <= from {
+		return
+	}
+	saved := f.defers
+	tmp := f.newSlot(refRax)
+	f.store(tmp)
+	for i := len(saved) - 1; i >= from; i-- {
+		f.defers = saved[:i] // a `?` inside this call must not rerun this defer
+		f.genExpr(saved[i].Call)
+	}
+	f.defers = saved
+	f.load(tmp, "rax")
+	f.release(tmp)
+}
+
+// endScope runs the defers registered since mark (the block fell off its end)
+// and unregisters them.
+func (f *fgen) endScope(mark int, refRax bool) {
+	f.runDefers(mark, refRax)
+	f.defers = f.defers[:mark]
 }
 
 func (f *fgen) slotFor(sym *Symbol) slot {
@@ -406,7 +439,10 @@ func (f *fgen) genStmt(st Stmt) {
 			}
 			f.okUnit()
 		}
+		f.runDefers(0, f.fn.RetTy.IsRef())
 		f.emit("jmp .Lf%d_ret", f.id)
+	case *DeferStmt:
+		f.defers = append(f.defers, s)
 	case *IfStmt:
 		f.genIf(s, false)
 	case *WhileStmt:
@@ -422,7 +458,7 @@ func (f *fgen) genStmt(st Stmt) {
 		if s.BindSym != nil {
 			f.store(f.slotFor(s.BindSym))
 		}
-		f.loops = append(f.loops, loopLabels{top, end})
+		f.loops = append(f.loops, loopLabels{top, end, len(f.defers)})
 		f.genBlock(s.Body)
 		f.loops = f.loops[:len(f.loops)-1]
 		f.emit("jmp %s", top)
@@ -433,6 +469,7 @@ func (f *fgen) genStmt(st Stmt) {
 		f.genMatch(s, false)
 	case *BranchStmt:
 		l := f.loops[len(f.loops)-1]
+		f.runDefers(l.defers, false)
 		if s.Break {
 			f.emit("jmp %s", l.brk)
 		} else {
@@ -548,6 +585,7 @@ func (f *fgen) genRaw(e Expr) {
 		f.emit("lea rsi, [rip + %s]", f.g.strLabel(x.Loc))
 		f.rtcall("sable_err_add_trace")
 		f.load(res, "rax")
+		f.runDefers(0, true)
 		f.emit("jmp .Lf%d_ret", f.id)
 		f.label(okL)
 		f.load(res, "rcx")
@@ -1160,15 +1198,18 @@ func (f *fgen) genIf(s *IfStmt, value bool) {
 // genValueBlock generates a branch block whose last expression is its value (left in rax).
 func (f *fgen) genValueBlock(b *Block) {
 	n := len(b.Stmts)
+	mark := len(f.defers)
 	for i, st := range b.Stmts {
 		if i == n-1 {
 			if es, ok := st.(*ExprStmt); ok {
 				f.genExpr(es.X)
+				f.endScope(mark, es.X.ty().IsRef())
 				return
 			}
 		}
 		f.genStmt(st)
 	}
+	f.endScope(mark, false)
 }
 
 func (f *fgen) genMatch(s *MatchStmt, value bool) {
@@ -1263,7 +1304,7 @@ func (f *fgen) genFor(s *ForStmt) {
 		f.load(v, "rax")
 		f.emit("cmp rax, %s", f.mem(hi))
 		f.emit("jge %s", end)
-		f.loops = append(f.loops, loopLabels{cont, end})
+		f.loops = append(f.loops, loopLabels{cont, end, len(f.defers)})
 		f.genBlock(s.Body)
 		f.loops = f.loops[:len(f.loops)-1]
 		f.label(cont)
@@ -1292,7 +1333,7 @@ func (f *fgen) genFor(s *ForStmt) {
 		f.load(idx, "rax")
 		f.store(f.slotFor(s.IdxSym))
 	}
-	f.loops = append(f.loops, loopLabels{cont, end})
+	f.loops = append(f.loops, loopLabels{cont, end, len(f.defers)})
 	f.genBlock(s.Body)
 	f.loops = f.loops[:len(f.loops)-1]
 	f.label(cont)

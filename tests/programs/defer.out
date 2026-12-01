@@ -1,0 +1,22 @@
+plain
+  body
+  second registered
+  first registered
+  inner cleanup
+  early cleanup
+early(3)=6
+  fell through
+  early cleanup
+early(0)=0
+  parse cleanup 41
+ok 42
+  parse cleanup x
+failed as expected
+  working 1
+  iteration 1 done
+  iteration 2 done
+  iteration 3 done
+  for 0
+  for 1
+  name cleanup
+result

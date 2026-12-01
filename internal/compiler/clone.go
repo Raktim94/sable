@@ -77,6 +77,8 @@ func cloneStmt(st Stmt, sb map[string]Type) Stmt {
 		return &ExprStmt{X: cloneExpr(s.X, sb), Start: s.Start, End: s.End}
 	case *ReturnStmt:
 		return &ReturnStmt{Value: cloneExpr(s.Value, sb), Start: s.Start, End: s.End}
+	case *DeferStmt:
+		return &DeferStmt{Call: cloneExpr(s.Call, sb), Start: s.Start, End: s.End}
 	case *IfStmt:
 		n := &IfStmt{Cond: cloneExpr(s.Cond, sb), BindName: s.BindName, BindStart: s.BindStart, Then: cloneBlock(s.Then, sb),
 			ElseBind: s.ElseBind, ElseStart: s.ElseStart, Start: s.Start, End: s.End}

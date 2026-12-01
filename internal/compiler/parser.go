@@ -460,6 +460,15 @@ func (ps *parser) parseStmt() Stmt {
 			}
 		}
 		return r
+	case KW_DEFER:
+		ps.next()
+		d := &DeferStmt{Start: t.Start, End: t.End}
+		d.Call = ps.parseExpr()
+		if d.Call == nil {
+			return nil
+		}
+		_, d.End = d.Call.span()
+		return d
 	case KW_IF:
 		return ps.parseIf()
 	case KW_WHILE:
