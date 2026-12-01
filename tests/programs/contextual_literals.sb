@@ -1,0 +1,23 @@
+// Literals take their type from the context: arrays, maps, in struct fields, calls and format arguments.
+import "std/fmt"
+import "std/json"
+import "std/set"
+
+struct R { a: Int?, b: [Int?], c: {String: Int?} }
+
+fn takes(xs: [U8], m: {String: U8?}) -> Int = len(xs) + len(m)
+
+fn main() -> Unit! {
+    let x: U8 = 200
+    println(format("%d|%x|%5d", x, x, x))
+    let r = R { a: 1, b: [1, none], c: {"k": none, "j": 4} }
+    println(json_encode(r))
+    let back: R = json_decode(json_encode(r))?
+    println(back)
+    println(takes([1, 2, 3], {"a": 5, "b": none}))
+    let s: Set<U8> = set_new()
+    set_add(s, 7)
+    println(set_has(s, 7))
+    let m: {String: Int?} = {"z": none}
+    println(m["z"] ?? -1)
+}

@@ -538,6 +538,7 @@ type IndexExpr struct {
 type MapLit struct {
 	exprBase
 	Keys, Vals []Expr
+	Want       *Type // checker: the map type the context expects, so `{"k": none}` can be a {String: Int?}
 }
 type ArrayLit struct {
 	exprBase

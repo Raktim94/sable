@@ -675,6 +675,17 @@ func (c *Checker) preLambda(e Expr, want Type) {
 		if want.Kind != TErr && want.Kind != TResult && want.Kind != TFail && want.Kind != TNone {
 			c.preLambda(x.X, resultOf(want))
 		}
+	case *MapLit:
+		if want.Kind == TMap && !want.Opt {
+			if x.Want == nil {
+				w := want
+				x.Want = &w
+			}
+			_, vt := want.kv()
+			for _, v := range x.Vals {
+				c.preLambda(v, vt)
+			}
+		}
 	case *ArrayLit:
 		if want.Kind == TArray && !want.Opt {
 			if x.Want == nil {
@@ -1569,7 +1580,8 @@ func (c *Checker) checkMethodCall(x *CallValue, fe *FieldExpr) bool {
 func (c *Checker) checkCall(x *Call) {
 	if fn := c.funcs[x.Name]; fn != nil && len(fn.TypeParams) == 0 && len(fn.Params) == len(x.Args) && c.lookup(x.Name) == nil {
 		for i, a := range x.Args { // array literals take their element type from the parameter: `f([1, 2])` for `[U8]`
-			if _, ok := a.(*ArrayLit); ok {
+			switch a.(type) {
+			case *ArrayLit, *MapLit:
 				c.preLambda(a, fn.Params[i].Ty)
 			}
 		}
@@ -2486,6 +2498,25 @@ func (c *Checker) checkMapLit(x *MapLit) {
 	}
 	kt, vt := x.Keys[0].ty(), x.Vals[0].ty()
 	x.T = tyErr
+	if x.Want != nil { // the context fixes the types: `{"k": none}` for a {String: Int?}
+		wk, wv := x.Want.kv()
+		okAll := true
+		for i := range x.Keys {
+			c.retypeLit(x.Keys[i], wk)
+			c.retypeLit(x.Vals[i], wv)
+			if x.Keys[i].ty().Kind != TErr && !assignable(wk, x.Keys[i].ty()) || x.Vals[i].ty().Kind != TErr && !assignable(wv, x.Vals[i].ty()) {
+				okAll = false
+			}
+		}
+		if okAll && c.hashableKey(wk) {
+			for i := range x.Keys {
+				c.expectAssignable(x.Keys[i], wk, "as map key")
+				c.expectAssignable(x.Vals[i], wv, "in map literal")
+			}
+			x.T = *x.Want
+			return
+		}
+	}
 	if kt.Kind == TErr || vt.Kind == TErr {
 		return
 	}
@@ -2664,6 +2695,12 @@ func (c *Checker) lowerFormat(x *Call) {
 		}
 		arg := args[next]
 		next++
+		if isSized(arg.ty()) { // %d and friends take an Int: widen a sized integer
+			a0, b0 := arg.span()
+			conv := &Call{exprBase: exprBase{Start: a0, End: b0}, Name: "int", NameStart: a0, NameEnd: b0, Args: []Expr{arg}}
+			c.checkExpr(conv)
+			arg = conv
+		}
 		at := arg.ty()
 		want := func(kind TyKind, name string) bool {
 			if at.Kind == TErr {

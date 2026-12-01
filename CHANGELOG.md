@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+Map literals take their type from the context (`{"k": none}` for a `{String: Int?}`, in struct fields, `let` annotations and call arguments), `format` accepts sized integers for `%d`/`%x`, and `Set<U8>` works.
 `std/metrics`: Prometheus counters, gauges and histograms (`counter_add`, `gauge_set`, `histogram_observe`, `metrics_text`), `mw_metrics` (request count and latency, bearer-protected `GET /metrics`, heap/GC/uptime gauges) and `mw_trace` (W3C `traceparent` continuation, `req_trace_id`). `std/log` gains `log_json` for one-JSON-object-per-line logs. Closes #32 apart from a profiler.
 `std/tz`: IANA time zones from the system tz database (TZif versions 1-4): `tz_load`, `tz_offset`, `tz_abbrev`, `tz_is_dst`, `tz_local`, `tz_iso`, `tz_to_utc`, with the POSIX footer rule for dates after the last stored transition. Differentially tested against Go's time package on 6,800 instants over 17 zones (including Kathmandu, Lord Howe, Chatham). Closes #46.
 `std/postgres`: a PostgreSQL client in pure Sable (wire protocol v3): trust, cleartext and SCRAM-SHA-256 authentication, `pg_query` / `pg_exec` with `$1` parameters over the extended protocol (values never parsed as SQL), NULL as `none`, errors as values with the SQLSTATE, transactions, `pg_quote` / `pg_ident`, and a small connection pool. Integration-tested against a real PostgreSQL 18 (`SABLE_TEST_PG=host:port go test`). No TLS, no MD5 auth. Part of #19 (SQLite is still open).
