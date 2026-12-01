@@ -23,8 +23,8 @@ const (
 	TEmptyArr // the literal []
 )
 
-// Type is a value-comparable type. Optional (T?) is only legal on reference
-// types (String and structs) in v0.1.
+// Type is a value-comparable type. An optional T? is a nullable pointer; for
+// Int/Float/Bool it points at a one-word heap box.
 type Type struct {
 	Kind TyKind
 	Name string // struct name for TStruct
@@ -85,7 +85,7 @@ func (t Type) String() string {
 
 // IsRef reports whether values of the type are GC-managed pointers.
 func (t Type) IsRef() bool {
-	return t.Kind == TFunc || t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr || t.Kind == TMap || t.Kind == TEmptyMap || t.Kind == TResult || t.Kind == TError || t.Kind == TFail
+	return t.Opt || t.Kind == TFunc || t.Kind == TString || t.Kind == TStruct || t.Kind == TNone || t.Kind == TEnum || t.Kind == TArray || t.Kind == TEmptyArr || t.Kind == TMap || t.Kind == TEmptyMap || t.Kind == TResult || t.Kind == TError || t.Kind == TFail
 }
 
 // arrElems maps an array type's canonical name to its element type.
@@ -399,6 +399,9 @@ type Expr interface {
 	setTy(Type)
 	wrapped() bool
 	setWrap()
+	boxed() bool
+	resultWrapped() bool
+	setBox()
 	isChecked() bool
 	markChecked()
 }
@@ -407,14 +410,18 @@ type exprBase struct {
 	Start, End Pos
 	T          Type
 	Wrap       bool // checker: wrap this T value into a T! success result
+	Box        bool // checker: box this Int/Float/Bool value into an optional T? (before any Wrap)
 	checked    bool // checker has already annotated this node (checking is idempotent)
 }
 
 func (e *exprBase) isChecked() bool { return e.checked }
 func (e *exprBase) markChecked()    { e.checked = true }
 
-func (e *exprBase) wrapped() bool { return e.Wrap }
-func (e *exprBase) setWrap()      { e.Wrap = true }
+func (e *exprBase) wrapped() bool       { return e.Wrap || e.Box }
+func (e *exprBase) setWrap()            { e.Wrap = true }
+func (e *exprBase) boxed() bool         { return e.Box }
+func (e *exprBase) resultWrapped() bool { return e.Wrap }
+func (e *exprBase) setBox()             { e.Box = true }
 
 func (e *exprBase) span() (Pos, Pos) { return e.Start, e.End }
 func (e *exprBase) ty() Type         { return e.T }

@@ -442,10 +442,6 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 	if tr.Fixed != nil {
 		t = *tr.Fixed
 		if tr.Opt {
-			if !t.IsRef() {
-				c.ds.add("E0203", "type", tr.Start, tr.End, fmt.Sprintf("optional `%s?` is not supported; only reference types can be optional", t))
-				return tyErr
-			}
 			t.Opt = true
 		}
 		return t
@@ -485,11 +481,6 @@ func (c *Checker) resolveType(tr TypeRef) Type {
 		}
 	}
 	if tr.Opt {
-		if !t.IsRef() {
-			d := c.ds.add("E0203", "type", tr.Start, tr.End, fmt.Sprintf("optional `%s?` is not supported in v0.1; only String and struct types can be optional", tr.Name))
-			d.Help = "wrap the value in a struct, e.g. `struct MaybeInt { var has: Bool, var value: Int }`"
-			return tyErr
-		}
 		t.Opt = true
 	}
 	return t
@@ -866,6 +857,9 @@ func (c *Checker) checkBlockNoScope(b *Block) {
 	}
 }
 
+// isScalar reports whether t is stored unboxed in a register (Int, Float, Bool).
+func isScalar(t Type) bool { return t.Kind == TInt || t.Kind == TFloat || t.Kind == TBool }
+
 func assignable(to, from Type) bool {
 	if to.Kind == TErr || from.Kind == TErr {
 		return true
@@ -1089,6 +1083,13 @@ func (c *Checker) expectAssignable(e Expr, want Type, ctx string) {
 	}
 	if want.Kind == TResult && e.ty().Kind != TResult && e.ty().Kind != TFail && e.ty().Kind != TErr {
 		e.setWrap()
+	}
+	target := want
+	if want.Kind == TResult && e.ty().Kind != TResult {
+		target = want.inner()
+	}
+	if et := e.ty(); target.Opt && !et.Opt && et.Kind == target.Kind && isScalar(et) {
+		e.setBox() // a plain Int/Float/Bool becomes a present Int?/Float?/Bool?
 	}
 }
 
@@ -2180,19 +2181,34 @@ func (c *Checker) checkArrayLit(x *ArrayLit) {
 		x.T = Type{Kind: TEmptyArr}
 		return
 	}
-	first := x.Elems[0].ty()
 	x.T = tyErr
-	if first.Kind == TErr {
-		return
+	var first Type // the first element that is not a bare `none`
+	found, optional := false, false
+	for _, e := range x.Elems {
+		t := e.ty()
+		if t.Kind == TErr {
+			return
+		}
+		if t.Kind == TNone {
+			optional = true
+			continue
+		}
+		if t.Opt {
+			optional = true
+		}
+		if !found {
+			first, found = t, true
+		}
 	}
-	if first.Kind == TNone || first.Kind == TUnit || first.Kind == TEmptyArr {
+	if !found || first.Kind == TUnit || first.Kind == TEmptyArr {
 		a, b := x.Elems[0].span()
 		c.ds.add("E0221", "type", a, b, "cannot infer the element type of this array literal")
 		return
 	}
+	first.Opt = first.Opt || optional // `[1, none, 3]` is an [Int?]
 	x.T = Type{Kind: TArray, Name: first.String()}
 	arrElems[x.T.Name] = first
-	for _, e := range x.Elems[1:] {
+	for _, e := range x.Elems {
 		c.expectAssignable(e, first, "in array literal")
 	}
 }

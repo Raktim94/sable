@@ -1,0 +1,27 @@
+7 at 1
+0 at 2
+1 missing
+true
+true
+42
+4.5
+half(none)
+sign(0) none
+8
+false
+unknown
+true
+Profile { age: Some(30), score: Some(1.5), admin: Some(false) }
+Profile { age: none, score: Some(1.5), admin: none }
+3
+2
+1
+0
+[Some(1), none, Some(3)]
+4
+a=5
+4
+2.5
+true
+empty
+4999950000

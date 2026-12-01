@@ -10,7 +10,7 @@ fn fib(n: Int) -> Int { if n < 2 { return n }; return fib(n-1) + fib(n-2) }
 fn main() { let x = 5; var i = 0; while i < x { i = i + 1 }; println(i) }
 ```
 Strings compare with `== != < <= > >=` (bytewise, then by length). Types: `Int` (64-bit signed, overflow/div-by-zero panic with exit 101), `Bool`, `String` (immutable, `+` concatenates),
-structs (GC heap), `T?` for String/struct only (non-null otherwise; `none`, `x == none`, `if let v = x { } else { }`).
+structs (GC heap), `T?` for any type (`Int?`, `Float?`, `Bool?`, `String?`, structs, ...; `none`, `x == none`, `if let v = x { } else { }`, `while let`). A plain `T` converts to `T?` implicitly; the reverse needs `if let`. Int/Float/Bool optionals are one-word heap boxes, so `Int?` holding `0` is present, not `none`. `[1, none, 3]` is an `[Int?]`. Function types cannot be optional (E0203).
 Enums (tagged unions, heap-allocated): `enum Shape { Circle(Int)\n Rect(Int, Int)\n Empty }`; construct with `Circle(2)` / `Empty`;
 consume with `match s { Circle(r) => { ... } Empty => 0 }`. Matches must be exhaustive (or have `_`);
 variant names are global; no nested patterns or guards yet.

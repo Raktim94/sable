@@ -448,7 +448,7 @@ func (f *fgen) genStmt(st Stmt) {
 	case *WhileStmt:
 		top, end := f.newLabel(), f.newLabel()
 		f.label(top)
-		if s.BindSym == nil && s.Cond.ty().Kind == TBool {
+		if s.BindSym == nil && s.Cond.ty().Kind == TBool && !s.Cond.ty().Opt {
 			f.genCond(s.Cond, end, false)
 		} else {
 			f.genExpr(s.Cond)
@@ -456,6 +456,7 @@ func (f *fgen) genStmt(st Stmt) {
 			f.emit("jz %s", end)
 		}
 		if s.BindSym != nil {
+			f.unboxIfScalar(s.Cond.ty())
 			f.store(f.slotFor(s.BindSym))
 		}
 		f.loops = append(f.loops, loopLabels{top, end, len(f.defers)})
@@ -519,9 +520,33 @@ func (f *fgen) rtcall(name string) { f.emit("call %s", name) }
 
 func (f *fgen) genExpr(e Expr) {
 	f.genRaw(e)
-	if e.wrapped() {
-		f.wrapOk(e.ty())
+	ty := e.ty()
+	if e.boxed() {
+		f.boxScalar()
+		ty.Opt = true
 	}
+	if e.resultWrapped() {
+		f.wrapOk(ty)
+	}
+}
+
+// unboxIfScalar reads the Int/Float/Bool out of the non-none Int?/Float?/Bool? box in rax.
+func (f *fgen) unboxIfScalar(t Type) {
+	if t.Opt && isScalar(t) {
+		f.emit("mov rax, QWORD PTR [rax + %d]", objHeader)
+	}
+}
+
+// boxScalar turns the Int/Float/Bool in rax into a present Int?/Float?/Bool?: a one-word heap box.
+func (f *fgen) boxScalar() {
+	tmp := f.newSlot(false)
+	f.store(tmp)
+	f.emit("mov rdi, 1")
+	f.emit("xor esi, esi")
+	f.rtcall("sable_alloc_struct")
+	f.load(tmp, "rcx")
+	f.emit("mov QWORD PTR [rax + %d], rcx", objHeader)
+	f.release(tmp)
 }
 
 // wrapOk turns the success value in rax into a T! result object.
@@ -1180,6 +1205,7 @@ func (f *fgen) genIf(s *IfStmt, value bool) {
 		f.emit("test rax, rax")
 		f.emit("jz %s", elseL)
 		if s.BindSym != nil {
+			f.unboxIfScalar(s.Cond.ty())
 			f.store(f.slotFor(s.BindSym))
 		}
 	}

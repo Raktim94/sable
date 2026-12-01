@@ -1,0 +1,4 @@
+fn main() {
+    let x: Int = none // expect-error: E0210
+    println(x)
+}

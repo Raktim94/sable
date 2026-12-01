@@ -11,7 +11,7 @@ No automatic fix is emitted yet (`help` is advice, not a patch). Warnings (codes
 | E0101-E0104 | syntax | unexpected token, expected token, missing statement end, expected expression |
 | E0201 / E0205 / E0208 / E0215 | name | duplicate struct / function / field / local |
 | E0202 / E0213 / E0242 / E0243 | name | unknown type / name / field; field set twice |
-| E0203 | type | optional of a value type (Int?, Bool?) unsupported in v0.1 |
+| E0203 | type | a function type cannot be optional |
 | E0204 | resolution | too many fields (>64) |
 | E0207 | - | retired: functions may have more than six parameters (the rest are passed on the stack) |
 | E0206 | resolution | missing or malformed `main` |

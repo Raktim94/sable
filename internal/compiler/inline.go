@@ -257,7 +257,7 @@ func (in *inliner) expr(e Expr) Expr {
 		x.X, x.Index = in.expr(x.X), in.expr(x.Index)
 	case *CallValue:
 		if x.UFCS != nil {
-			wrap := x.Wrap
+			wrap := x.Wrap || x.Box
 			x.UFCS.Wrap = wrap // a wrapped call is never replaced by its body
 			r := in.expr(x.UFCS)
 			x.UFCS.Wrap = false
@@ -305,7 +305,7 @@ func (in *inliner) expr(e Expr) Expr {
 		for i := range x.Args {
 			x.Args[i] = in.expr(x.Args[i])
 		}
-		if x.Fn != nil && !x.Wrap {
+		if x.Fn != nil && !x.Wrap && !x.Box {
 			if c, ok := in.cands[x.Fn]; ok && in.canInline(c, x) {
 				sub := map[*Symbol]Expr{}
 				for i, p := range c.params {

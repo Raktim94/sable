@@ -1,0 +1,100 @@
+// Int?, Float? and Bool? : value optionals (boxed internally).
+struct Profile {
+    var age: Int?
+    var score: Float?
+    var admin: Bool?
+}
+
+fn find(xs: [Int], target: Int) -> Int? {
+    var i = 0
+    while i < len(xs) {
+        if xs[i] == target { return i }
+        i = i + 1
+    }
+    return none
+}
+
+fn half(x: Int?) -> Float? {
+    if let v = x { return float(v) / 2.0 }
+    return none
+}
+
+fn sign(n: Int) -> Int? {
+    match n {
+        0 => none,
+        _ => n * 2,
+    }
+}
+
+fn first<T>(xs: [T]) -> T? {
+    if len(xs) == 0 { return none }
+    xs[0]
+}
+
+fn main() {
+    let xs = [5, 7, 0, 9]
+    if let i = find(xs, 7) { println("7 at ${i}") }
+    if let i = find(xs, 0) { println("0 at ${i}") } // a present zero is still present
+    if let i = find(xs, 1) { println("bad ${i}") } else { println("1 missing") }
+
+    let zero: Int? = 0
+    let nothing: Int? = none
+    println(zero != none)
+    println(nothing == none)
+
+    var o: Int? = none
+    o = 41
+    if let v = o { println(v + 1) }
+
+    if let h = half(9) { println(h) }
+    if let h = half(none) { println(h) } else { println("half(none)") }
+    if let s = sign(0) { println(s) } else { println("sign(0) none") }
+    if let s = sign(4) { println(s) }
+
+    let p = Profile { age: 30, score: 1.5, admin: false }
+    if let a = p.admin { println(a) } else { println("unknown") }
+    let q = Profile { ..p, admin: none, age: none }
+    if let a = q.admin { println(a) } else { println("unknown") }
+    println(q.age == none)
+    println(p)
+    println(q)
+
+    var n: Int? = 3
+    while let k = n {
+        println(k)
+        if k == 0 { n = none } else { n = k - 1 }
+    }
+
+    let mixed: [Int?] = [1, none, 3]
+    println(mixed)
+    var sum = 0
+    for v in mixed {
+        if let k = v { sum = sum + k }
+    }
+    println(sum)
+
+    var m: {String: Int?} = {}
+    m["a"] = 5
+    m["b"] = none
+    if let v = m["a"] { println("a=${v}") }
+
+    if let a = first([4, 5]) { println(a) }
+    if let a = first([2.5]) { println(a) }
+    if let a = first([true]) { println(a) }
+    let empty: [Int] = []
+    if let a = first(empty) { println(a) } else { println("empty") }
+
+    // enough boxes to force collections
+    var big: [Int?] = []
+    var i = 0
+    while i < 100000 {
+        push(big, i)
+        push(big, none)
+        i = i + 1
+    }
+    var total = 0
+    for v in big {
+        if let k = v { total = total + k }
+    }
+    println(total)
+}
