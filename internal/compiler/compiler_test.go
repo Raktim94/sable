@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"debug/elf"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1443,5 +1445,72 @@ func TestSSEStreaming(t *testing.T) {
 	r2.Body.Close()
 	if string(b) != "pong\n" {
 		t.Errorf("ping after a stream: %q", b)
+	}
+}
+
+// TestLLMClient runs std/llm against a mock OpenAI-compatible / Anthropic server: plain chat, the Anthropic Messages
+// shape, an API error, and a token stream delivered in separate chunked-transfer chunks.
+func TestLLMClient(t *testing.T) {
+	exe := build(t, "../../tests/tools/llm_tool.sb")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer k1" {
+			w.WriteHeader(401)
+			io.WriteString(w, `{"error":{"message":"bad key"}}`)
+			return
+		}
+		var req struct {
+			Model    string `json:"model"`
+			Stream   bool   `json:"stream"`
+			Messages []struct{ Role, Content string }
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if req.Model != "test-model" || len(req.Messages) != 2 || req.Messages[1].Content != "Say \"hi\"\nnow" {
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":{"message":"bad request"}}`)
+			return
+		}
+		if !req.Stream {
+			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello there"}}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl := w.(http.Flusher)
+		for _, tok := range []string{"Hel", "lo", " wor", "ld"} {
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", tok)
+			fl.Flush()
+			time.Sleep(20 * time.Millisecond)
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{}}]}\n\ndata: [DONE]\n\n")
+		fl.Flush()
+	})
+	mux.HandleFunc("/v1/messages", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != "k2" || r.Header.Get("anthropic-version") == "" {
+			w.WriteHeader(401)
+			return
+		}
+		var req struct {
+			System    string `json:"system"`
+			MaxTokens int    `json:"max_tokens"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		fmt.Fprintf(w, `{"content":[{"type":"text","text":"claude says system=%s max=%d"}]}`, req.System, req.MaxTokens)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	cases := map[string]string{
+		"chat":   "hello there\n",
+		"claude": "claude says system=Be brief. max=64\n",
+		"error":  "llm: HTTP 401: bad key\n",
+		"stream": "4 tokens: Hello world\n",
+	}
+	for mode, want := range cases {
+		cmd := exec.Command(exe, mode)
+		cmd.Env = append(os.Environ(), "LLM_URL="+srv.URL)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		if err := cmd.Run(); err != nil || out.String() != want {
+			t.Errorf("%s: got %q (err %v, stderr %q), want %q", mode, out.String(), err, errb.String(), want)
+		}
 	}
 }

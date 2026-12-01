@@ -1,0 +1,29 @@
+// Helper for TestLLMClient: talks to the mock server at $LLM_URL. Modes: chat, claude, stream, error.
+import "std/llm"
+
+fn main() -> Unit! {
+    let base = env("LLM_URL")
+    let msgs = [llm_message("system", "Be brief."), llm_message("user", "Say \"hi\"\nnow")]
+    let mode = args()[0]
+    if mode == "chat" {
+        println(llm_chat(base + "/v1", "k1", "test-model", msgs)?)
+    } else if mode == "claude" {
+        println(llm_claude(base, "k2", "claude-test", "Be brief.", msgs, 64)?)
+    } else if mode == "error" {
+        let r: String! = llm_chat(base + "/v1", "wrong", "test-model", msgs)
+        if let v = r { println("?") } else e { println(err_msg(e)) }
+    } else {
+        let s = llm_stream(base + "/v1", "k1", "test-model", msgs)?
+        var out = ""
+        var n = 0
+        while true {
+            if let t = llm_next(s) {
+                out = out + t
+                n += 1
+            } else {
+                break
+            }
+        }
+        println("${n} tokens: ${out}")
+    }
+}

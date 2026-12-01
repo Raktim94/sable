@@ -1,0 +1,250 @@
+// std/llm: call chat models and stream their tokens, over plain HTTP. Sable has no TLS client, so point it at an
+// endpoint on your own machine or network: Ollama (http://127.0.0.1:11434), llama.cpp / vLLM / LiteLLM servers, or a
+// local TLS-terminating proxy in front of api.openai.com or api.anthropic.com (Caddy, nginx, `socat`, a Cloudflare
+// tunnel).
+//
+//   import "std/llm"
+//   let msgs = [llm_message("system", "Answer in one line."), llm_message("user", "Name a prime.")]
+//   let text = llm_chat("http://127.0.0.1:11434/v1", "", "llama3.2", msgs)?          // OpenAI-compatible /chat/completions
+//   let text = llm_claude("http://127.0.0.1:8081", key, "claude-sonnet-5-5", "Be brief.", msgs, 512)?   // Anthropic Messages API
+//
+// Streaming: open a stream and pull tokens; with std/web this is one line:
+//   route_post(app, "/chat", fn(r: Request) -> Response {
+//       let s = llm_stream("http://127.0.0.1:11434/v1", "", "llama3.2", msgs)?          // (inside a fn returning Response!, use if let)
+//       resp_sse(fn() -> String? { if let t = llm_next(s) { sse_event("token", t) } else { none } })
+//   })
+import "std/httpc"
+import "std/json"
+import "std/net"
+import "std/str"
+
+struct ChatMessage {
+    role: String
+    content: String
+}
+
+fn llm_message(role: String, content: String) -> ChatMessage = ChatMessage { role: role, content: content }
+
+fn llm_messages_json(msgs: [ChatMessage]) -> String {
+    let parts: [Json] = []
+    for m in msgs {
+        let o: {String: Json} = {}
+        o["role"] = JStr(m.role)
+        o["content"] = JStr(m.content)
+        parts.push(JObj(o))
+    }
+    json_stringify(JArr(parts))
+}
+
+fn llm_auth(key: String) -> String {
+    if len(key) == 0 {
+        return ""
+    }
+    "Authorization: Bearer " + key
+}
+
+fn llm_trim_slash(url: String) -> String {
+    if ends_with(url, "/") {
+        return substr(url, 0, len(url) - 1)
+    }
+    url
+}
+
+// llm_error_text pulls a message out of an API error body ({"error": {"message": ...}}), or returns the status line.
+fn llm_error_text(status: Int, body: String) -> String {
+    let j = json_parse(body)
+    if let v = j {
+        let e = json_get(v, "error")
+        let m = json_str_or(json_get(e, "message"), "")
+        if len(m) > 0 {
+            return "llm: HTTP ${status}: ${m}"
+        }
+    }
+    "llm: HTTP ${status}"
+}
+
+fn llm_request_body(model: String, msgs: [ChatMessage], stream: Bool) -> String! {
+    let o: {String: Json} = {}
+    o["model"] = JStr(model)
+    o["messages"] = json_parse(llm_messages_json(msgs))?
+    o["stream"] = JBool(stream)
+    json_stringify(JObj(o))
+}
+
+// llm_chat sends the conversation to `<base_url>/chat/completions` (the OpenAI wire format) and returns the reply text.
+fn llm_chat(base_url: String, key: String, model: String, msgs: [ChatMessage]) -> String! {
+    let body = llm_request_body(model, msgs, false)?
+    let hdr = "Content-Type: application/json"
+    var headers = hdr
+    if len(key) > 0 {
+        headers = hdr + "\r\n" + llm_auth(key)
+    }
+    let r = http_request("POST", llm_trim_slash(base_url) + "/chat/completions", headers, body)?
+    if r.status != 200 {
+        return fail(llm_error_text(r.status, r.body))
+    }
+    let j = json_parse(r.body)?
+    let choices = json_get(j, "choices")
+    match choices {
+        JArr(cs) => {
+            if len(cs) > 0 {
+                return json_str_or(json_get(json_get(cs[0], "message"), "content"), "")
+            }
+        }
+        _ => {}
+    }
+    fail("llm: the reply has no choices")
+}
+
+// llm_claude calls the Anthropic Messages API at `<base_url>/v1/messages` and returns the text of the reply.
+fn llm_claude(base_url: String, key: String, model: String, system: String, msgs: [ChatMessage], max_tokens: Int) -> String! {
+    let o: {String: Json} = {}
+    o["model"] = JStr(model)
+    o["max_tokens"] = JNum(max_tokens)
+    if len(system) > 0 {
+        o["system"] = JStr(system)
+    }
+    o["messages"] = json_parse(llm_messages_json(msgs))?
+    let headers = "Content-Type: application/json\r\nx-api-key: " + key + "\r\nanthropic-version: 2023-06-01"
+    let r = http_request("POST", llm_trim_slash(base_url) + "/v1/messages", headers, json_stringify(JObj(o)))?
+    if r.status != 200 {
+        return fail(llm_error_text(r.status, r.body))
+    }
+    let j = json_parse(r.body)?
+    match json_get(j, "content") {
+        JArr(parts) => {
+            let out: [String] = []
+            for p in parts {
+                out.push(json_str_or(json_get(p, "text"), ""))
+            }
+            return join_strings(out, "")
+        }
+        _ => {}
+    }
+    fail("llm: the reply has no content")
+}
+
+// ---- streaming ----
+
+struct LlmStream {
+    fd: Int
+    var raw: String // bytes received but not decoded yet
+    var text: String // decoded body not yet parsed into events
+    var head_done: Bool
+    var chunked: Bool
+    var done: Bool
+}
+
+// llm_stream sends the request with `stream: true` and returns once the connection is open; read tokens with llm_next.
+fn llm_stream(base_url: String, key: String, model: String, msgs: [ChatMessage]) -> LlmStream! {
+    let u = parse_url(llm_trim_slash(base_url) + "/chat/completions")?
+    let body = llm_request_body(model, msgs, true)?
+    let fd = tcp_connect(u.host, u.port, 10000)?
+    tcp_timeout(fd, 120000)
+    var req = "POST ${u.path} HTTP/1.1\r\nHost: ${u.host}\r\nUser-Agent: sable\r\nAccept: text/event-stream\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${len(body)}\r\n"
+    if len(key) > 0 {
+        req = req + llm_auth(key) + "\r\n"
+    }
+    tcp_write(fd, req + "\r\n" + body)
+    LlmStream { fd: fd, raw: "", text: "", head_done: false, chunked: false, done: false }
+}
+
+// llm_decode moves complete chunks (or plain bytes) from raw into text.
+fn llm_decode(s: LlmStream) {
+    if !s.chunked {
+        s.text = s.text + s.raw
+        s.raw = ""
+        return
+    }
+    while true {
+        let e = index_of(s.raw, "\r\n")
+        if e < 0 {
+            return
+        }
+        let hex = trim(substr(s.raw, 0, e))
+        var n = 0
+        for i in 0..len(hex) {
+            let c = char_at(hex, i)
+            if c >= '0' && c <= '9' {
+                n = n * 16 + c - 48
+            } else if c >= 'a' && c <= 'f' {
+                n = n * 16 + c - 87
+            } else if c >= 'A' && c <= 'F' {
+                n = n * 16 + c - 55
+            } else {
+                break
+            }
+        }
+        if n == 0 {
+            s.done = true
+            s.raw = ""
+            return
+        }
+        if len(s.raw) < e + 2 + n + 2 {
+            return
+        }
+        s.text = s.text + substr(s.raw, e + 2, n)
+        s.raw = substr(s.raw, e + 4 + n, len(s.raw) - e - 4 - n)
+    }
+}
+
+// llm_next returns the next piece of the reply text, or none when the model has finished (or the connection ended).
+fn llm_next(s: LlmStream) -> String? {
+    while !s.done {
+        // a complete SSE event is everything up to a blank line
+        let e = index_of(s.text, "\n\n")
+        if e >= 0 {
+            let ev = substr(s.text, 0, e)
+            s.text = substr(s.text, e + 2, len(s.text) - e - 2)
+            for line in split(ev, "\n") {
+                if starts_with(line, "data:") {
+                    let data = trim(substr(line, 5, len(line) - 5))
+                    if data == "[DONE]" {
+                        s.done = true
+                        break
+                    }
+                    let j = json_parse(data)
+                    if let v = j {
+                        match json_get(v, "choices") {
+                            JArr(cs) => {
+                                if len(cs) > 0 {
+                                    let t = json_str_or(json_get(json_get(cs[0], "delta"), "content"), "")
+                                    if len(t) > 0 {
+                                        return t
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            continue
+        }
+        let part = tcp_read(s.fd)
+        if len(part) == 0 {
+            s.done = true
+            break
+        }
+        s.raw = s.raw + part
+        if !s.head_done {
+            let he = index_of(s.raw, "\r\n\r\n")
+            if he < 0 {
+                continue
+            }
+            let head = to_lower(substr(s.raw, 0, he))
+            s.chunked = index_of(head, "transfer-encoding: chunked") >= 0
+            if !starts_with(head, "http/1.1 200") && !starts_with(head, "http/1.0 200") {
+                s.done = true
+                s.raw = ""
+                s.text = ""
+                break
+            }
+            s.raw = substr(s.raw, he + 4, len(s.raw) - he - 4)
+            s.head_done = true
+        }
+        llm_decode(s)
+    }
+    tcp_close(s.fd)
+    none
+}

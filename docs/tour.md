@@ -325,6 +325,7 @@ Import what you need; everything is written in Sable and compiled into your prog
 | `std/postgres` | PostgreSQL client: `pg_connect`, `pg_query` / `pg_exec` with `$1` parameters, transactions, `pg_pool_*` |
 | `std/tz` | IANA time zones with DST (`tz_load("Asia/Kolkata")`, `tz_iso`, `tz_to_utc`), from the system tz database |
 | `std/metrics` | Prometheus metrics, request metrics and trace-context middleware |
+| `std/llm` | chat models over plain HTTP: `llm_chat`, `llm_claude`, token streaming with `llm_stream` / `llm_next` |
 | `std/gzip` | `gzip_compress`, `gzip_decompress`, `inflate`, `deflate`, `crc32`, `mw_gzip` |
 | `std/web` | typed `Request`/`Response`, route table, middleware (rate limit, CORS, CSRF, body limit, bearer auth, request ids) |
 | `std/serve` | `serve(port, workers, handler)`: epoll event loop plus pre-fork workers |

@@ -1,7 +1,7 @@
 // std/httpc: a small HTTP/1.1 client over plain TCP (no TLS). Use it to call services on your own network or a local
 // TLS-terminating proxy; "https://" URLs are refused with a clear error rather than silently downgraded.
 //
-//   let r = http_get("http://127.0.0.1:8080/health")?          // Response { status, headers, body }
+//   let r = http_get("http://127.0.0.1:8080/health")?          // HttpResponse { status, headers, body }
 //   let r = http_post("http://svc.internal/api", "{\"a\":1}", "application/json")?
 //   println(r.status)  println(r.body)  println(response_header(r, "content-type"))
 //
@@ -14,7 +14,7 @@ import "std/http"
 const HTTPC_TIMEOUT_MS = 10000
 const HTTPC_MAX_BODY = 16777216
 
-struct Response {
+struct HttpResponse {
     status: Int
     headers: String
     body: String
@@ -100,7 +100,7 @@ fn http_decode_chunked(raw: String) -> String! {
     join_strings(out, "")
 }
 
-fn parse_response(raw: String) -> Response! {
+fn parse_response(raw: String) -> HttpResponse! {
     let he = index_of(raw, "\r\n\r\n")
     if he < 0 || !starts_with(raw, "HTTP/") {
         return fail("malformed HTTP response")
@@ -128,13 +128,13 @@ fn parse_response(raw: String) -> Response! {
             body = substr(body, 0, parse_int(cl))
         }
     }
-    Response { status: parse_int(parts[1]), headers: head, body }
+    HttpResponse { status: parse_int(parts[1]), headers: head, body }
 }
 
-fn response_header(r: Response, name: String) -> String = http_header(r.headers + "\r\n\r\n", name)
+fn response_header(r: HttpResponse, name: String) -> String = http_header(r.headers + "\r\n\r\n", name)
 
 // http_request sends one request. `headers` is extra header lines separated by "\r\n" (or "").
-fn http_request(method: String, url: String, headers: String, body: String) -> Response! {
+fn http_request(method: String, url: String, headers: String, body: String) -> HttpResponse! {
     let u = parse_url(url)?
     if index_of(method, " ") >= 0 || index_of(method, "\r") >= 0 || index_of(method, "\n") >= 0 || len(method) == 0 {
         return fail("bad method")
@@ -166,8 +166,8 @@ fn http_request(method: String, url: String, headers: String, body: String) -> R
     parse_response(raw)?
 }
 
-fn http_get(url: String) -> Response! = http_request("GET", url, "", "")
+fn http_get(url: String) -> HttpResponse! = http_request("GET", url, "", "")
 
-fn http_post(url: String, body: String, content_type: String) -> Response! {
+fn http_post(url: String, body: String, content_type: String) -> HttpResponse! {
     http_request("POST", url, "Content-Type: ${content_type}", body)
 }

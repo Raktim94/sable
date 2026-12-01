@@ -246,7 +246,7 @@ decide limits (tcp_read returns at most 64 KiB per call).
 std/httpc: a small HTTP/1.1 client over plain TCP (no TLS). Use it to call services on your own network or a local
 TLS-terminating proxy; "https://" URLs are refused with a clear error rather than silently downgraded.
 
-  let r = http_get("http://127.0.0.1:8080/health")?          // Response { status, headers, body }
+  let r = http_get("http://127.0.0.1:8080/health")?          // HttpResponse { status, headers, body }
   let r = http_post("http://svc.internal/api", "{\"a\":1}", "application/json")?
   println(r.status)  println(r.body)  println(response_header(r, "content-type"))
 
@@ -255,17 +255,17 @@ chunked bodies. Redirects are not followed. Limits: 10 s timeout per read/write,
 
     const HTTPC_TIMEOUT_MS = 10000
     const HTTPC_MAX_BODY = 16777216
-    struct Response
+    struct HttpResponse
     struct Url
     fn parse_url(url: String) -> Url!
     fn http_decode_chunked(raw: String) -> String!
         http_decode_chunked decodes a chunked transfer-encoded body.
-    fn parse_response(raw: String) -> Response!
-    fn response_header(r: Response, name: String) -> String
-    fn http_request(method: String, url: String, headers: String, body: String) -> Response!
+    fn parse_response(raw: String) -> HttpResponse!
+    fn response_header(r: HttpResponse, name: String) -> String
+    fn http_request(method: String, url: String, headers: String, body: String) -> HttpResponse!
         http_request sends one request. `headers` is extra header lines separated by "\r\n" (or "").
-    fn http_get(url: String) -> Response!
-    fn http_post(url: String, body: String, content_type: String) -> Response!
+    fn http_get(url: String) -> HttpResponse!
+    fn http_post(url: String, body: String, content_type: String) -> HttpResponse!
 
 ## std/json
 
@@ -337,6 +337,44 @@ unless noted. `fn(T) -> U` arguments are function values; closures that capture 
     fn sort<T>(xs: [T], less: fn(T, T) -> Bool) -> [T]
         sort returns a sorted copy using `less(a, b)` (stable merge sort, O(n log n)).
     fn range_of(n: Int) -> [Int]
+
+## std/llm
+
+std/llm: call chat models and stream their tokens, over plain HTTP. Sable has no TLS client, so point it at an
+endpoint on your own machine or network: Ollama (http://127.0.0.1:11434), llama.cpp / vLLM / LiteLLM servers, or a
+local TLS-terminating proxy in front of api.openai.com or api.anthropic.com (Caddy, nginx, `socat`, a Cloudflare
+tunnel).
+
+  import "std/llm"
+  let msgs = [llm_message("system", "Answer in one line."), llm_message("user", "Name a prime.")]
+  let text = llm_chat("http://127.0.0.1:11434/v1", "", "llama3.2", msgs)?          // OpenAI-compatible /chat/completions
+  let text = llm_claude("http://127.0.0.1:8081", key, "claude-sonnet-5-5", "Be brief.", msgs, 512)?   // Anthropic Messages API
+
+Streaming: open a stream and pull tokens; with std/web this is one line:
+  route_post(app, "/chat", fn(r: Request) -> Response {
+      let s = llm_stream("http://127.0.0.1:11434/v1", "", "llama3.2", msgs)?          // (inside a fn returning Response!, use if let)
+      resp_sse(fn() -> String? { if let t = llm_next(s) { sse_event("token", t) } else { none } })
+  })
+
+    struct ChatMessage
+    fn llm_message(role: String, content: String) -> ChatMessage
+    fn llm_messages_json(msgs: [ChatMessage]) -> String
+    fn llm_auth(key: String) -> String
+    fn llm_trim_slash(url: String) -> String
+    fn llm_error_text(status: Int, body: String) -> String
+        llm_error_text pulls a message out of an API error body ({"error": {"message": ...}}), or returns the status line.
+    fn llm_request_body(model: String, msgs: [ChatMessage], stream: Bool) -> String!
+    fn llm_chat(base_url: String, key: String, model: String, msgs: [ChatMessage]) -> String!
+        llm_chat sends the conversation to `<base_url>/chat/completions` (the OpenAI wire format) and returns the reply text.
+    fn llm_claude(base_url: String, key: String, model: String, system: String, msgs: [ChatMessage], max_tokens: Int) -> String!
+        llm_claude calls the Anthropic Messages API at `<base_url>/v1/messages` and returns the text of the reply.
+    struct LlmStream
+    fn llm_stream(base_url: String, key: String, model: String, msgs: [ChatMessage]) -> LlmStream!
+        llm_stream sends the request with `stream: true` and returns once the connection is open; read tokens with llm_next.
+    fn llm_decode(s: LlmStream)
+        llm_decode moves complete chunks (or plain bytes) from raw into text.
+    fn llm_next(s: LlmStream) -> String?
+        llm_next returns the next piece of the reply text, or none when the model has finished (or the connection ended).
 
 ## std/log
 

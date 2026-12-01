@@ -1,0 +1,78 @@
+// A complete web + AI app in one file: server-rendered page, a JavaScript file served from the same origin (the default
+// Content-Security-Policy forbids inline scripts), and a Server-Sent Events endpoint that streams a model's tokens.
+//
+//   LLM_URL=http://127.0.0.1:11434/v1 LLM_MODEL=llama3.2 sable run examples/chat_app.sb     # Ollama, llama.cpp, vLLM, LiteLLM ...
+//   sable run examples/chat_app.sb                                                         # no model: a built-in demo echoes your question
+//
+// Open http://127.0.0.1:8080. To reach api.openai.com or api.anthropic.com put a TLS-terminating proxy in front and
+// point LLM_URL at it (Sable has no TLS client yet).
+import "std/web"
+import "std/llm"
+import "std/html"
+
+fn page() -> String {
+    "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>" +
+    "<title>Sable chat</title><style>body{font:16px system-ui;max-width:42rem;margin:2rem auto;padding:0 1rem}" +
+    "#out{white-space:pre-wrap;border:1px solid #ccc;border-radius:8px;padding:1rem;min-height:6rem;margin-top:1rem}" +
+    "input{width:70%;padding:.5rem}button{padding:.5rem 1rem}</style></head><body><h1>Ask anything</h1>" +
+    "<form id=f><input id=q autocomplete=off placeholder='Your question' required> <button>Send</button></form>" +
+    "<div id=out></div><script src=/app.js></script></body></html>"
+}
+
+fn script() -> String {
+    "const f=document.getElementById('f'),q=document.getElementById('q'),out=document.getElementById('out');\n" +
+    "f.addEventListener('submit',e=>{e.preventDefault();out.textContent='';\n" +
+    "const es=new EventSource('/stream?q='+encodeURIComponent(q.value));\n" +
+    "es.addEventListener('token',m=>{out.textContent+=m.data});\n" +
+    "es.addEventListener('done',()=>es.close());es.onerror=()=>es.close();});\n"
+}
+
+// demo_tokens echoes the question word by word when no model is configured.
+fn demo_stream(q: String) -> fn() -> String? {
+    let words = split("You asked: " + q, " ")
+    var i = 0
+    fn() -> String? {
+        if i >= len(words) {
+            return none
+        }
+        sleep_ms(120)
+        i += 1
+        sse_event("token", words[i - 1] + " ")
+    }
+}
+
+fn ask(r: Request) -> Response {
+    let q = req_query(r, "q")
+    if len(q) == 0 || len(q) > 2000 {
+        return resp_text(400, "ask a question (q=...), at most 2000 bytes\n")
+    }
+    let base = env("LLM_URL")
+    if len(base) == 0 {
+        return resp_sse(demo_stream(q))
+    }
+    let model = env("LLM_MODEL")
+    let s = llm_stream(base, env("LLM_KEY"), model, [llm_message("user", q)])
+    if let stream = s {
+        var finished = false
+        return resp_sse(fn() -> String? {
+            if finished {
+                return none
+            }
+            if let t = llm_next(stream) {
+                return sse_event("token", t)
+            }
+            finished = true
+            sse_event("done", "")
+        })
+    } else e {
+        return resp_text(502, "model unavailable: " + err_msg(e) + "\n")
+    }
+}
+
+fn main() {
+    let app = router_new()
+    route_get(app, "/", fn(r: Request) -> Response = resp_html(200, page()))
+    route_get(app, "/app.js", fn(r: Request) -> Response = resp_new(200, "text/javascript; charset=utf-8", script()))
+    route_get(app, "/stream", ask)
+    web_serve(8080, 2, with_middleware(router_handler(app), [mw_security_headers, mw_request_id, mw_rate_limit(60, 60)]))
+}
