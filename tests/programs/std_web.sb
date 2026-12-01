@@ -1,0 +1,78 @@
+// std/web: typed requests/responses, routes, middleware (rate limit, CORS, CSRF, body limit, bearer, request id).
+import "std/web"
+
+fn hello(r: Request) -> Response = resp_text(200, "hello ${req_param(r, "name")} q=${req_query(r, "x")}")
+
+fn show(h: fn(Request) -> Response, raw: String) {
+    let r = h(req_parse(raw))
+    println("${r.status} ${r.body}")
+}
+
+fn show_header(h: fn(Request) -> Response, raw: String, name: String) {
+    let r = h(req_parse(raw))
+    println("${r.status} ${name}=[${get_or(r.headers, name, "-")}]")
+}
+
+fn main() {
+    let app = router_new()
+    route_get(app, "/hello/:name", hello)
+    route_post(app, "/items", fn(r: Request) -> Response = resp_json(201, r.body))
+    route_get(app, "/files/*", fn(r: Request) -> Response = resp_text(200, "file"))
+    let base = router_handler(app)
+
+    // routing
+    show(base, "GET /hello/bob?x=7 HTTP/1.1\r\nHost: a\r\n\r\n")
+    show(base, "POST /items HTTP/1.1\r\nHost: a\r\n\r\n{\"a\":1}")
+    show(base, "GET /items HTTP/1.1\r\nHost: a\r\n\r\n")
+    show(base, "GET /nothing HTTP/1.1\r\nHost: a\r\n\r\n")
+    show(base, "HEAD /files/a/b HTTP/1.1\r\nHost: a\r\n\r\n")
+
+    // request parsing
+    let r = req_parse("GET /p?k=v HTTP/1.1\r\nHost: x\r\nX-Token: abc\r\nCookie: sid=123; a=b\r\nX-Token: second\r\n\r\n")
+    println("${r.method} ${r.path} ${r.query} ${req_header(r, "X-TOKEN")} ${req_cookie(r, "sid")} ${len(r.headers)}")
+
+    // response rendering
+    let wire = resp_to_http(resp_header(resp_json(200, "{}"), "X-A", "1"))
+    println(starts_with(wire, "HTTP/1.1 200 OK\r\n"))
+    println(index_of(wire, "X-A: 1\r\n") > 0)
+    println(len(resp_to_http(resp_header(resp_text(200, "x"), "Bad", "a\r\nInjected: 1"))) == len(resp_to_http(resp_text(200, "x"))))
+
+    // body limit
+    let limited = with_middleware(base, [mw_body_limit(5)])
+    show(limited, "POST /items HTTP/1.1\r\nHost: a\r\n\r\n123456")
+    show(limited, "POST /items HTTP/1.1\r\nHost: a\r\n\r\n12345")
+
+    // rate limit: 2 per window, per client
+    let rl = with_middleware(base, [mw_rate_limit(2, 3600)])
+    let req = "GET /hello/a HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 1.1.1.1, 9.9.9.9\r\n\r\n"
+    show(rl, req)
+    show(rl, req)
+    show(rl, req)
+    show(rl, "GET /hello/a HTTP/1.1\r\nHost: a\r\nCF-Connecting-IP: 2.2.2.2\r\n\r\n")
+
+    // CORS
+    let cors = with_middleware(base, [mw_cors(["https://app.example"], "GET, POST", "Content-Type")])
+    show_header(cors, "OPTIONS /items HTTP/1.1\r\nHost: a\r\nOrigin: https://app.example\r\n\r\n", "Access-Control-Allow-Methods")
+    show_header(cors, "GET /hello/a HTTP/1.1\r\nHost: a\r\nOrigin: https://app.example\r\n\r\n", "Access-Control-Allow-Origin")
+    show_header(cors, "GET /hello/a HTTP/1.1\r\nHost: a\r\nOrigin: https://evil.example\r\n\r\n", "Access-Control-Allow-Origin")
+
+    // CSRF double-submit cookie
+    let csrf = with_middleware(base, [mw_csrf])
+    show(csrf, "POST /items HTTP/1.1\r\nHost: a\r\n\r\nx")
+    show(csrf, "POST /items HTTP/1.1\r\nHost: a\r\nCookie: csrf=tok123\r\nX-CSRF-Token: wrong\r\n\r\nx")
+    show(csrf, "POST /items HTTP/1.1\r\nHost: a\r\nCookie: csrf=tok123\r\nX-CSRF-Token: tok123\r\n\r\nx")
+    let fresh = csrf(req_parse("GET /hello/a HTTP/1.1\r\nHost: a\r\n\r\n"))
+    println(starts_with(get_or(fresh.headers, "Set-Cookie", ""), "csrf="))
+
+    // bearer auth
+    let auth = with_middleware(base, [mw_bearer(fn(t: String) -> Bool = t == "secret")])
+    show(auth, "GET /hello/a HTTP/1.1\r\nHost: a\r\n\r\n")
+    show(auth, "GET /hello/a HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer nope\r\n\r\n")
+    show(auth, "GET /hello/a HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer secret\r\n\r\n")
+
+    // request id: generated, or the client's own when sane
+    let rid = with_middleware(base, [mw_request_id])
+    let gen = rid(req_parse("GET /hello/a HTTP/1.1\r\nHost: a\r\n\r\n"))
+    println(len(get_or(gen.headers, "X-Request-Id", "")))
+    show_header(rid, "GET /hello/a HTTP/1.1\r\nHost: a\r\nX-Request-Id: abc-1\r\n\r\n", "X-Request-Id")
+}

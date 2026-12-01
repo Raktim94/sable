@@ -1,0 +1,35 @@
+200 hello bob q=7
+201 {"a":1}
+405 method not allowed
+
+404 not found
+
+200 file
+GET /p k=v abc 123 3
+true
+true
+true
+413 request body too large
+
+201 12345
+200 hello a q=
+200 hello a q=
+429 too many requests
+
+200 hello a q=
+204 Access-Control-Allow-Methods=[GET, POST]
+200 Access-Control-Allow-Origin=[https://app.example]
+200 Access-Control-Allow-Origin=[-]
+403 csrf token missing or wrong
+
+403 csrf token missing or wrong
+
+201 x
+true
+401 unauthorized
+
+401 unauthorized
+
+200 hello a q=
+16
+200 X-Request-Id=[abc-1]

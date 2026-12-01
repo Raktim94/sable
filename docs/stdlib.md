@@ -668,3 +668,80 @@ Cyrillic; characters outside those tables, and one-to-many cases like "ß" -> "S
         utf8_upper / utf8_lower change the case of every character covered by rune_upper / rune_lower.
     fn utf8_lower(s: String) -> String
 
+## std/web
+
+std/web: typed requests and responses, a route table, and middleware, on top of std/serve.
+
+  import "std/web"
+  fn hello(r: Request) -> Response = resp_text(200, "hello ${req_param(r, "name")}")
+  fn main() {
+      let app = router_new()
+      route_get(app, "/hello/:name", hello)
+      route_post(app, "/items", fn(r: Request) -> Response = resp_json(201, r.body))
+      let h = with_middleware(router_handler(app), [mw_security_headers, mw_request_id, mw_rate_limit(100, 60), mw_body_limit(65536)])
+      web_serve(8080, 1, h)
+  }
+
+A handler is `fn(Request) -> Response`; a middleware takes the next handler and returns a handler that may inspect
+the request, short-circuit, or change the response. `with_middleware(h, [a, b])` runs a first (outermost).
+State kept by a middleware (rate-limit counters) lives in the worker process that serves the request; with several
+workers each counts separately.
+
+    struct Request
+    struct Response
+    fn req_parse(raw: String) -> Request
+        req_parse builds a Request from raw HTTP text (what std/serve hands a handler).
+    fn req_header(r: Request, name: String) -> String
+    fn req_query(r: Request, key: String) -> String
+    fn req_param(r: Request, name: String) -> String
+    fn req_cookie(r: Request, name: String) -> String
+    fn client_key(r: Request) -> String
+        client_key names the caller for rate limiting: CF-Connecting-IP, else the first X-Forwarded-For entry, else "unknown".
+        Those headers are only trustworthy behind your own proxy; a server reached directly has no peer address to offer.
+    fn resp_new(status: Int, ctype: String, body: String) -> Response
+    fn resp_text(status: Int, body: String) -> Response
+    fn resp_html(status: Int, body: String) -> Response
+    fn resp_json(status: Int, body: String) -> Response
+    fn resp_redirect(location: String) -> Response
+    fn resp_header(r: Response, name: String, value: String) -> Response
+        resp_header returns a copy of r with one more header (the header lines are validated when the response is sent).
+    fn resp_to_http(r: Response) -> String
+        resp_to_http renders a response as HTTP text. Header names and values containing CR or LF are dropped
+        (header injection).
+    struct Route
+    struct Router
+    fn router_new() -> Router
+    fn route_add(r: Router, method: String, pattern: String, h: fn(Request) -> Response)
+    fn route_get(r: Router, pattern: String, h: fn(Request) -> Response)
+    fn route_post(r: Router, pattern: String, h: fn(Request) -> Response)
+    fn route_put(r: Router, pattern: String, h: fn(Request) -> Response)
+    fn route_delete(r: Router, pattern: String, h: fn(Request) -> Response)
+    fn router_handler(r: Router) -> fn(Request) -> Response
+        router_handler turns the route table into a handler: the first route whose method and pattern match runs with
+        `params` filled in; a path that matches only under another method is 405, anything else 404. HEAD uses GET routes.
+    fn with_middleware(h: fn(Request) -> Response, mws: [fn(fn(Request) -> Response) -> fn(Request) -> Response]) -> fn(Request) -> Response
+        with_middleware wraps h in the middleware, first one outermost.
+    fn mw_security_headers(next: fn(Request) -> Response) -> fn(Request) -> Response
+        mw_security_headers adds HSTS, a permissions policy and cross-origin isolation headers to every response.
+    fn mw_request_id(next: fn(Request) -> Response) -> fn(Request) -> Response
+        mw_request_id tags every response with a random X-Request-Id (or echoes a sane one the client sent).
+    fn mw_log(next: fn(Request) -> Response) -> fn(Request) -> Response
+        mw_log prints "METHOD path status ms" for every request to standard error.
+    fn mw_body_limit(max_bytes: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Response
+        mw_body_limit answers 413 when the body is larger than max_bytes.
+    struct LimitState
+    fn mw_rate_limit(max: Int, window_seconds: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Response
+        mw_rate_limit allows `max` requests per client per `window_seconds` (a fixed window per worker process); the client
+        is client_key(req). Over the limit: 429 with Retry-After. Counters reset every window, so memory stays bounded.
+    fn mw_cors(origins: [String], methods: String, headers: String) -> fn(fn(Request) -> Response) -> fn(Request) -> Response
+        mw_cors answers preflight (OPTIONS) requests and adds Access-Control-Allow-Origin for origins in `origins`
+        (use ["*"] to allow any). `methods` and `headers` are the comma-separated lists sent in the preflight reply.
+    fn mw_csrf(next: fn(Request) -> Response) -> fn(Request) -> Response
+        mw_csrf protects state-changing requests with the double-submit cookie pattern: unsafe methods (POST, PUT, PATCH,
+        DELETE) must carry an X-CSRF-Token header equal to the `csrf` cookie, else 403. Safe requests get the cookie set
+        when it is missing, so a page can read it (it is not HttpOnly by design) and echo it back.
+    fn mw_bearer(ok: fn(String) -> Bool) -> fn(fn(Request) -> Response) -> fn(Request) -> Response
+        mw_bearer requires `Authorization: Bearer <token>` and calls ok(token); otherwise 401.
+    fn web_serve(port: Int, workers: Int, h: fn(Request) -> Response)
+        web_serve runs h as an HTTP server (see std/serve for the connection limits and shutdown behaviour).
+

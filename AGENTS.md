@@ -60,6 +60,7 @@ fn handle(req: String) -> String {
 }
 fn main() { serve(8080, 1, fn(r) = handle(r)) }     // port, worker processes, handler
 ```
+For typed requests, a route table and middleware (rate limit, CORS, CSRF, body limit, bearer auth) use `std/web` (`let app = router_new(); route_get(app, "/u/:id", fn(r: Request) -> Response = resp_json(200, "{}")); web_serve(8080, 1, with_middleware(router_handler(app), [mw_security_headers, mw_rate_limit(100, 60)]))`).
 See `examples/todo_api.sb` (JSON API with state), `examples/ssr_app.sb`, `examples/http_server.sb`. Handlers are synchronous; scale with worker
 processes. `serve` shuts down gracefully on SIGTERM/SIGINT (stops accepting, drains, exits 0); non-server programs can poll `catch_shutdown()` / `shutting_down()`. Use `std/session` for signed cookies/CSRF, `std/html` (`h()` escapes) for pages, `std/json` for bodies.
 

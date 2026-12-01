@@ -1,0 +1,355 @@
+// std/web: typed requests and responses, a route table, and middleware, on top of std/serve.
+//
+//   import "std/web"
+//   fn hello(r: Request) -> Response = resp_text(200, "hello ${req_param(r, "name")}")
+//   fn main() {
+//       let app = router_new()
+//       route_get(app, "/hello/:name", hello)
+//       route_post(app, "/items", fn(r: Request) -> Response = resp_json(201, r.body))
+//       let h = with_middleware(router_handler(app), [mw_security_headers, mw_request_id, mw_rate_limit(100, 60), mw_body_limit(65536)])
+//       web_serve(8080, 1, h)
+//   }
+//
+// A handler is `fn(Request) -> Response`; a middleware takes the next handler and returns a handler that may inspect
+// the request, short-circuit, or change the response. `with_middleware(h, [a, b])` runs a first (outermost).
+// State kept by a middleware (rate-limit counters) lives in the worker process that serves the request; with several
+// workers each counts separately.
+import "std/http"
+import "std/router"
+import "std/serve"
+import "std/session"
+import "std/str"
+
+struct Request {
+    method: String
+    path: String
+    query: String // raw query string, without the `?`
+    body: String
+    headers: {String: String} // header names in lower case
+    params: {String: String} // route parameters, filled in by the router
+    raw: String // the request exactly as received
+}
+
+struct Response {
+    status: Int
+    headers: {String: String} // e.g. "Content-Type"; a body is always sent with its Content-Length
+    body: String
+}
+
+// ---- requests ----
+
+// req_parse builds a Request from raw HTTP text (what std/serve hands a handler).
+fn req_parse(raw: String) -> Request {
+    let headers: {String: String} = {}
+    var head_end = index_of(raw, "\r\n\r\n")
+    if head_end < 0 {
+        head_end = len(raw)
+    }
+    var pos = index_of(raw, "\r\n")
+    while pos >= 0 && pos + 2 <= head_end {
+        let start = pos + 2
+        var e = index_from(raw, "\r\n", start)
+        if e < 0 || e > head_end {
+            e = head_end
+        }
+        let colon = index_from(raw, ":", start)
+        if colon > start && colon < e {
+            let name = to_lower(substr(raw, start, colon - start))
+            if !has(headers, name) { // the first of a repeated header wins
+                headers[name] = trim(substr(raw, colon + 1, e - colon - 1))
+            }
+        }
+        pos = e
+        if pos >= head_end {
+            break
+        }
+    }
+    Request { method: http_method(raw), path: http_path(raw), query: http_query_string(raw), body: http_body(raw), headers: headers, params: {}, raw: raw }
+}
+
+fn req_header(r: Request, name: String) -> String = get_or(r.headers, to_lower(name), "")
+fn req_query(r: Request, key: String) -> String = http_query(r.raw, key)
+fn req_param(r: Request, name: String) -> String = get_or(r.params, name, "")
+fn req_cookie(r: Request, name: String) -> String = cookie_get(r.raw, name)
+
+// client_key names the caller for rate limiting: CF-Connecting-IP, else the first X-Forwarded-For entry, else "unknown".
+// Those headers are only trustworthy behind your own proxy; a server reached directly has no peer address to offer.
+fn client_key(r: Request) -> String {
+    let cf = req_header(r, "cf-connecting-ip")
+    if len(cf) > 0 {
+        return cf
+    }
+    let xff = req_header(r, "x-forwarded-for")
+    if len(xff) > 0 {
+        let c = index_of(xff, ",")
+        if c < 0 {
+            return trim(xff)
+        }
+        return trim(substr(xff, 0, c))
+    }
+    "unknown"
+}
+
+// ---- responses ----
+
+fn resp_new(status: Int, ctype: String, body: String) -> Response {
+    let h: {String: String} = {}
+    h["Content-Type"] = ctype
+    Response { status: status, headers: h, body: body }
+}
+
+fn resp_text(status: Int, body: String) -> Response = resp_new(status, "text/plain; charset=utf-8", body)
+fn resp_html(status: Int, body: String) -> Response = resp_new(status, "text/html; charset=utf-8", body)
+fn resp_json(status: Int, body: String) -> Response = resp_new(status, "application/json", body)
+
+fn resp_redirect(location: String) -> Response {
+    let r = resp_new(302, "text/plain; charset=utf-8", "")
+    resp_header(r, "Location", location)
+}
+
+// resp_header returns a copy of r with one more header (the header lines are validated when the response is sent).
+fn resp_header(r: Response, name: String, value: String) -> Response {
+    let h: {String: String} = {}
+    for k in keys(r.headers) {
+        h[k] = r.headers[k]
+    }
+    h[name] = value
+    Response { status: r.status, headers: h, body: r.body }
+}
+
+// resp_to_http renders a response as HTTP text. Header names and values containing CR or LF are dropped
+// (header injection).
+fn resp_to_http(r: Response) -> String {
+    let ctype = get_or(r.headers, "Content-Type", "text/plain; charset=utf-8")
+    var out = http_response(r.status, ctype, r.body)
+    for k in keys(r.headers) {
+        if k != "Content-Type" {
+            out = with_header(out, k + ": " + r.headers[k])
+        }
+    }
+    out
+}
+
+// ---- routing ----
+
+struct Route {
+    method: String
+    pattern: String
+    h: fn(Request) -> Response
+}
+
+struct Router {
+    routes: [Route]
+}
+
+fn router_new() -> Router = Router { routes: [] }
+
+fn route_add(r: Router, method: String, pattern: String, h: fn(Request) -> Response) {
+    r.routes.push(Route { method: method, pattern: pattern, h: h })
+}
+
+fn route_get(r: Router, pattern: String, h: fn(Request) -> Response) {
+    route_add(r, "GET", pattern, h)
+}
+
+fn route_post(r: Router, pattern: String, h: fn(Request) -> Response) {
+    route_add(r, "POST", pattern, h)
+}
+
+fn route_put(r: Router, pattern: String, h: fn(Request) -> Response) {
+    route_add(r, "PUT", pattern, h)
+}
+
+fn route_delete(r: Router, pattern: String, h: fn(Request) -> Response) {
+    route_add(r, "DELETE", pattern, h)
+}
+
+// router_handler turns the route table into a handler: the first route whose method and pattern match runs with
+// `params` filled in; a path that matches only under another method is 405, anything else 404. HEAD uses GET routes.
+fn router_handler(r: Router) -> fn(Request) -> Response {
+    fn(req: Request) -> Response {
+        var method = req.method
+        if method == "HEAD" {
+            method = "GET"
+        }
+        var path_known = false
+        for rt in r.routes {
+            if route_match(rt.pattern, req.path) {
+                if rt.method == method {
+                    let with_params = Request { ..req, params: route_params(rt.pattern, req.path) }
+                    return rt.h(with_params)
+                }
+                path_known = true
+            }
+        }
+        if path_known {
+            return resp_text(405, "method not allowed\n")
+        }
+        resp_text(404, "not found\n")
+    }
+}
+
+// ---- middleware ----
+
+// with_middleware wraps h in the middleware, first one outermost.
+fn with_middleware(h: fn(Request) -> Response, mws: [fn(fn(Request) -> Response) -> fn(Request) -> Response]) -> fn(Request) -> Response {
+    var cur = h
+    var i = len(mws) - 1
+    while i >= 0 {
+        cur = mws[i](cur)
+        i -= 1
+    }
+    cur
+}
+
+// mw_security_headers adds HSTS, a permissions policy and cross-origin isolation headers to every response.
+fn mw_security_headers(next: fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(req: Request) -> Response {
+        var r = next(req)
+        r = resp_header(r, "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        r = resp_header(r, "Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        r = resp_header(r, "Cross-Origin-Opener-Policy", "same-origin")
+        resp_header(r, "Cross-Origin-Resource-Policy", "same-origin")
+    }
+}
+
+// mw_request_id tags every response with a random X-Request-Id (or echoes a sane one the client sent).
+fn mw_request_id(next: fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(req: Request) -> Response {
+        var id = req_header(req, "x-request-id")
+        if len(id) == 0 || len(id) > 64 || !cookie_safe(id) {
+            id = random_hex(8)
+        }
+        resp_header(next(req), "X-Request-Id", id)
+    }
+}
+
+// mw_log prints "METHOD path status ms" for every request to standard error.
+fn mw_log(next: fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(req: Request) -> Response {
+        let t0 = now_ms()
+        let r = next(req)
+        eprintln("${req.method} ${req.path} ${r.status} ${now_ms() - t0}ms")
+        r
+    }
+}
+
+// mw_body_limit answers 413 when the body is larger than max_bytes.
+fn mw_body_limit(max_bytes: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(next: fn(Request) -> Response) -> fn(Request) -> Response {
+        fn(req: Request) -> Response {
+            if len(req.body) > max_bytes {
+                return resp_text(413, "request body too large\n")
+            }
+            next(req)
+        }
+    }
+}
+
+struct LimitState {
+    var window_start: Int
+    counts: {String: Int}
+}
+
+// mw_rate_limit allows `max` requests per client per `window_seconds` (a fixed window per worker process); the client
+// is client_key(req). Over the limit: 429 with Retry-After. Counters reset every window, so memory stays bounded.
+fn mw_rate_limit(max: Int, window_seconds: Int) -> fn(fn(Request) -> Response) -> fn(Request) -> Response {
+    let st = LimitState { window_start: unix_time(), counts: {} }
+    fn(next: fn(Request) -> Response) -> fn(Request) -> Response {
+        fn(req: Request) -> Response {
+            let now = unix_time()
+            if now - st.window_start >= window_seconds {
+                for k in keys(st.counts) {
+                    remove(st.counts, k)
+                }
+                st.window_start = now
+            }
+            let who = client_key(req)
+            let n = get_or(st.counts, who, 0) + 1
+            st.counts[who] = n
+            if n > max {
+                let wait = window_seconds - (now - st.window_start)
+                return resp_header(resp_text(429, "too many requests\n"), "Retry-After", str(wait))
+            }
+            next(req)
+        }
+    }
+}
+
+// mw_cors answers preflight (OPTIONS) requests and adds Access-Control-Allow-Origin for origins in `origins`
+// (use ["*"] to allow any). `methods` and `headers` are the comma-separated lists sent in the preflight reply.
+fn mw_cors(origins: [String], methods: String, headers: String) -> fn(fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(next: fn(Request) -> Response) -> fn(Request) -> Response {
+        fn(req: Request) -> Response {
+            let origin = req_header(req, "origin")
+            var allowed = false
+            for o in origins {
+                if o == "*" || (len(origin) > 0 && o == origin) {
+                    allowed = true
+                }
+            }
+            if !allowed {
+                return next(req)
+            }
+            var r = resp_text(204, "")
+            if req.method != "OPTIONS" {
+                r = next(req)
+            } else {
+                r = resp_header(r, "Access-Control-Allow-Methods", methods)
+                r = resp_header(r, "Access-Control-Allow-Headers", headers)
+                r = resp_header(r, "Access-Control-Max-Age", "600")
+            }
+            var shown = origin
+            if len(shown) == 0 {
+                shown = "*"
+            }
+            if len(origins) == 1 && origins[0] == "*" {
+                shown = "*"
+            }
+            r = resp_header(r, "Access-Control-Allow-Origin", shown)
+            resp_header(r, "Vary", "Origin")
+        }
+    }
+}
+
+// mw_csrf protects state-changing requests with the double-submit cookie pattern: unsafe methods (POST, PUT, PATCH,
+// DELETE) must carry an X-CSRF-Token header equal to the `csrf` cookie, else 403. Safe requests get the cookie set
+// when it is missing, so a page can read it (it is not HttpOnly by design) and echo it back.
+fn mw_csrf(next: fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(req: Request) -> Response {
+        let cookie = req_cookie(req, "csrf")
+        let unsafe = req.method == "POST" || req.method == "PUT" || req.method == "PATCH" || req.method == "DELETE"
+        if unsafe {
+            let sent = req_header(req, "x-csrf-token")
+            if len(cookie) == 0 || len(sent) != len(cookie) || !consttime_eq(sent, cookie) {
+                return resp_text(403, "csrf token missing or wrong\n")
+            }
+            return next(req)
+        }
+        let r = next(req)
+        if len(cookie) == 0 {
+            return resp_header(r, "Set-Cookie", "csrf=" + csrf_token() + "; Path=/; Secure; SameSite=Strict")
+        }
+        r
+    }
+}
+
+// mw_bearer requires `Authorization: Bearer <token>` and calls ok(token); otherwise 401.
+fn mw_bearer(ok: fn(String) -> Bool) -> fn(fn(Request) -> Response) -> fn(Request) -> Response {
+    fn(next: fn(Request) -> Response) -> fn(Request) -> Response {
+        fn(req: Request) -> Response {
+            let a = req_header(req, "authorization")
+            if len(a) > 7 && starts_with(a, "Bearer ") && ok(substr(a, 7, len(a) - 7)) {
+                return next(req)
+            }
+            resp_header(resp_text(401, "unauthorized\n"), "WWW-Authenticate", "Bearer")
+        }
+    }
+}
+
+// ---- serving ----
+
+// web_serve runs h as an HTTP server (see std/serve for the connection limits and shutdown behaviour).
+fn web_serve(port: Int, workers: Int, h: fn(Request) -> Response) {
+    serve(port, workers, fn(raw: String) -> String = resp_to_http(h(req_parse(raw))))
+}

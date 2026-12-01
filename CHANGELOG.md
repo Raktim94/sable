@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+`std/web`: typed `Request` / `Response`, a route table (`router_new`, `route_get/post/put/delete`, `router_handler`: 404, 405, params, `/*`), `web_serve`, and middleware (`with_middleware`, `mw_security_headers`, `mw_request_id`, `mw_log`, `mw_body_limit`, `mw_rate_limit`, `mw_cors`, `mw_csrf`, `mw_bearer`). Closes #23 and #37.
 `sable check --json` diagnostics can carry `fixes`: machine-applicable edits (`{title, edits: [{start, end, text}]}`, byte offsets) for E0220 (`let` to `var`) and W0001 (rename to `_name`); a test applies them and rechecks. Closes #33 together with `sable explain`.
 `sable explain Exxxx` prints a long-form explanation with a failing and a fixed example for the common codes (docs/explain.md; the test suite compiles every example). Part of #33.
 Automatic JSON: `json_encode(x)`, `json_decode(text)`, `to_json(x)` and `from_json(j)` for any struct, enum, array, String-keyed map, tuple and optional, generated per type by the compiler (no reflection, no boilerplate). Decoding validates the shape and reports the path of the first mismatch (`tags: [1]: expected a string, found an integer`). `let x: T = f()?` now passes `T!` as the expected type to `f()`, so return-only type parameters infer through `?`. Closes #15.
