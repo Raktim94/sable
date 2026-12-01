@@ -1,0 +1,15 @@
+fn find(n: Int) -> Int?! {
+    if n < 0 { return fail("neg") }
+    if n == 0 { return none }
+    n * 2
+}
+fn use(n: Int) -> String! {
+    let r = find(n)?
+    if let v = r { return "got ${v}" }
+    "none"
+}
+fn main() {
+    if let s = use(3) { println(s) }
+    if let s = use(0) { println(s) }
+    if let s = use(-1) { println(s) } else e { println("err: ${err_msg(e)}") }
+}

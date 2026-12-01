@@ -1,0 +1,6 @@
+fn f() -> Int! {
+    return none // expect-error: E0210
+}
+fn main() {
+    if let v = f() { println(v) }
+}

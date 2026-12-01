@@ -272,7 +272,8 @@ func (ps *parser) parseType() (TypeRef, bool) {
 	if ps.cur().Kind == QUESTION {
 		tr.Opt = true
 		tr.End = ps.next().End
-	} else if ps.cur().Kind == BANG {
+	}
+	if ps.cur().Kind == BANG { // `T!` and `T?!` (a result whose value may be none)
 		tr.Bang = true
 		tr.End = ps.next().End
 	}

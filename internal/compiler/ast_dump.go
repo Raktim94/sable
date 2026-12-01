@@ -201,7 +201,8 @@ func (d *astDumper) typ(t *TypeRef) *dnode {
 	}
 	if t.Opt {
 		n = dn("Opt", "", n)
-	} else if t.Bang {
+	}
+	if t.Bang {
 		n = dn("Bang", "", n)
 	}
 	return n

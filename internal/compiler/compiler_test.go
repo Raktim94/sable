@@ -800,9 +800,9 @@ fn main() -> Unit! {
 	}
 }
 
-// TestHashSeedRandomised: map iteration order depends on a per-process random seed (hash-flooding defence);
-// SABLE_HASH_SEED pins it for reproducible runs.
-func TestHashSeedRandomised(t *testing.T) {
+// TestMapOrderIndependentOfSeed: the hash seed is random per process (hash-flooding defence) but must never
+// leak into program-visible behaviour: keys(m) is insertion order whatever the seed.
+func TestMapOrderIndependentOfSeed(t *testing.T) {
 	src := `fn main() {
     let m: {String: Int} = {}
     for i in 0..16 {
@@ -818,18 +818,19 @@ func TestHashSeedRandomised(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "seed.sb")
 	os.WriteFile(p, []byte(src), 0o644)
 	exe := build(t, p)
-	a1, _ := run(t, exe, "SABLE_HASH_SEED=5")
-	a2, _ := run(t, exe, "SABLE_HASH_SEED=5")
-	if a1 != a2 {
-		t.Fatal("a fixed SABLE_HASH_SEED must give a reproducible order")
+	want := ""
+	for i := 0; i < 16; i++ {
+		want += fmt.Sprintf("key%d ", i)
 	}
-	seen := map[string]bool{}
-	for i := 0; i < 8; i++ {
-		o, _ := run(t, exe)
-		seen[o] = true
-	}
-	if len(seen) < 2 {
-		t.Fatal("iteration order never varied across runs: the hash seed is not random")
+	want += "\n"
+	for _, seed := range []string{"SABLE_HASH_SEED=1", "SABLE_HASH_SEED=5", "SABLE_HASH_SEED=99999", ""} {
+		var env []string
+		if seed != "" {
+			env = append(env, seed)
+		}
+		if o, _ := run(t, exe, env...); o != want {
+			t.Fatalf("seed %q: keys order %q, want insertion order %q", seed, o, want)
+		}
 	}
 }
 

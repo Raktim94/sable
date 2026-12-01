@@ -10,7 +10,7 @@ fn fib(n: Int) -> Int { if n < 2 { return n }; return fib(n-1) + fib(n-2) }
 fn main() { let x = 5; var i = 0; while i < x { i = i + 1 }; println(i) }
 ```
 Strings compare with `== != < <= > >=` (bytewise, then by length). Types: `Int` (64-bit signed, overflow/div-by-zero panic with exit 101), `Bool`, `String` (immutable, `+` concatenates),
-structs (GC heap), `T?` for any type (`Int?`, `Float?`, `Bool?`, `String?`, structs, ...; `none`, `x == none`, `if let v = x { } else { }`, `while let`). A plain `T` converts to `T?` implicitly; the reverse needs `if let`. Int/Float/Bool optionals are one-word heap boxes, so `Int?` holding `0` is present, not `none`. `[1, none, 3]` is an `[Int?]`. Function types cannot be optional (E0203). `a ?? b` is `a` if present, else `b` (evaluated only then); lowest precedence, below `||`; `a` must be optional (E0324).
+structs (GC heap), `T?` for any type (`Int?`, `Float?`, `Bool?`, `String?`, structs, ...; `none`, `x == none`, `if let v = x { } else { }`, `while let`). A plain `T` converts to `T?` implicitly; the reverse needs `if let`. Int/Float/Bool optionals are one-word heap boxes, so `Int?` holding `0` is present, not `none`. `[1, none, 3]` is an `[Int?]`. Function types cannot be optional (E0203). `T?!` is a result whose success value is optional. `a ?? b` is `a` if present, else `b` (evaluated only then); lowest precedence, below `||`; `a` must be optional (E0324).
 Enums (tagged unions, heap-allocated): `enum Shape { Circle(Int)\n Rect(Int, Int)\n Empty }`; construct with `Circle(2)` / `Empty`;
 consume with `match s { Circle(r) => { ... } Empty => 0 }`. Matches must be exhaustive (or have `_`);
 variant names are global; no nested patterns or guards yet.
@@ -37,7 +37,7 @@ false); `%` and bit operators are Int-only. **No implicit Int/Float conversion**
 
 Maps: type `{K: V}` with `Int` or `String` keys, literal `{"a": 1}`, `let m: {String: Int} = {}`, `m[k]` (panics if missing, exit 101),
 `m[k] = v`, `m[k] += 1`, `has(m, k)`, `remove(m, k)`, `get_or(m, k, default)`, `keys(m) -> [K]`, `len(m)`. Open-addressing hash table
-implemented in the Sable runtime; iteration order is unspecified and differs between runs (the hash seed is random per process as a hash-flooding defence; `SABLE_HASH_SEED=<n>` pins it). Maps are reference values.
+implemented in the Sable runtime; `keys(m)` is in insertion order (re-setting a key keeps its place; remove then insert moves it to the end), independent of the per-process random hash seed that defends against hash flooding (`SABLE_HASH_SEED=<n>` pins it). Maps are reference values.
 
 ## Generics (implemented)
 `fn first<T>(xs: [T]) -> Option<T>`, `struct Pair<A, B> { a: A  b: B }`, `enum Option<T> { Some(T)  None }`. Type arguments of calls,

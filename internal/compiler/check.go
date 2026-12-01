@@ -881,6 +881,9 @@ func assignable(to, from Type) bool {
 		return true
 	}
 	if from.Kind == TNone {
+		if to.Kind == TResult {
+			return to.inner().Opt // `return none` from a `T?!` function
+		}
 		return to.Opt
 	}
 	if from.Kind == TEmptyArr {

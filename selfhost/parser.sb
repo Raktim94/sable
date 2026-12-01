@@ -272,7 +272,8 @@ fn parse_type(ps: Parser) -> Node! {
     if kind(ps) == "QUESTION" {
         advance(ps)
         t = mk1("Opt", "", t)
-    } else if kind(ps) == "BANG" {
+    }
+    if kind(ps) == "BANG" {
         advance(ps)
         t = mk1("Bang", "", t)
     }
