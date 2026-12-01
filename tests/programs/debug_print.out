@@ -8,8 +8,8 @@ Circle(3)
 Rect(2, 1.5)
 Dot
 [Dot, Circle(1)]
-{"a": 1, "b": 2, "c": 3}
-{9: "y", 10: "x"}
+{"b": 2, "a": 1, "c": 3}
+{10: "x", 9: "y"}
 (1, "x", true)
 Some(Node { v: 1, next: Some(Node { v: 2, next: none }) })
 [[1], [2, 3]]

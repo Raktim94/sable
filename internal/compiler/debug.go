@@ -19,12 +19,7 @@ func (c *Checker) debugBody(t Type) string {
 	case TArray, TEmptyArr:
 		return "{\n    let parts: [String] = []\n    for e in x {\n        parts.push(debug_string(e))\n    }\n    \"[\" + join_strings(parts, \", \") + \"]\"\n}"
 	case TMap:
-		k, _ := t.kv()
-		sorter := "dbg_sort_ints"
-		if k.Kind == TString {
-			sorter = "dbg_sort_strs"
-		}
-		return "{\n    let parts: [String] = []\n    for k in " + sorter + "(keys(x)) {\n        parts.push(debug_string(k) + \": \" + debug_string(x[k]))\n    }\n    \"{\" + join_strings(parts, \", \") + \"}\"\n}"
+		return "{\n    let parts: [String] = []\n    for k in keys(x) {\n        parts.push(debug_string(k) + \": \" + debug_string(x[k]))\n    }\n    \"{\" + join_strings(parts, \", \") + \"}\"\n}"
 	case TStruct:
 		sd := c.structs[t.Name]
 		if sd == nil {

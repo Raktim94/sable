@@ -1,39 +1,7 @@
 // debug_string(x) renders any value as text (structs, enums, arrays, maps, tuples, Option, results). The checker
 // generates the body for every type it is used with (see debugBody in debug.go); println(x) and print(x) call it for
 // values that are not Int, Float, Bool or String. Strings are shown in double quotes without escaping; map entries are
-// shown in key order; functions print as <fn>.
+// shown in insertion order (the same order as keys(m)); functions print as <fn>.
 fn debug_string<T>(x: T) -> String {
     ""
-}
-
-fn dbg_sort_ints(xs: [Int]) -> [Int] {
-    let out = xs
-    var i = 1
-    while i < len(out) {
-        let v = out[i]
-        var j = i - 1
-        while j >= 0 && out[j] > v {
-            out[j + 1] = out[j]
-            j -= 1
-        }
-        out[j + 1] = v
-        i += 1
-    }
-    out
-}
-
-fn dbg_sort_strs(xs: [String]) -> [String] {
-    let out = xs
-    var i = 1
-    while i < len(out) {
-        let v = out[i]
-        var j = i - 1
-        while j >= 0 && out[j] > v {
-            out[j + 1] = out[j]
-            j -= 1
-        }
-        out[j + 1] = v
-        i += 1
-    }
-    out
 }

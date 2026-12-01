@@ -1,7 +1,8 @@
 // Hash maps {K: V} with Int or String keys. Open addressing, linear probing, tombstones.
 // Map object (6 words): word0 kind, word1 flags (bit0 keys are strings, bit1 values are pointers),
 // word2 count, word3 capacity (power of two, 0 = no table yet), word4 table (raw object), word5 fill
-// (used + deleted slots). Table: 24-byte entries [tag (0 empty, 1 used, 2 deleted), key, value] at +8.
+// (used + deleted slots). Table: 32-byte entries [tag (0 empty, 1 used, 2 deleted), key, value, seq] at +8; seq is a process-wide
+// insertion counter, so keys(m) can return keys in insertion order.
 
 const K_MAP = 6
 
@@ -12,6 +13,7 @@ fn rt_map_new() -> Int {
 }
 
 const ST_HASHSEED = 1080
+const ST_MAPSEQ = 1096
 
 // hash_key mixes a per-process random seed (set at start-up from the kernel CSPRNG, or SABLE_HASH_SEED for reproducible
 // runs) into every hash, so an attacker cannot precompute colliding keys to degrade the table to linear probing.
@@ -48,7 +50,7 @@ fn map_find(m: Int, k: Int) -> Int {
     let tab = peek(m + 32) + 8
     var i = hash_key(flags, k) & (cap - 1)
     while true {
-        let e = tab + i * 24
+        let e = tab + i * 32
         let tag = peek(e)
         if tag == 0 {
             return 0
@@ -71,24 +73,25 @@ fn map_grow(m: Int) {
         }
     }
     gset(ST_INHIBIT, gget(ST_INHIBIT) + 1) // `m` and the old table stay reachable; no GC mid-rehash
-    let nt = alloc_cell(8 + ncap * 24)
+    let nt = alloc_cell(8 + ncap * 32)
     gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
-    poke(nt, K_RAW | ((ncap * 24) << 8))
+    poke(nt, K_RAW | ((ncap * 32) << 8))
     let flags = peek(m + 8)
     let old = peek(m + 32)
     var live = 0
     var j = 0
     while j < cap {
-        let e = old + 8 + j * 24
+        let e = old + 8 + j * 32
         if peek(e) == 1 {
             var i = hash_key(flags, peek(e + 8)) & (ncap - 1)
-            while peek(nt + 8 + i * 24) != 0 {
+            while peek(nt + 8 + i * 32) != 0 {
                 i = (i + 1) & (ncap - 1)
             }
-            let d = nt + 8 + i * 24
+            let d = nt + 8 + i * 32
             poke(d, 1)
             poke(d + 8, peek(e + 8))
             poke(d + 16, peek(e + 16))
+            poke(d + 24, peek(e + 24))
             live += 1
         }
         j += 1
@@ -111,16 +114,18 @@ fn rt_map_set(m: Int, k: Int, v: Int, flags: Int) {
     let cap = peek(m + 24)
     let tab = peek(m + 32) + 8
     var i = hash_key(flags, k) & (cap - 1)
-    while peek(tab + i * 24) == 1 {
+    while peek(tab + i * 32) == 1 {
         i = (i + 1) & (cap - 1)
     }
-    let e = tab + i * 24
+    let e = tab + i * 32
     if peek(e) == 0 {
         poke(m + 40, peek(m + 40) + 1)
     }
     poke(e, 1)
     poke(e + 8, k)
     poke(e + 16, v)
+    gset(ST_MAPSEQ, gget(ST_MAPSEQ) + 1)
+    poke(e + 24, gget(ST_MAPSEQ))
     poke(m + 16, peek(m + 16) + 1)
 }
 
@@ -157,18 +162,67 @@ fn rt_map_remove(m: Int, k: Int) {
 
 fn rt_map_len(m: Int) -> Int = peek(m + 16)
 
+// sift_down restores the max-heap (by insertion sequence) of entry addresses stored at buf+8.
+fn sift_down(buf: Int, start: Int, n: Int) {
+    var root = start
+    while true {
+        var child = root * 2 + 1
+        if child >= n {
+            break
+        }
+        if child + 1 < n && peek(peek(buf + 8 + 8 * child) + 24) < peek(peek(buf + 8 + 8 * (child + 1)) + 24) {
+            child += 1
+        }
+        let a = peek(buf + 8 + 8 * root)
+        let b = peek(buf + 8 + 8 * child)
+        if peek(a + 24) < peek(b + 24) {
+            poke(buf + 8 + 8 * root, b)
+            poke(buf + 8 + 8 * child, a)
+            root = child
+        } else {
+            break
+        }
+    }
+}
+
+// rt_map_keys returns the keys in insertion order (a re-set of an existing key keeps its place).
 fn rt_map_keys(m: Int, isref: Int) -> Int {
-    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1) // the new array is not rooted yet
+    gset(ST_INHIBIT, gget(ST_INHIBIT) + 1) // the new array and the scratch buffer are not rooted
     let a = rt_arr_new()
     let cap = peek(m + 24)
     let tab = peek(m + 32)
-    var i = 0
-    while i < cap {
-        let e = tab + 8 + i * 24
-        if peek(e) == 1 {
-            rt_arr_push(a, peek(e + 8), isref)
+    let n = peek(m + 16)
+    if n > 0 {
+        let buf = alloc_cell(8 + n * 8)
+        poke(buf, K_RAW | ((n * 8) << 8))
+        var c = 0
+        var i = 0
+        while i < cap {
+            let e = tab + 8 + i * 32
+            if peek(e) == 1 {
+                poke(buf + 8 + 8 * c, e)
+                c += 1
+            }
+            i += 1
         }
-        i += 1
+        var st = n / 2 - 1
+        while st >= 0 {
+            sift_down(buf, st, n)
+            st -= 1
+        }
+        var end = n - 1
+        while end > 0 { // heapsort: swap the max to the end, shrink, repair
+            let top = peek(buf + 8)
+            poke(buf + 8, peek(buf + 8 + 8 * end))
+            poke(buf + 8 + 8 * end, top)
+            sift_down(buf, 0, end)
+            end -= 1
+        }
+        var j = 0
+        while j < n {
+            rt_arr_push(a, peek(peek(buf + 8 + 8 * j) + 8), isref)
+            j += 1
+        }
     }
     gset(ST_INHIBIT, gget(ST_INHIBIT) - 1)
     a

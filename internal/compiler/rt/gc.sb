@@ -156,7 +156,7 @@ fn drain() {
                 let cap = peek(o + 24)
                 var i = 0
                 while i < cap {
-                    let e = tab + 8 + i * 24
+                    let e = tab + 8 + i * 32
                     if peek(e) == 1 {
                         if (flags & 1) != 0 {
                             mark(peek(e + 8))

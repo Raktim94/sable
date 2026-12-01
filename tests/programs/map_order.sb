@@ -1,0 +1,22 @@
+fn main() {
+    var m: {Int: String} = {}
+    var i = 0
+    while i < 2000 { m[i * 7919 % 1000003] = "v${i}"; i += 1 }
+    var ok = true
+    let ks = keys(m)
+    i = 0
+    while i < 2000 { if ks[i] != i * 7919 % 1000003 { ok = false }; i += 1 }
+    println(ok)
+    remove(m, ks[0])
+    m[ks[1]] = "again"        // keeps its place
+    m[ks[0]] = "readded"      // goes to the end
+    let k2 = keys(m)
+    println(k2[0] == ks[1])
+    println(k2[len(k2) - 1] == ks[0])
+    println(len(k2))
+    var s: {String: Int} = {}
+    s["b"] = 1
+    s["a"] = 2
+    println(s)
+    println(keys(s))
+}
