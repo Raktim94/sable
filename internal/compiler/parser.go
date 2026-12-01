@@ -287,7 +287,7 @@ func (ps *parser) parseStruct() *StructDecl {
 		return nil
 	}
 	sd := &StructDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
-	sd.TypeParams = ps.parseTypeParams()
+	sd.TypeParams, sd.Bounds = ps.parseTypeParamsB()
 	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
 		ps.syncTop()
 		return nil
@@ -1200,7 +1200,7 @@ func (ps *parser) parseEnum() *EnumDecl {
 		return nil
 	}
 	ed := &EnumDecl{Name: name.Text, Start: start, NameStart: name.Start, NameEnd: name.End}
-	ed.TypeParams = ps.parseTypeParams()
+	ed.TypeParams, ed.Bounds = ps.parseTypeParamsB()
 	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
 		ps.syncTop()
 		return nil
@@ -1479,15 +1479,6 @@ func (ps *parser) parseInterp(t Token) Expr {
 	return ie
 }
 
-// parseTypeParams parses an optional `<T, U>` list after a declaration name.
-func (ps *parser) parseTypeParams() []string {
-	names, bounds := ps.parseTypeParamsB()
-	if len(bounds) > 0 {
-		ps.errTok("E0320", "trait bounds are only allowed on functions", ps.toks[ps.p-1])
-	}
-	return names
-}
-
 // parseTypeParamsB parses `<T, U: Trait + Other>` and returns the names and the bounds per name.
 func (ps *parser) parseTypeParamsB() ([]string, map[string][]string) {
 	if ps.cur().Kind != LT {
@@ -1569,20 +1560,29 @@ func (ps *parser) parseTrait() *TraitDecl {
 // parseImpl parses `impl Trait for Type { ... }` or `impl Type { ... }`.
 func (ps *parser) parseImpl() *ImplDecl {
 	start := ps.next().Start
+	tparams, bounds := ps.parseTypeParamsB()
 	first, ok := ps.expect(IDENT, "a trait or type name")
 	if !ok {
 		ps.syncTop()
 		return nil
 	}
-	im := &ImplDecl{Type: first.Text, Start: start, TypeStart: first.Start, TypeEnd: first.End}
+	im := &ImplDecl{Type: first.Text, Start: start, TypeStart: first.Start, TypeEnd: first.End, TypeParams: tparams, Bounds: bounds}
 	if ps.cur().Kind == KW_FOR {
 		ps.next()
-		tn, ok := ps.expect(IDENT, "a type name after `for`")
+		tr, ok := ps.parseType()
 		if !ok {
 			ps.syncTop()
 			return nil
 		}
-		im.Trait, im.Type, im.TypeStart, im.TypeEnd = first.Text, tn.Text, tn.Start, tn.End
+		im.Trait, im.Type, im.TypeStart, im.TypeEnd, im.TypeArgs = first.Text, tr.Name, tr.Start, tr.End, tr.Args
+	} else if ps.cur().Kind == LT { // `impl Box<T> { ... }`
+		ps.p--
+		tr, ok := ps.parseType()
+		if !ok {
+			ps.syncTop()
+			return nil
+		}
+		im.TypeEnd, im.TypeArgs = tr.End, tr.Args
 	}
 	if _, ok := ps.expect(LBRACE, "`{`"); !ok {
 		ps.syncTop()

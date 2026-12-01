@@ -1,0 +1,4 @@
+struct Box<T> { v: T }
+trait Show { fn show(self) -> String }
+impl Show for Box<Int> { fn show(self) -> String { "x" } } // expect-error: E0326
+fn main() {}

@@ -1,0 +1,6 @@
+trait Show { fn show(self) -> String }
+struct Box<T> { v: T }
+impl<T: Show> Show for Box<T> { fn show(self) -> String { self.v.show() } }
+fn main() {
+    println(Box { v: 1.5 }.show()) // expect-error: E0322
+}

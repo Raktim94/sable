@@ -55,6 +55,7 @@ const maxInstances = 2000
 // instLimit reports E0302 and returns false once too many generic instances exist: a generic that
 // instantiates itself with ever-growing types (e.g. f<T> calling f<[T]>) would otherwise never finish.
 func (c *Checker) instLimit(s, e Pos) bool {
+	c.instAt = [2]Pos{s, e}
 	if c.instCount < maxInstances {
 		return true
 	}
@@ -70,6 +71,7 @@ func (c *Checker) holeArgs(n int) []Type { return make([]Type, n) } // zero Type
 
 // instStruct returns the concrete struct type for g<args>, creating it on first use.
 func (c *Checker) instStruct(g *StructDecl, args []Type) Type {
+	c.checkTypeBounds(g.Name, g.TypeParams, g.Bounds, args)
 	name := instName(g.Name, args)
 	if _, ok := c.structs[name]; ok {
 		return Type{Kind: TStruct, Name: name}
@@ -93,6 +95,7 @@ func (c *Checker) instStruct(g *StructDecl, args []Type) Type {
 }
 
 func (c *Checker) instEnum(g *EnumDecl, args []Type) *EnumDecl {
+	c.checkTypeBounds(g.Name, g.TypeParams, g.Bounds, args)
 	name := instName(g.Name, args)
 	if e, ok := c.enums[name]; ok {
 		return e
@@ -379,4 +382,25 @@ func (c *Checker) genericStructLit(x *StructLit, g *StructDecl) *StructDecl {
 	}
 	t := c.instStruct(g, targs)
 	return c.structs[t.Name]
+}
+
+// checkTypeBounds verifies that the arguments of a generic struct or enum implement the traits its
+// parameters are bounded by (`struct Sorted<T: Ord>`). It reports at c.instAt, the span of the use.
+func (c *Checker) checkTypeBounds(name string, params []string, bounds map[string][]string, args []Type) {
+	for i, p := range params {
+		if i >= len(args) || args[i].Kind == TErr {
+			continue
+		}
+		for _, b := range bounds[p] {
+			if c.traits[b] == nil {
+				c.ds.add("E0320", "name", c.instAt[0], c.instAt[1], fmt.Sprintf("unknown trait `%s` in a bound of `%s`", b, name))
+				continue
+			}
+			if c.impls[typeKey(args[i])][b] {
+				continue
+			}
+			d := c.ds.add("E0322", "type", c.instAt[0], c.instAt[1], fmt.Sprintf("`%s` does not implement trait `%s`, required by `%s` for `%s`", args[i], b, name, p))
+			d.Help = fmt.Sprintf("add `impl %s for %s { ... }`", b, args[i])
+		}
+	}
 }

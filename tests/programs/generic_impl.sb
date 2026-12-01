@@ -1,0 +1,45 @@
+trait Show { fn show(self) -> String  fn twice(self) -> String { "${self.show()}${self.show()}" } }
+impl Show for Int { fn show(self) -> String { "i${self}" } }
+impl Show for String { fn show(self) -> String { "s${self}" } }
+struct Box<T> { v: T }
+enum Opt2<T> { Has(T), Nope }
+impl<T: Show> Show for Box<T> { fn show(self) -> String { "Box(${self.v.show()})" } }
+impl<T> Box<T> {
+    fn get(self) -> T { self.v }
+    fn wrap(x: T) -> Box<T> { Box { v: x } }
+}
+impl<T: Show> Show for Opt2<T> {
+    fn show(self) -> String {
+        match self { Has(x) => "Has(${x.show()})", Nope => "Nope" }
+    }
+}
+fn all<T: Show>(xs: [T]) -> String {
+    var s = ""
+    for x in xs { s = s + x.show() + ";" }
+    s
+}
+fn main() {
+    let b = Box { v: 5 }
+    println(b.show())
+    println(b.twice())
+    println(Box { v: "x" }.show())
+    println(Box { v: Box { v: 1 } }.show())
+    println(b.get() + 1)
+    println(Box.wrap(7).get())
+    println(Has(3).show())
+    let n: Opt2<String> = Nope
+    println(n.show())
+    println(all([Box { v: 1 }, Box { v: 2 }]))
+    bounded()
+}
+
+// bounds on generic structs and enums
+struct Labeled<T: Show> { v: T }
+enum Maybe<T: Show> { Got(T), Nothing }
+
+fn bounded() {
+    let a = Labeled { v: 3 }
+    println(a.v.show())
+    let m: Maybe<Int> = Got(4)
+    match m { Got(x) => println(x.show()), Nothing => println("n") }
+}

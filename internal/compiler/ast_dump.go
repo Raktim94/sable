@@ -81,7 +81,7 @@ func DumpAST(src string) (string, bool) {
 		items = append(items, item{c.Start.Off, dn("Const", c.Name, d.expr(c.X))})
 	}
 	for _, s := range f.Structs {
-		n := dn("Struct", s.Name, d.tparams(s.TypeParams))
+		n := dn("Struct", s.Name, d.tparamsB(s.TypeParams, s.Bounds))
 		for _, fl := range s.Fields {
 			k := "Field"
 			if fl.Mutable {
@@ -92,7 +92,7 @@ func DumpAST(src string) (string, bool) {
 		items = append(items, item{s.Start.Off, n})
 	}
 	for _, e := range f.Enums {
-		n := dn("Enum", e.Name, d.tparams(e.TypeParams))
+		n := dn("Enum", e.Name, d.tparamsB(e.TypeParams, e.Bounds))
 		for _, v := range e.Variants {
 			vn := dn("Variant", v.Name)
 			for i := range v.Fields {
@@ -118,6 +118,13 @@ func DumpAST(src string) (string, bool) {
 			name = im.Trait + " for " + im.Type
 		}
 		n := dn("Impl", name)
+		if len(im.TypeParams) > 0 {
+			n.kids = append(n.kids, d.tparamsB(im.TypeParams, im.Bounds))
+		}
+		if len(im.TypeArgs) > 0 {
+			target := TypeRef{Name: im.Type, Args: im.TypeArgs}
+			n.kids = append(n.kids, d.typ(&target))
+		}
 		for _, m := range im.Methods {
 			n.kids = append(n.kids, d.fn(m))
 		}

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+Generic impls and bounds on types: `impl<T: Show> Show for Box<T>`, `impl<T> Box<T> { ... }`, `struct Labeled<T: Show>`, `enum Maybe<T: Show>` (E0322 on a violated bound, E0326 on a malformed generic impl). Completes #8 apart from specialised impls.
 Trait objects: `dyn Trait` types (`[dyn Shape]`, parameters, returns, fields) with implicit conversion from any implementor and dynamic dispatch, built as a generated enum plus dispatch functions (E0325). Array literals now take their element type from the context: `let xs: [dyn Shape] = [a, b]`, `let o: [Int?] = [1, none]`. Part of #8.
 `a ?? b` default operator for optionals (any `T?`), short-circuiting, lowest precedence; E0324 when the left side is not optional.
 Value optionals: `Int?`, `Float?` and `Bool?` now work like `String?` (`none`, `== none`, `if let`, `while let`, struct fields, arrays, map values, generics `-> T?`, debug printing). They are boxed internally, so a present `0` is not `none`. `[1, none, 3]` infers `[Int?]`. E0203 now only rejects optional function types; closes #48.

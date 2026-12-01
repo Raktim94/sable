@@ -1,0 +1,5 @@
+trait Show { fn show(self) -> String }
+enum Maybe<T: Show> { Got(T), Nothing }
+fn main() {
+    let m: Maybe<String> = Nothing // expect-error: E0322
+}

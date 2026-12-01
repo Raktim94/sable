@@ -448,14 +448,25 @@ fn parse_trait(ps: Parser) -> Node! {
 // parse_impl parses `impl Trait for Type { ... }` or `impl Type { ... }`.
 fn parse_impl(ps: Parser) -> Node! {
     advance(ps)
+    let tps = parse_tparams(ps)?
     let first = expect(ps, "IDENT", "a trait or type name")?
     var name = tok_text(ps, first)
+    var target = mk("None", "")
     if kind(ps) == "KW_FOR" {
         advance(ps)
-        let tn = expect(ps, "IDENT", "a type name after `for`")?
-        name = "${name} for ${tok_text(ps, tn)}"
+        target = parse_type(ps)?
+        name = "${name} for ${target.text}"
+    } else if kind(ps) == "LT" {
+        ps.p = ps.p - 1
+        target = parse_type(ps)?
     }
     let im = mk("Impl", name)
+    if len(tps.kids) > 0 {
+        im.kids.push(tps)
+    }
+    if len(target.kids) > 0 {
+        im.kids.push(target)
+    }
     expect(ps, "LBRACE", "`{`")?
     while true {
         skip_semis(ps)

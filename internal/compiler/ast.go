@@ -144,8 +144,9 @@ type Field struct {
 }
 
 type StructDecl struct {
-	File       string   // defining source file (for diagnostics)
-	TypeParams []string // generic type parameters: fn f<T, U>
+	File       string              // defining source file (for diagnostics)
+	TypeParams []string            // generic type parameters: fn f<T, U>
+	Bounds     map[string][]string // trait bounds: struct Sorted<T: Ord>
 	Name       string
 	Fields     []*Field
 	Start, End Pos
@@ -240,6 +241,9 @@ type TraitDecl struct {
 type ImplDecl struct {
 	Trait      string
 	Type       string
+	TypeParams []string            // impl<T, U: Show> ...
+	Bounds     map[string][]string // bounds on those parameters
+	TypeArgs   []TypeRef           // the written arguments of a generic target: Box<T>
 	Methods    []*FuncDecl
 	File       string
 	Start, End Pos
@@ -258,8 +262,9 @@ type Variant struct {
 }
 
 type EnumDecl struct {
-	File       string   // defining source file (for diagnostics)
-	TypeParams []string // generic type parameters: fn f<T, U>
+	File       string              // defining source file (for diagnostics)
+	TypeParams []string            // generic type parameters: fn f<T, U>
+	Bounds     map[string][]string // trait bounds: enum Tree<T: Ord>
 	Name       string
 	Variants   []*Variant
 	Start, End Pos

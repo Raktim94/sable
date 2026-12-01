@@ -206,6 +206,7 @@ type Checker struct {
 	loops        int
 	lams         []*lamCtx // enclosing lambdas, outermost first
 	nlam         int
+	instAt       [2]Pos // span of the generic type use being instantiated (for bound errors)
 	lookPos      [2]Pos // span of the name being looked up (for capture diagnostics)
 }
 
@@ -2689,6 +2690,9 @@ func typeKey(t Type) string {
 	}
 	switch t.Kind {
 	case TStruct, TEnum:
+		if info, ok := instInfos[t.Name]; ok { // an instance `Box<Int>` is keyed by its generic `Box`
+			return info.base
+		}
 		return t.Name
 	case TInt, TFloat, TBool, TString:
 		return t.String()
@@ -2717,22 +2721,41 @@ func (c *Checker) lowerImpls(f *File) {
 		}
 	}
 	types := map[string]Type{"Int": tyInt, "Float": tyFloat, "Bool": tyBool, "String": tyString}
-	generic := map[string]bool{}
+	generic := map[string]int{} // generic type -> number of type parameters
 	for _, s := range f.Structs {
 		if len(s.TypeParams) == 0 {
 			types[s.Name] = Type{Kind: TStruct, Name: s.Name}
 		} else {
-			generic[s.Name] = true
+			generic[s.Name] = len(s.TypeParams)
 		}
 	}
 	for _, e := range f.Enums {
 		if len(e.TypeParams) == 0 {
 			types[e.Name] = Type{Kind: TEnum, Name: e.Name}
 		} else {
-			generic[e.Name] = true
+			generic[e.Name] = len(e.TypeParams)
 		}
 	}
-	selfFn := func(m *FuncDecl, ty Type) *FuncDecl {
+	selfFn := func(m *FuncDecl, ty Type, im *ImplDecl, selfRef *TypeRef) *FuncDecl {
+		if selfRef != nil { // generic impl: Self is `Box<T>` and the impl's parameters join the method's
+			fn := cloneFuncDecl(m, nil)
+			for _, p := range fn.Params {
+				p.Type = replaceSelfRef(p.Type, *selfRef)
+			}
+			if fn.Ret != nil {
+				r := replaceSelfRef(*fn.Ret, *selfRef)
+				fn.Ret = &r
+			}
+			fn.TypeParams = append(append([]string{}, im.TypeParams...), m.TypeParams...)
+			fn.Bounds = map[string][]string{}
+			for k, v := range im.Bounds {
+				fn.Bounds[k] = v
+			}
+			for k, v := range m.Bounds {
+				fn.Bounds[k] = append(fn.Bounds[k], v...)
+			}
+			return fn
+		}
 		fn := cloneFuncDecl(m, map[string]Type{"Self": ty})
 		fn.TypeParams, fn.Bounds = m.TypeParams, m.Bounds
 		return fn
@@ -2740,12 +2763,30 @@ func (c *Checker) lowerImpls(f *File) {
 	for _, im := range f.Impls {
 		c.ds.File = im.File
 		ty, ok := types[im.Type]
-		if !ok {
-			msg := fmt.Sprintf("cannot implement for unknown type `%s`", im.Type)
-			if generic[im.Type] {
-				msg = fmt.Sprintf("`impl` for the generic type `%s` is not supported yet", im.Type)
+		var selfRef *TypeRef // set for `impl<T> ... for Box<T>`: methods become generic functions over T
+		if n, isGen := generic[im.Type]; isGen {
+			okArgs := len(im.TypeArgs) == n
+			seenP := map[string]bool{}
+			for _, a := range im.TypeArgs {
+				isParam := false
+				for _, p := range im.TypeParams {
+					isParam = isParam || (a.Name == p && len(a.Args) == 0 && a.Elem == nil && a.Key == nil && !a.Opt && !a.IsFn)
+				}
+				okArgs = okArgs && isParam && !seenP[a.Name]
+				seenP[a.Name] = true
 			}
-			c.ds.add("E0320", "name", im.TypeStart, im.TypeEnd, msg)
+			if !okArgs || len(seenP) != len(im.TypeParams) {
+				d := c.ds.add("E0326", "type", im.TypeStart, im.TypeEnd, fmt.Sprintf("an `impl` for the generic type `%s` must be written `impl<...> ... for %s<...>` with one distinct type parameter per argument", im.Type, im.Type))
+				d.Help = "impls for one specific instance (`Box<Int>`) are not supported; use `impl<T> ... for Box<T>`"
+				continue
+			}
+			ok, selfRef = true, &TypeRef{Name: im.Type, Args: im.TypeArgs, Start: im.TypeStart, End: im.TypeEnd}
+		} else if ok && len(im.TypeParams) > 0 {
+			c.ds.add("E0326", "type", im.TypeStart, im.TypeEnd, fmt.Sprintf("`%s` has no type parameters, so the `impl` cannot declare any", im.Type))
+			continue
+		}
+		if !ok {
+			c.ds.add("E0320", "name", im.TypeStart, im.TypeEnd, fmt.Sprintf("cannot implement for unknown type `%s`", im.Type))
 			continue
 		}
 		var tr *TraitDecl
@@ -2787,7 +2828,7 @@ func (c *Checker) lowerImpls(f *File) {
 					d.Actual = fmt.Sprintf("%d parameter(s)", len(m.Params))
 				}
 			}
-			fn := selfFn(m, ty)
+			fn := selfFn(m, ty, im, selfRef)
 			fn.Name = im.Type + "__" + m.Name
 			f.Funcs = append(f.Funcs, fn)
 		}
@@ -2803,7 +2844,7 @@ func (c *Checker) lowerImpls(f *File) {
 				missing = append(missing, tm.Name)
 				continue
 			}
-			fn := selfFn(tm, ty) // the default body, compiled for this type
+			fn := selfFn(tm, ty, im, selfRef) // the default body, compiled for this type
 			fn.Name = im.Type + "__" + tm.Name
 			fn.File = tr.File
 			f.Funcs = append(f.Funcs, fn)
@@ -2928,6 +2969,20 @@ func (c *Checker) lowerDyn(f *File) {
 			}
 		}
 		sort.Strings(impls)
+		generic := false
+		for _, k := range impls {
+			for _, s := range f.Structs {
+				generic = generic || (s.Name == k && len(s.TypeParams) > 0)
+			}
+			for _, e := range f.Enums {
+				generic = generic || (e.Name == k && len(e.TypeParams) > 0)
+			}
+		}
+		if generic {
+			d := c.ds.add("E0325", "type", u.Start, u.End, fmt.Sprintf("`dyn %s` cannot include a generic implementor (an `impl<T> %s for Box<T>`)", u.Trait, u.Trait))
+			d.Help = "implement the trait for a concrete wrapper type instead"
+			continue
+		}
 		if len(impls) == 0 {
 			d := c.ds.add("E0325", "type", u.Start, u.End, fmt.Sprintf("no type implements trait `%s`, so `dyn %s` has no possible values", u.Trait, u.Trait))
 			d.Help = fmt.Sprintf("add `impl %s for SomeType { ... }`", u.Trait)
@@ -2982,4 +3037,35 @@ func (c *Checker) lowerDyn(f *File) {
 		}
 		c.impls[en][u.Trait] = true // a `dyn Trait` is itself a Trait
 	}
+}
+
+// replaceSelfRef rewrites every `Self` in a written type to the impl's target type.
+func replaceSelfRef(tr TypeRef, self TypeRef) TypeRef {
+	if tr.Name == "Self" && len(tr.Args) == 0 && tr.Elem == nil && tr.Key == nil && !tr.IsFn {
+		out := self
+		out.Opt, out.Bang = tr.Opt, tr.Bang
+		return out
+	}
+	out := tr
+	if tr.Elem != nil {
+		e := replaceSelfRef(*tr.Elem, self)
+		out.Elem = &e
+	}
+	if tr.Key != nil {
+		k := replaceSelfRef(*tr.Key, self)
+		out.Key = &k
+	}
+	if tr.FnRet != nil {
+		r := replaceSelfRef(*tr.FnRet, self)
+		out.FnRet = &r
+	}
+	out.Args = make([]TypeRef, len(tr.Args))
+	for i, a := range tr.Args {
+		out.Args[i] = replaceSelfRef(a, self)
+	}
+	out.FnParams = make([]TypeRef, len(tr.FnParams))
+	for i, a := range tr.FnParams {
+		out.FnParams[i] = replaceSelfRef(a, self)
+	}
+	return out
 }

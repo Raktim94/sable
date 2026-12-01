@@ -1,0 +1,3 @@
+struct P { x: Int }
+impl<T> P { fn f(self) -> Int { self.x } } // expect-error: E0326
+fn main() {}

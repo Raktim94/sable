@@ -1,0 +1,6 @@
+trait Show { fn show(self) -> String }
+struct Labeled<T: Show> { v: T }
+fn main() {
+    let a = Labeled { v: 2.5 } // expect-error: E0322
+    println(a.v)
+}
