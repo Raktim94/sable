@@ -219,6 +219,14 @@ type File struct {
 	Traits  []*TraitDecl
 	Impls   []*ImplDecl
 	Dyn     []DynUse
+	Lets    []LetRec // every checked `let`/`var` binding (for editor tooling)
+}
+
+// LetRec records one local variable declaration for the language server index.
+type LetRec struct {
+	Sym        *Symbol
+	File       string
+	Start, End Pos
 }
 
 // DynUse records one `dyn Trait` written in the source.

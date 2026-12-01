@@ -14,5 +14,5 @@ What exists and is tested (all programs under `tests/programs` also run under GC
 | Security | static PIE, NX stack, bounds/overflow checks, size limits, escaping helpers, E0290 confines unsafe intrinsics to the runtime, stack overflow caught (exit 101 + message) | no external audit; no stack canaries |
 
 Tooling now: `sable new/run/build/test/fmt/doc/lsp/check/asm`, `std/test`, VS Code grammar (`editors/`), `install.sh`, release workflow.
-Not started: threads, TLS, streaming/SSE, database drivers, ARM64, GPU/CUDA, ONNX/DLPack, language server, package manager.
+Not started: threads, TLS, streaming/SSE, database drivers, ARM64, GPU/CUDA, ONNX/DLPack, LSP rename/references, package manager.
 Ordered plan: docs/TODO.md. Measurements: benchmarks/.

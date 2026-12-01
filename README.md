@@ -123,7 +123,7 @@ New here? Read the **[15-minute tour](docs/tour.md)**. For a realistic program s
 | Threads, TLS, streaming/SSE, database drivers | not started (scaling today = event loop + separate worker processes) |
 | ARM64, Windows, macOS | not started |
 | Tensors, DLPack, ONNX Runtime, CUDA/GPU | not started |
-| Language server, editor plugins | basic LSP (diagnostics) and a VS Code grammar; no hover/completion yet. No package manager |
+| Language server, editor plugins | LSP (diagnostics, hover, go-to-definition, completion, outline; no rename or references yet), an MCP server for agents (`sable mcp`) and a VS Code grammar. No package manager |
 | Self-hosting (compiler written in Sable) | lexer and parser done and verified against the Go ones; checker, code generator, assembler next ([plan](docs/selfhost.md)) |
 
 The full ordered plan (about 100 items) is in [docs/TODO.md](docs/TODO.md); detailed status in [docs/STATUS.md](docs/STATUS.md).

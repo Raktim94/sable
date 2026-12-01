@@ -977,6 +977,7 @@ func (c *Checker) checkStmt(st Stmt) {
 			kw := [2]Pos{s.Start, {Off: s.Start.Off + 3, Line: s.Start.Line, Col: s.Start.Col + 3}}
 			s.Sym.LetKw = &kw
 		}
+		c.file.Lets = append(c.file.Lets, LetRec{s.Sym, c.ds.File, s.NameStart, Pos{s.NameStart.Off + len(s.Name), s.NameStart.Line, s.NameStart.Col + len(s.Name)}})
 		c.lets = append(c.lets, letInfo{s.Sym, c.ds.File, s.NameStart, Pos{s.NameStart.Off + len(s.Name), s.NameStart.Line, s.NameStart.Col + len(s.Name)}})
 	case *AssignStmt:
 		c.checkExpr(s.Target)

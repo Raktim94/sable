@@ -207,3 +207,41 @@ func TestMCP(t *testing.T) {
 		t.Errorf("unknown tool/method must be JSON-RPC errors: %v %v", resp[10], resp[11])
 	}
 }
+
+// TestLSPNavigation: hover, go-to-definition, completion and outline over a small program.
+func TestLSPNavigation(t *testing.T) {
+	frame := func(v string) string { return fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(v), v) }
+	src := "// Adds one.\nfn inc(n: Int) -> Int {\n    let m = n + 1\n    m\n}\n\nstruct P { x: Int }\n\nfn main() {\n    let r = inc(2)\n    println(r)\n}\n"
+	srcJSON, _ := json.Marshal(src)
+	uri := "file:///tmp/lsp_nav.sb"
+	at := func(id int, method string, line, char int) string {
+		return frame(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":{"textDocument":{"uri":%q},"position":{"line":%d,"character":%d}}}`, id, method, uri, line, char))
+	}
+	var in strings.Builder
+	in.WriteString(frame(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	in.WriteString(frame(fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":%q,"text":%s}}}`, uri, srcJSON)))
+	in.WriteString(at(2, "textDocument/hover", 9, 13))      // `inc` in inc(2)
+	in.WriteString(at(3, "textDocument/hover", 10, 13))     // `r` in println(r)
+	in.WriteString(at(4, "textDocument/definition", 9, 13)) // jump to fn inc
+	in.WriteString(at(5, "textDocument/completion", 10, 4))
+	in.WriteString(at(6, "textDocument/documentSymbol", 0, 0))
+	in.WriteString(frame(`{"jsonrpc":"2.0","id":7,"method":"shutdown"}`))
+	in.WriteString(frame(`{"jsonrpc":"2.0","method":"exit"}`))
+	var out strings.Builder
+	if code := cmdLSP(strings.NewReader(in.String()), &out); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	o := out.String()
+	for _, want := range []string{
+		`"hoverProvider":true`,
+		"fn inc(n: Int)", "Adds one.", // hover with signature and doc comment
+		"r: Int",                                                               // hover on a local
+		`"start":{"character":3,"line":1}`,                                     // definition at `inc` on line 2
+		`"label":"inc"`, `"label":"r"`, `"label":"match"`, `"label":"println"`, // completion
+		`"name":"P"`, `"name":"main"`, // outline
+	} {
+		if !strings.Contains(o, want) {
+			t.Errorf("missing %s in:\n%s", want, o)
+		}
+	}
+}
